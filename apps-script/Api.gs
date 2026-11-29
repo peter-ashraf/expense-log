@@ -18,7 +18,7 @@
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 11;
+var SCRIPT_VERSION = 12;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -26,7 +26,9 @@ var HEADERS = ['Date', 'Description', 'Amount', 'Type', 'Category', 'Sub-Categor
 var ACCOUNTS_SHEET = 'Accounts';
 var DEFAULT_ACCOUNT = 'Credit Card';
 var SUBS_SHEET = 'Subscriptions';
-var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped'];
+var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferences such as ignoredSuggestions
+var PREF_KEYS = { ignoredSuggestions: true };
+var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
 var BALANCE_LABELS = ['Starting Balance', 'Total Spent', 'Available Balance'];
 var HEADER_ROW = 4;
 var FIRST_ROW = 5;
@@ -326,6 +328,7 @@ function snapshot_() {
     categories: { order: cats.order, map: cats.map },
     accounts: readAccounts_(),
     subscriptions: readSubs_(),
+    prefs: readPrefs_(),
     firstStart: firstStart,
     months: sheets.map(function (m) { return m.key; }),
     entries: entries,
@@ -362,6 +365,7 @@ function applyOp_(op) {
   if (op.type === 'deleteAccount') return deleteAccount_(op);
   if (op.type === 'saveSubscription') return saveSub_(op);
   if (op.type === 'deleteSubscription') return deleteSub_(op);
+  if (op.type === 'setPref') return setPref_(op);
   var loc = findById_(op.id);
   if (op.type === 'delete') {
     if (loc) loc.sheet.deleteRow(loc.row);
@@ -855,20 +859,26 @@ function deleteAccount_(op) {
 
 // ------------------------------------------------------------------ subscriptions (Netflix, Spotify, ...)
 // "Subscriptions" tab, one row each: ID | Name | Amount | Day | Category | Sub-Category | Account | Logo | Color |
-// Rating | Paused | Skipped. Nothing is ever charged automatically: the app only logs a normal entry when asked.
-// "Skipped" holds the month (YYYY-MM) that was skipped, if any.
+// Rating | Paused | Skipped | Ends | Cycle. Nothing is ever charged automatically: the app only logs a normal entry when asked.
+// "Skipped" holds the month (YYYY-MM) that was skipped, if any. Script v12 adds "Ends" (YYYY-MM-DD: cancelled, no
+// renewal after that day) and "Cycle" (blank = monthly, "yearly-MM" = the amount is per year, renewing in month MM).
+// An older tab just gets the two header cells added on the next save; its rows are left as they are.
 
 function readSubs_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(SUBS_SHEET);
   var out = [];
   if (!sh || sh.getLastRow() < 2) return out;
-  sh.getRange(2, 1, sh.getLastRow() - 1, SUBS_HEADERS.length).getValues().forEach(function (r) {
+  var nc = Math.min(SUBS_HEADERS.length, sh.getMaxColumns());   // an older 12-column tab reads fine too
+  sh.getRange(2, 1, sh.getLastRow() - 1, nc).getValues().forEach(function (r) {
     var id = String(r[0]).trim(), name = String(r[1]).trim();
     if (!id || !name) return;
     var sk = r[11] instanceof Date ? Utilities.formatDate(r[11], 'UTC', 'yyyy-MM') : String(r[11] || '').trim();
+    var ends = r[12] instanceof Date ? Utilities.formatDate(r[12], 'UTC', 'yyyy-MM-dd') : String(r[12] || '').trim();
+    var cycle = String(r[13] || '').trim().toLowerCase();
     out.push({ id: id, name: name, amount: Number(r[2]) || 0, day: Math.min(31, Math.max(1, Math.round(Number(r[3]) || 1))),
                category: String(r[4] || ''), sub: String(r[5] || ''), account: String(r[6] || ''), logo: String(r[7] || ''),
-               color: String(r[8] || ''), rating: String(r[9] || ''), paused: String(r[10]).trim().toLowerCase() === 'yes', skipped: sk });
+               color: String(r[8] || ''), rating: String(r[9] || ''), paused: String(r[10]).trim().toLowerCase() === 'yes', skipped: sk,
+               ends: /^\d{4}-\d{2}-\d{2}$/.test(ends) ? ends : '', cycle: /^yearly-(0[1-9]|1[0-2])$/.test(cycle) ? cycle : '' });
   });
   return out;
 }
@@ -876,12 +886,23 @@ function readSubs_() {
 function ensureSubsSheet_() {
   var ss = SpreadsheetApp.getActive();
   var sh = ss.getSheetByName(SUBS_SHEET);
-  if (sh) return sh;
+  if (sh) { migrateSubsHeaders_(sh); return sh; }
   sh = ss.insertSheet(SUBS_SHEET);
   sh.getRange(1, 1, 1, SUBS_HEADERS.length).setValues([SUBS_HEADERS]).setFontWeight('bold');
   sh.setFrozenRows(1);
-  sh.getRange(1, 12, sh.getMaxRows(), 1).setNumberFormat('@');   // keep "2026-10" as text, not a date
+  sh.getRange(1, 12, sh.getMaxRows(), 3).setNumberFormat('@');   // keep "2026-10" / "2026-12-31" as text, not dates
   return sh;
+}
+
+// A tab made by an older script has 12 columns: add the missing header cells only (data rows are not touched).
+function migrateSubsHeaders_(sh) {
+  if (sh.getMaxColumns() < SUBS_HEADERS.length) sh.insertColumnsAfter(sh.getMaxColumns(), SUBS_HEADERS.length - sh.getMaxColumns());
+  var head = sh.getRange(1, 1, 1, SUBS_HEADERS.length).getValues()[0];
+  for (var c = 12; c < SUBS_HEADERS.length; c++) {
+    if (String(head[c] || '').trim()) continue;
+    sh.getRange(1, c + 1).setValue(SUBS_HEADERS[c]).setFontWeight('bold');
+    sh.getRange(1, c + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+  }
 }
 
 function saveSub_(op) {
@@ -894,13 +915,27 @@ function saveSub_(op) {
   var day = Math.round(Number(d.day));
   if (!(day >= 1 && day <= 31)) throw new Error('Renewal day must be 1 to 31.');
   var account = resolveAccount_(d.account);
-  var row = [op.id, name, amount, day, String(d.category || ''), String(d.sub || ''), account, String(d.logo || ''),
-             String(d.color || ''), String(d.rating || ''), d.paused ? 'yes' : '', String(d.skipped || '')];
+  var logo = String(d.logo || '');
+  if (logo.length > 30000) throw new Error('The icon image is too large.');
+  var ends = d.ends === undefined || d.ends === null ? null : String(d.ends).trim();
+  if (ends && !/^\d{4}-\d{2}-\d{2}$/.test(ends)) throw new Error('End date must be YYYY-MM-DD.');
+  var cycle = d.cycle === undefined || d.cycle === null ? null : String(d.cycle).trim().toLowerCase();
+  if (cycle === 'monthly') cycle = '';
+  if (cycle && !/^yearly-(0[1-9]|1[0-2])$/.test(cycle)) throw new Error('Billing cycle must be monthly or yearly-MM.');
+  var row = [op.id, name, amount, day, String(d.category || ''), String(d.sub || ''), account, logo,
+             String(d.color || ''), String(d.rating || ''), d.paused ? 'yes' : '', String(d.skipped || ''), ends || '', cycle || ''];
   var sh = ensureSubsSheet_();
   var last = sh.getLastRow();
   if (last >= 2) {
     var ids = sh.getRange(2, 1, last - 1, 1).getValues();
-    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(op.id)) { sh.getRange(i + 2, 1, 1, row.length).setValues([row]); return; }
+    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(op.id)) {
+      // an older app sends no ends / cycle: keep what the row already has
+      var old = sh.getRange(i + 2, 13, 1, 2).getValues()[0];
+      if (ends === null) row[12] = old[0] instanceof Date ? Utilities.formatDate(old[0], 'UTC', 'yyyy-MM-dd') : String(old[0] || '');
+      if (cycle === null) row[13] = String(old[1] || '');
+      sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
+      return;
+    }
   }
   sh.appendRow(row);
 }
@@ -910,4 +945,45 @@ function deleteSub_(op) {
   if (!sh || sh.getLastRow() < 2) return;
   var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
   for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === String(op.id)) sh.deleteRow(i + 2);
+}
+
+// ------------------------------------------------------------------ synced preferences (script v12)
+// Hidden "Prefs" tab, Key | Value (JSON). Only known keys are accepted; "ignoredSuggestions" is a list of short strings.
+function readPrefs_() {
+  var out = {};
+  var sh = SpreadsheetApp.getActive().getSheetByName(PREFS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
+    var k = String(r[0] || '').trim();
+    if (!PREF_KEYS[k]) return;
+    try { out[k] = JSON.parse(String(r[1] || 'null')); } catch (e) { /* a hand-edited cell: ignore it */ }
+  });
+  return out;
+}
+
+function setPref_(op) {
+  var key = String(op.key || '').trim();
+  if (!PREF_KEYS[key]) throw new Error('Unknown preference "' + key + '".');
+  var v = op.value;
+  if (key === 'ignoredSuggestions') {
+    if (!Array.isArray(v)) throw new Error('ignoredSuggestions must be a list.');
+    var seen = {};
+    v = v.map(function (x) { return String(x).trim().slice(0, 80); }).filter(function (x) { if (!x || seen[x]) return false; seen[x] = true; return true; }).slice(-200);
+  }
+  var json = JSON.stringify(v);
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(PREFS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(PREFS_SHEET);
+    sh.getRange(1, 1, 1, 2).setValues([['Key', 'Value']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 2, sh.getMaxRows(), 1).setNumberFormat('@');
+    sh.hideSheet();
+  }
+  var last = sh.getLastRow();
+  if (last >= 2) {
+    var keys = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < keys.length; i++) if (String(keys[i][0]).trim() === key) { sh.getRange(i + 2, 2).setValue(json); return; }
+  }
+  sh.appendRow([key, json]);
 }

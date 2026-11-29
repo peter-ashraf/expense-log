@@ -830,3 +830,6 @@ body.has-totbar #view { padding-bottom: calc(68px + var(--nav-gap) + 140px); }
 .tb-all.some .check { border-color: var(--accent); }
 .row.picked { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 #actList .row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* iOS zooms into any field under 16px when it gets focus; pinch-zoom stays allowed */
+@supports (-webkit-touch-callout: none) { input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: max(16px, 1em); } }

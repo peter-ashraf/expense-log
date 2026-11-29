@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence, useMotionValue, animate } from 'motion/react';
+import { motion, AnimatePresence, useMotionValue, animate, useReducedMotion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import confetti from 'canvas-confetti';
 import {
@@ -12,8 +12,16 @@ import {
   CheckCircle2,
   ArrowLeft,
   Pencil,
+  Pause,
+  Play,
+  Ban,
+  Undo2,
+  X,
+  Check,
 } from 'lucide-react';
 import { formatAmt } from '../lib/helpers';
+import { entryMatchesSub } from '../lib/bridge';
+import { SubLogo, StatusBadge, SubForm, renewLine, fmtDate, HeaderIcon, nextField } from './SubParts';
 
 const RATING_LIST = [
   { id: 'love', emoji: '🔥', short: 'Worth it', label: '🔥 Worth it' },
@@ -42,28 +50,7 @@ function getPassFinish(sub) {
 }
 
 function PassBrandBadge({ sub }) {
-  return (
-    <span
-      className="w-[34px] h-[34px] rounded-[10px] bg-white/95 flex items-center justify-center shrink-0 shadow-sm"
-      style={{ color: sub.color || '#4F46E5' }}
-    >
-      {sub.logo ? (
-        <span
-          aria-hidden="true"
-          className="w-[18px] h-[18px] block"
-          style={{
-            backgroundColor: 'currentColor',
-            WebkitMask: `url('icons/brands/${sub.logo}.svg') center / contain no-repeat`,
-            mask: `url('icons/brands/${sub.logo}.svg') center / contain no-repeat`,
-          }}
-        />
-      ) : (
-        <span className="text-[14px] font-black leading-none">
-          {(sub.name || '?').trim().charAt(0).toUpperCase()}
-        </span>
-      )}
-    </span>
-  );
+  return <SubLogo sub={sub} size={34} inner={18} radius={10} />;
 }
 
 function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen = false }) {
@@ -90,15 +77,7 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
     if (sheenRef.current) sheenRef.current.style.opacity = '0';
   };
 
-  const renewLabel = sub.paidThisMonth
-    ? `Paid this month · Next ${sub.nextDate}`
-    : sub.skippedThisMonth
-      ? `Skipped · Next ${sub.nextDate}`
-      : sub.daysLeft < 0
-        ? `${-sub.daysLeft}d overdue (${sub.nextDate})`
-        : sub.daysLeft === 0
-          ? `Renews today (${sub.nextDate})`
-          : `Renews in ${sub.daysLeft}d (${sub.nextDate})`;
+  const renewLabel = renewLine(sub);
 
   return (
     <div
@@ -130,7 +109,7 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
       />
 
       {/* Crown Row */}
-      <div className="relative z-10 flex items-center gap-2.5 min-h-[34px]">
+      <div className="relative z-10 flex items-start gap-2.5 min-h-[34px]">
         <PassBrandBadge sub={sub} />
         <div className="flex-1 min-w-0">
           <div className="text-[9px] font-bold uppercase tracking-[0.11em] text-white/75 truncate leading-tight">
@@ -140,17 +119,18 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
             {sub.name}
           </div>
         </div>
-        <div className="text-right shrink-0">
+        <div className="text-right shrink-0 flex flex-col items-end gap-0.5">
           <div className="text-[16px] font-extrabold tabular-nums leading-tight text-white">
-            {formatAmt(sub.amount)} <span className="text-[10px] font-semibold">/mo</span>
+            {formatAmt(sub.amount)} <span className="text-[10px] font-semibold">{sub.yearly ? '/yr' : '/mo'}</span>
           </div>
+          <StatusBadge sub={sub} />
         </div>
       </div>
 
       {/* Middle Row */}
       <div className="relative z-10 my-auto space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-white/90 truncate">{renewLabel}</span>
+          <span className="text-[11px] font-semibold text-white/90 leading-snug line-clamp-2 break-words">{renewLabel}</span>
           {ratingObj && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/28 border border-white/20 text-white shrink-0">
               <span>{ratingObj.emoji}</span>
@@ -169,19 +149,21 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
       {/* Bottom Perforation Footer */}
       <div className="relative z-10 border-t border-white/15 pt-2 grid grid-cols-3 gap-2">
         <div>
-          <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Account</div>
-          <div className="text-[11px] font-bold truncate">{sub.account}</div>
+          <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Per day</div>
+          <div className="text-[11px] font-bold tabular-nums truncate">
+            {(sub.costs ? sub.costs.day : sub.amount / 30).toFixed(2)} {currency}
+          </div>
         </div>
         <div className="text-center">
           <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Weekly</div>
           <div className="text-[11px] font-bold tabular-nums">
-            {Math.round((sub.amount * 12) / 52)} {currency}
+            {formatAmt(sub.costs ? sub.costs.week : (sub.amount * 12) / 52)} {currency}
           </div>
         </div>
         <div className="text-right">
           <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Annual</div>
           <div className="text-[11px] font-bold tabular-nums">
-            {formatAmt(sub.amount * 12)} {currency}
+            {formatAmt(sub.costs ? sub.costs.year : sub.amount * 12)} {currency}
           </div>
         </div>
       </div>
@@ -197,10 +179,33 @@ export default function ArcWalletStack({
   onLogSubPaid,
   onSkipSubMonth,
   onEditSub,
+  onSaveSub,
+  onPauseSub,
+  onRequestCancel,
+  onUndoCancel,
+  accounts = [],
+  categories,
+  yearlySupported = true,
   focusedSubId,
   setFocusedSubId,
   isViewer = false,
 }) {
+  const [editing, setEditing] = useState(false);
+  const [savedPulse, setSavedPulse] = useState(0);
+  useEffect(() => {
+    if (!savedPulse) return;
+    const t = setTimeout(() => setSavedPulse(0), 1100);
+    return () => clearTimeout(t);
+  }, [savedPulse]);
+  const reduceMotion = useReducedMotion();
+  const swapMotion = reduceMotion
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.12 } }
+    : {
+        initial: { opacity: 0, y: 8, filter: 'blur(4px)' },
+        animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+        exit: { opacity: 0, y: -6, filter: 'blur(4px)' },
+        transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+      };
   const headerRef = useRef(null);
   const stageRef = useRef(null);
   const panelInnerRef = useRef(null);
@@ -252,9 +257,9 @@ export default function ArcWalletStack({
   // Real matching history for the opened subscription
   const billingHistory = useMemo(() => {
     if (!panelSub) return [];
-    const nameLower = panelSub.name.trim().toLowerCase();
+    const raw = panelSub.raw || panelSub;
     return allEntries
-      .filter((e) => e.type === 'expense' && e.title.trim().toLowerCase() === nameLower)
+      .filter((e) => e.type === 'expense' && entryMatchesSub(e.raw || e, raw))
       .slice(0, 4);
   }, [panelSub, allEntries]);
 
@@ -286,13 +291,14 @@ export default function ArcWalletStack({
       ro.observe(el);
       return () => ro.disconnect();
     }
-  }, [isOpen, openId, openSub?.rating, billingHistory.length]);
+  }, [isOpen, openId, openSub?.rating, billingHistory.length, editing]);
 
   const openPass = (subId, { focusCard = false } = {}) => {
     const idx = orderedSubs.findIndex((s) => s.id === subId);
     if (idx < 0) return;
     closingRef.current = false;
     openIdRef.current = subId;
+    setEditing(false);
     setFanExtra(0);
     setOpenId(subId);
     dismissY.set(0);
@@ -311,6 +317,7 @@ export default function ArcWalletStack({
   const closePass = (restoreFocus = false) => {
     const prevId = openIdRef.current;
     if (!prevId) return;
+    setEditing(false);   // closing discards an unsaved edit
     openIdRef.current = null;
     setOpenId(null);
     animate(dismissY, 0, CARD_SPRING);
@@ -579,8 +586,55 @@ export default function ArcWalletStack({
               }}
             >
               <div ref={panelInnerRef} className="space-y-2.5">
-                {!isViewer && (
-                  <div className="surface-card p-3 space-y-2.5">
+                <AnimatePresence mode="wait" initial={false}>
+                {editing && !isViewer && (
+                  <motion.div key="edit" {...swapMotion} className="surface-card p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[14px] font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>Edit {panelSub.name}</h3>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <HeaderIcon label="Cancel editing" light onClick={() => setEditing(false)}>
+                          <X size={14} />
+                        </HeaderIcon>
+                        <HeaderIcon label="Save changes" light primary type="submit" form={`passedit-${panelSub.id}`}>
+                          <Check size={14} strokeWidth={3} />
+                        </HeaderIcon>
+                      </div>
+                    </div>
+                    <SubForm
+                      key={`edit-${panelSub.id}`}
+                      formId={`passedit-${panelSub.id}`}
+                      compact
+                      initial={panelSub.raw || panelSub}
+                      accounts={accounts}
+                      categories={categories}
+                      currency={currency}
+                      yearlySupported={yearlySupported}
+                      onCancel={() => setEditing(false)}
+                      onSave={(payload) => {
+                        onSaveSub?.(payload);
+                        setEditing(false);
+                        setSavedPulse(Date.now());
+                      }}
+                    />
+                  </motion.div>
+                )}
+                {!isViewer && !editing && (
+                  <motion.div key="view" {...swapMotion} className="surface-card p-3 space-y-2.5 relative">
+                    <AnimatePresence>
+                      {savedPulse && (
+                        <motion.div
+                          key={savedPulse}
+                          role="status"
+                          initial={reduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.6 }}
+                          animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: [0.6, 1.15, 1] }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.36 }}
+                          className="absolute -top-2 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold shadow"
+                        >
+                          <Check size={11} strokeWidth={3.5} /> Saved
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                     <div className="grid grid-cols-3 gap-1.5">
                       {RATING_LIST.map((r) => {
                         const active = panelSub.rating === r.id;
@@ -603,9 +657,10 @@ export default function ArcWalletStack({
                     </div>
 
                     <div className="flex gap-2">
+                      {!panelSub.paidThisMonth && (
                       <button
                         type="button"
-                        disabled={panelSub.paidThisMonth}
+                        disabled={!panelSub.canLog}
                         onClick={() => {
                           onLogSubPaid?.(panelSub);
                           confetti({ particleCount: 44, spread: 56, origin: { y: 0.6 } });
@@ -614,12 +669,19 @@ export default function ArcWalletStack({
                         style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                       >
                         <Sparkles size={13} />
-                        <span>{panelSub.paidThisMonth ? 'Paid ✓' : 'Log as paid'}</span>
+                        <span>{panelSub.canLog ? 'Log as paid' : 'No renewal due'}</span>
                       </button>
+                      )}
+                      {panelSub.paidThisMonth && (
+                        <span className="flex-1 py-2 text-[12px] font-semibold flex items-center" style={{ color: 'var(--text-secondary)' }}>
+                          Logged {panelSub.yearly ? 'this year' : 'this month'}
+                        </span>
+                      )}
 
+                      {!panelSub.paidThisMonth && (
                       <button
                         type="button"
-                        disabled={panelSub.paidThisMonth}
+                        disabled={!panelSub.canLog}
                         onClick={() => onSkipSubMonth?.(panelSub)}
                         className="flex-1 py-2 rounded-xl text-[12px] font-bold border flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
                         style={{
@@ -629,14 +691,15 @@ export default function ArcWalletStack({
                         }}
                       >
                         <SkipForward size={13} />
-                        <span>{panelSub.skippedThisMonth ? 'Undo skip' : 'Skip month'}</span>
+                        <span>{panelSub.skippedThisMonth ? 'Undo skip' : panelSub.yearly ? 'Skip year' : 'Skip month'}</span>
                       </button>
+                      )}
 
-                      {onEditSub && (
+                      {onSaveSub && (
                         <button
                           type="button"
-                          onClick={() => onEditSub(panelSub)}
-                          aria-label="Edit subscription"
+                          onClick={() => setEditing(true)}
+                          aria-label={`Edit ${panelSub.name}`}
                           className="px-3 py-2 rounded-xl text-[12px] font-bold border flex items-center justify-center"
                           style={{
                             backgroundColor: 'var(--bg-pill)',
@@ -647,9 +710,26 @@ export default function ArcWalletStack({
                           <Pencil size={13} />
                         </button>
                       )}
+                      {onPauseSub && (
+                        <button type="button" onClick={() => onPauseSub(panelSub)} aria-label={panelSub.paused ? `Resume ${panelSub.name}` : `Pause ${panelSub.name}`} title={panelSub.paused ? 'Resume' : 'Pause'} className="px-3 py-2 rounded-xl border flex items-center justify-center" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+                          {panelSub.paused ? <Play size={13} /> : <Pause size={13} />}
+                        </button>
+                      )}
+                      {panelSub.ends && onUndoCancel ? (
+                        <button type="button" onClick={() => onUndoCancel(panelSub)} aria-label="Undo cancel" title="Undo cancel" className="px-3 py-2 rounded-xl border flex items-center justify-center" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+                          <Undo2 size={13} />
+                        </button>
+                      ) : (
+                        onRequestCancel && (
+                          <button type="button" onClick={() => onRequestCancel(panelSub)} aria-label="Cancel subscription" title="Cancel subscription" className="px-3 py-2 rounded-xl border flex items-center justify-center text-rose-500" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}>
+                            <Ban size={13} />
+                          </button>
+                        )
+                      )}
                     </div>
-                  </div>
+                  </motion.div>
                 )}
+                </AnimatePresence>
 
                 {/* Billing Timeline */}
                 <div className="surface-card p-3 space-y-1.5">
@@ -670,7 +750,7 @@ export default function ArcWalletStack({
                     <div className="flex items-center gap-2 min-w-0">
                       <CalendarClock size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
                       <div className="text-[11px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                        Next · {panelSub.nextDate}
+                        {`${nextField(panelSub).label} · ${nextField(panelSub).value}`}
                       </div>
                     </div>
                     <span className="text-[11px] font-extrabold tabular-nums shrink-0" style={{ color: 'var(--accent)' }}>
@@ -695,7 +775,7 @@ export default function ArcWalletStack({
                         <div className="flex items-center gap-2 min-w-0">
                           <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
                           <span className="text-[11px] font-semibold truncate">
-                            {item.date} · {item.account}
+                            {fmtDate(item.date)} · {item.account}
                           </span>
                         </div>
                         <span className="text-[11px] font-bold tabular-nums shrink-0">

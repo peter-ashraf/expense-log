@@ -4,34 +4,108 @@
 import * as store from './store.js';
 import { esc, todayStr, monthKeyOf, haptic } from './util.js';
 
-// ---- brands: official logos (Simple Icons, CC0, stored in icons/brands) and brand colours
+// ---- brands: official logos (Simple Icons, CC0, stored in icons/brands) and brand colours.
+// [pattern, bundled logo slug ('' = none in the set: colour + first letter), colour, known website (only ever used as a
+// suggestion in the icon chooser; nothing is fetched until the person saves a website on the subscription)]
 const BRANDS = [
-  [/netflix/i, 'netflix', '#E50914'], [/spotify/i, 'spotify', '#1DB954'], [/youtube\s*music/i, 'youtubemusic', '#FF0000'],
-  [/youtube/i, 'youtube', '#FF0000'], [/playstation|ps\s*plus|psn/i, 'playstation', '#0070D1'], [/icloud/i, 'icloud', '#3693F3'],
-  [/apple\s*music/i, 'applemusic', '#FA243C'], [/apple\s*tv/i, 'appletv', '#1C1C1E'], [/claude/i, 'claude', '#D97757'],
-  [/hbo|\bmax\b/i, 'hbomax', '#5822B4'], [/crunchyroll/i, 'crunchyroll', '#F47521'], [/twitch/i, 'twitch', '#9146FF'],
-  [/discord|nitro/i, 'discord', '#5865F2'], [/duolingo/i, 'duolingo', '#58CC02'], [/notion/i, 'notion', '#2F2F2F'],
-  [/google\s*(one|drive)/i, 'googledrive', '#4285F4'], [/dropbox/i, 'dropbox', '#0061FF'], [/\bx\b|twitter/i, 'x', '#14171A'],
-  [/telegram/i, 'telegram', '#26A5E4'], [/patreon/i, 'patreon', '#FF424D'], [/steam/i, 'steam', '#1B2838'],
-  [/epic/i, 'epicgames', '#313131'], [/deezer/i, 'deezer', '#A238FF'], [/soundcloud/i, 'soundcloud', '#FF5500'],
-  [/tidal/i, 'tidal', '#1F1F1F'], [/audible/i, 'audible', '#F8991C'], [/github|copilot/i, 'github', '#181717'],
-  [/perplexity/i, 'perplexity', '#1FB8CD'], [/1password/i, '1password', '#3B66BC'], [/nordvpn/i, 'nordvpn', '#4687FF'],
-  [/expressvpn/i, 'expressvpn', '#DA3940'], [/proton/i, 'protonvpn', '#6D4AFF'],
-  // known services without a logo in the set: their colour, and the first letter
-  [/shahid|شاهد/i, '', '#16C2A3'], [/anghami|انغامي/i, '', '#8C33FF'], [/osn/i, '', '#E4002B'], [/watch\s*it|واتش/i, '', '#E30613'],
-  [/chatgpt|openai/i, '', '#10A37F'], [/disney/i, '', '#113CCF'], [/prime/i, '', '#00A8E1'], [/xbox|game\s*pass/i, '', '#107C10'],
-  [/gemini/i, '', '#4E7CF6'], [/canva/i, '', '#00C4CC'], [/adobe/i, '', '#FA0F00'], [/microsoft|office|365/i, '', '#D83B01'],
-  [/linkedin/i, '', '#0A66C2'], [/gym|fitness/i, '', '#F97316'],
+  [/netflix/i, 'netflix', '#E50914', 'netflix.com'], [/spotify/i, 'spotify', '#1DB954', 'spotify.com'], [/youtube\s*music/i, 'youtubemusic', '#FF0000', 'music.youtube.com'],
+  [/youtube/i, 'youtube', '#FF0000', 'youtube.com'], [/playstation|ps\s*plus|psn/i, 'playstation', '#0070D1', 'playstation.com'], [/icloud/i, 'icloud', '#3693F3', 'icloud.com'],
+  [/apple\s*music/i, 'applemusic', '#FA243C', 'music.apple.com'], [/apple\s*tv/i, 'appletv', '#1C1C1E', 'tv.apple.com'], [/apple\s*arcade/i, 'applearcade', '#1C1C1E', 'apple.com'],
+  [/apple\s*one|\bapple\b/i, 'apple', '#1C1C1E', 'apple.com'], [/claude|anthropic/i, 'claude', '#D97757', 'claude.ai'],
+  [/hbo|\bmax\b/i, 'hbomax', '#5822B4', 'max.com'], [/crunchyroll/i, 'crunchyroll', '#F47521', 'crunchyroll.com'], [/twitch/i, 'twitch', '#9146FF', 'twitch.tv'],
+  [/discord|nitro/i, 'discord', '#5865F2', 'discord.com'], [/duolingo/i, 'duolingo', '#58CC02', 'duolingo.com'], [/notion/i, 'notion', '#2F2F2F', 'notion.so'],
+  [/gemini|google\s*ai|bard/i, 'googlegemini', '#4E7CF6', 'gemini.google.com'],
+  [/google\s*(one|drive|storage)/i, 'googledrive', '#4285F4', 'one.google.com'], [/dropbox/i, 'dropbox', '#0061FF', 'dropbox.com'], [/\bx\b|twitter/i, 'x', '#14171A', 'x.com'],
+  [/telegram/i, 'telegram', '#26A5E4', 'telegram.org'], [/patreon/i, 'patreon', '#FF424D', 'patreon.com'], [/steam/i, 'steam', '#1B2838', 'steampowered.com'],
+  [/epic/i, 'epicgames', '#313131', 'epicgames.com'], [/deezer/i, 'deezer', '#A238FF', 'deezer.com'], [/soundcloud/i, 'soundcloud', '#FF5500', 'soundcloud.com'],
+  [/tidal/i, 'tidal', '#1F1F1F', 'tidal.com'], [/audible/i, 'audible', '#F8991C', 'audible.com'], [/github|copilot/i, 'github', '#181717', 'github.com'],
+  [/perplexity/i, 'perplexity', '#1FB8CD', 'perplexity.ai'], [/1password/i, '1password', '#3B66BC', '1password.com'], [/nordvpn/i, 'nordvpn', '#4687FF', 'nordvpn.com'],
+  [/expressvpn/i, 'expressvpn', '#DA3940', 'expressvpn.com'], [/proton/i, 'protonvpn', '#6D4AFF', 'proton.me'],
+  [/chat\s*gpt|openai/i, 'openai', '#10A37F', 'openai.com'], [/prime\s*video|amazon\s*prime|\bprime\b/i, 'primevideo', '#00A8E1', 'primevideo.com'],
+  [/xbox|game\s*pass/i, 'xbox', '#107C10', 'xbox.com'], [/canva/i, 'canva', '#00C4CC', 'canva.com'], [/adobe|photoshop|lightroom|creative\s*cloud/i, 'adobe', '#FA0F00', 'adobe.com'],
+  [/microsoft|office|\b365\b|onedrive/i, 'microsoft', '#D83B01', 'microsoft.com'], [/linkedin/i, 'linkedin', '#0A66C2', 'linkedin.com'],
+  [/uber/i, 'uber', '#000000', 'uber.com'], [/vodafone|فودافون/i, 'vodafone', '#E60000', 'vodafone.com.eg'], [/orange|اورانج/i, 'orange', '#FF7900', 'orange.eg'],
+  [/chess\.?com|\bchess\b/i, 'chessdotcom', '#81B64C', 'chess.com'], [/medium/i, 'medium', '#000000', 'medium.com'], [/figma/i, 'figma', '#F24E1E', 'figma.com'],
+  [/cursor/i, 'cursor', '#000000', 'cursor.com'], [/grammarly/i, 'grammarly', '#15C39A', 'grammarly.com'],
+  // known services without a logo in the set: their colour, and the first letter (or a website icon, if the person turns it on)
+  [/shahid|شاهد/i, '', '#16C2A3', 'shahid.mbc.net'], [/anghami|انغامي/i, '', '#8C33FF', 'anghami.com'], [/\bosn\b/i, '', '#E4002B', 'osnplus.com'],
+  [/watch\s*it|واتش/i, '', '#E30613', 'watchit.com'], [/starz/i, '', '#000000', 'starzplay.com'], [/disney/i, '', '#113CCF', 'disneyplus.com'],
+  [/careem/i, '', '#4CAF50', 'careem.com'], [/etisalat|\be&|اتصالات/i, '', '#E00800', 'etisalat.eg'], [/telecom\s*egypt|\bwe\b/i, '', '#5C2D91', 'te.eg'],
+  [/midjourney/i, '', '#000000', 'midjourney.com'], [/gym|fitness/i, '', '#F97316', ''],
 ];
+export const BUNDLED_LOGOS = [...new Set(BRANDS.map((b) => b[1]).filter(Boolean))].sort();
 const SWATCHES = ['#E50914', '#F97316', '#EAB308', '#16A34A', '#0EA5E9', '#2563EB', '#7C3AED', '#DB2777', '#334155'];
+const brandRow = (name) => BRANDS.findIndex(([re]) => re.test(name || ''));
 export function brandOf(name) {
-  for (const [re, logo, color] of BRANDS) if (re.test(name || '')) return { logo, color };
+  const i = brandRow(name);
+  if (i >= 0) return { logo: BRANDS[i][1], color: BRANDS[i][2], domain: BRANDS[i][3] || '' };
   let h = 0; for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return { logo: '', color: SWATCHES[h % SWATCHES.length] };
+  return { logo: '', color: SWATCHES[h % SWATCHES.length], domain: '' };
+}
+// a bare host name from what was typed ("https://www.Shahid.net/home" -> "shahid.net"), or '' if it does not look like one
+export function cleanDomain(v) {
+  const d = String(v || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[/?#\s]/)[0];
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) && d.length <= 80 ? d : '';
+}
+export const faviconUrl = (domain) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
+// What to draw for a subscription, decided at render time so new bundled logos reach old subscriptions too.
+// The stored Logo wins when it is an explicit choice: a bundled slug, "fav:<domain>" (website icon) or a "data:" image.
+export function resolveLogo(s) {
+  const stored = String((s && s.logo) || '');
+  const b = brandOf(s && s.name);
+  const auto = !s || !s.color || SWATCHES.includes(String(s.color).toUpperCase()) || String(s.color).toUpperCase() === b.color.toUpperCase();
+  const color = auto && (b.logo || brandRow(s && s.name) >= 0) ? b.color : (s && s.color) || b.color;
+  if (/^data:image\//.test(stored)) return { kind: 'img', src: stored, color };
+  if (/^fav:/.test(stored) && cleanDomain(stored.slice(4))) return { kind: 'fav', domain: cleanDomain(stored.slice(4)), src: faviconUrl(cleanDomain(stored.slice(4))), color };
+  if (stored && BUNDLED_LOGOS.includes(stored)) return { kind: 'slug', slug: stored, color };
+  if (b.logo) return { kind: 'slug', slug: b.logo, color };
+  return { kind: 'letter', letter: String((s && s.name) || '?').trim().charAt(0).toUpperCase() || '?', color };
 }
 // a full address: browsers disagree on what a relative url() inside a CSS variable is relative to
 const logoUrl = (slug) => new URL(`icons/brands/${slug}.svg`, document.baseURI).href;
-const glyph = (s) => (s.logo ? `<i class="bl" style="--m:url('${esc(logoUrl(s.logo))}')"></i>` : esc((s.name || '?').trim().charAt(0).toUpperCase()));
+const glyph = (s) => {
+  const r = resolveLogo(s);
+  if (r.kind === 'slug') return `<i class="bl" style="--m:url('${esc(logoUrl(r.slug))}')"></i>`;
+  if (r.kind === 'img' || r.kind === 'fav') return `<img class="bl-img" alt="" src="${esc(r.src)}" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${esc((s.name || '?').trim().charAt(0).toUpperCase().replace(/'/g, ''))}'))" style="width:70%;height:70%;object-fit:contain;border-radius:4px">`;
+  return esc(r.letter);
+};
+
+// ---- matching purchases to subscriptions (one helper for "paid this month" and the suggestions)
+const STOP = new Set(['sub', 'subs', 'subscription', 'subscriptions', 'monthly', 'yearly', 'annual', 'plan', 'premium', 'pro', 'plus', 'membership', 'renewal', 'the', 'payment', 'bill', 'اشتراك']);
+export function normName(name) {
+  return String(name || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter((w) => w && !STOP.has(w)).join(' ');
+}
+export function namesMatch(a, b) {
+  if (!a || !b) return false;
+  if (String(a).trim().toLowerCase() === String(b).trim().toLowerCase()) return true;
+  const ia = brandRow(a);
+  if (ia >= 0 && ia === brandRow(b)) return true;
+  const na = normName(a), nb = normName(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if ((na.length >= 3 && nb.includes(na)) || (nb.length >= 3 && na.includes(nb))) return true;
+  const tb = new Set(nb.split(' '));
+  return na.split(' ').some((w) => w.length >= 4 && tb.has(w));
+}
+export const amountClose = (a, b, tol = 0.15) => { a = Number(a); b = Number(b); return a > 0 && b > 0 && Math.abs(a - b) <= tol * Math.max(a, b); };
+// does this entry look like a payment of this subscription? exact name (as before), or a matching name with an amount within 15%
+export function entryMatchesSub(e, s) {
+  if (!e || e.type !== 'Expense' || !s) return false;
+  const d = String(e.description || '').trim();
+  if (d.toLowerCase() === String(s.name || '').trim().toLowerCase()) return true;
+  return namesMatch(d, s.name) && amountClose(e.amount, s.amount);
+}
+
+// ---- billing cycle: '' / 'monthly', or 'yearly-MM' (the amount is then per year, renewing on day `day` of month MM)
+export function cycleOf(s) {
+  const m = /^yearly-(\d{2})$/.exec(String((s && s.cycle) || ''));
+  return m ? { yearly: true, month: Math.min(12, Math.max(1, +m[1])) } : { yearly: false, month: 0 };
+}
+export function costs(s) {
+  const year = cycleOf(s).yearly ? Number(s.amount) || 0 : (Number(s.amount) || 0) * 12;
+  const r2 = (n) => Math.round(n * 100) / 100;
+  return { year: r2(year), month: r2(year / 12), week: r2(year / 52), day: r2(year / 365) };
+}
 
 // ---- dates and state of each subscription this month
 const pad = (n) => String(n).padStart(2, '0');
@@ -40,61 +114,99 @@ function dateIn(key, day) { const [y, m] = key.split('-').map(Number); return `$
 function nextKey(key) { const [y, m] = key.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; }
 const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
 
-function paidThisMonth(s, key) {
+function paidIn(s, key) {
   const m = store.view().by[key];
-  const n = s.name.toLowerCase();
-  return !!(m && m.entries.some((e) => e.type === 'Expense' && e.description.trim().toLowerCase() === n));
+  return !!(m && m.entries.some((e) => entryMatchesSub(e, s)));
 }
+// `key` is the month of the current renewal (this month, or for a yearly plan the renewal month of this cycle).
+// `ends` (YYYY-MM-DD, set by "Cancel at end of period"): no renewal after it; after it the subscription has ended.
 export function stateOf(s, today = todayStr()) {
-  const key = monthKeyOf(today);
+  const cyc = cycleOf(s);
+  let key = monthKeyOf(today);
+  let afterKey = nextKey(key);
+  if (cyc.yearly) {
+    const y = +today.slice(0, 4);
+    key = `${y}-${pad(cyc.month)}`;
+    // a renewal more than a month in the past (and not logged) is not "late" for the rest of the year: look at next year's
+    if (daysBetween(dateIn(key, s.day), today) > 31 && !paidIn(s, key) && s.skipped !== key) key = `${y + 1}-${pad(cyc.month)}`;
+    afterKey = `${+key.slice(0, 4) + 1}-${pad(cyc.month)}`;
+  }
   const thisDate = dateIn(key, s.day);
-  const paid = paidThisMonth(s, key);
+  const paid = paidIn(s, key);
   const skipped = s.skipped === key;
   const handled = paid || skipped;
-  const next = handled ? dateIn(nextKey(key), s.day) : thisDate;   // not handled yet: this month's date (maybe already past)
-  const overdue = !handled && !s.paused && thisDate < today;
-  return { key, thisDate, paid, skipped, next, until: daysBetween(today, next), overdue };
+  let next = handled ? dateIn(afterKey, s.day) : thisDate;   // not handled yet: this period's date (maybe already past)
+  const ends = /^\d{4}-\d{2}-\d{2}$/.test(String(s.ends || '')) ? s.ends : '';
+  const ended = !!ends && today > ends;
+  const thisCounts = !ends || thisDate <= ends;              // a renewal after the end date never happens
+  const noMore = !!ends && next > ends;
+  if (noMore) next = '';
+  const overdue = !handled && !s.paused && thisCounts && !ended && thisDate < today;
+  return { key, thisDate, paid, skipped, next, until: next ? daysBetween(today, next) : 9999, overdue, ends, ended, noMore, canLog: !paid && thisCounts && !ended, yearly: cyc.yearly };
 }
-const whenTxt = (st) => (st.overdue ? `${-st.until} day${st.until === -1 ? '' : 's'} late` : st.until === 0 ? 'today' : st.until === 1 ? 'tomorrow' : `in ${st.until} days`);
+const whenTxt = (st) => (st.ended ? 'Ended' : st.noMore ? `Ends ${st.ends}` : st.overdue ? `${-st.until} day${st.until === -1 ? '' : 's'} late` : st.until === 0 ? 'today' : st.until === 1 ? 'tomorrow' : `in ${st.until} days`);
 const ord = (d) => d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
 
 export function liveSubs() {
-  return store.view().subs.filter((s) => !s.paused).map((s) => ({ s, st: stateOf(s) })).sort((a, b) => a.st.until - b.st.until);
+  return store.view().subs.filter((s) => !s.paused).map((s) => ({ s, st: stateOf(s) })).filter((x) => !x.st.ended).sort((a, b) => a.st.until - b.st.until);
 }
 
 // ---- Home: the next renewal in one slim row
 export function homeStrip(fmt) {
   const v = store.view();
   if (!v.subs || !v.subs.length) return '';
-  const due = liveSubs().filter((x) => !x.st.paid && !x.st.skipped);
+  const due = liveSubs().filter((x) => !x.st.paid && !x.st.skipped && !x.st.noMore);
   if (!due.length) return '';
   const { s, st } = due[0];
   const p = Math.max(0.04, 1 - Math.max(0, st.until) / 31);
-  return `<button class="card subs-strip" data-act="open-subs" style="--c:${esc(s.color || '#5B5BF0')}">
+  return `<button class="card subs-strip" data-act="open-subs" style="--c:${esc(resolveLogo(s).color || '#5B5BF0')}">
       <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="18" cy="18" r="15" fill="none" stroke="var(--c)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(p * 94).toFixed(1)} 94" transform="rotate(-90 18 18)"/></svg>
       <span class="subs-strip-t"><b>${esc(s.name)}</b><small>${st.overdue ? 'renewal was ' : 'renews '}${esc(whenTxt(st))}${due.length > 1 ? ` · ${due.length - 1} more this month` : ''}</small></span>
       <b class="subs-strip-a">${esc(fmt(s.amount))}</b>
     </button>`;
 }
 
-// ---- suggestions: the same purchase in at least two of the last three months, not yet a subscription
-function spotted() {
-  const v = store.view();
-  const have = new Set(v.subs.map((s) => s.name.toLowerCase()));
-  const recent = v.months.slice(-3);
+// ---- suggestions: purchases that look like a subscription and are not one yet. Only:
+//  - an entry in a Subscriptions category (or a sub-category that reads like one: streaming, membership, ...), or
+//  - a name that is a known service (BRANDS), or
+//  - the same thing every month for 3+ consecutive months, amount within 5%, on about the same day (±5),
+//    outside everyday categories (food, fuel, transport, shopping, ...) and not rent / salary-like names.
+// Grouped by normalised name; anything matching an existing subscription (name/brand + amount within 15%) and anything
+// the person said not to suggest (`ignored`: the group keys) is left out.
+const SUBLIKE_RE = /subscri|streaming|membership|netflix|spotify|youtube|premium|cloud|services/i;
+const EVERYDAY_RE = /food|grocer|dining|restaurant|coffee|fuel|gas|petrol|transport|taxi|transit|metro|uber\s*ride|shopping|clothes|electronic|household|travel|flight|hotel|pharmacy|doctor|income|transfer/i;
+const NOT_SUB_RE = /\b(rent|salary|loan|installment|tuition|school|insurance)\b|ايجار|إيجار/i;
+const mkNext = (k) => { const [y, m] = k.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
+export function spotCandidates(v, ignored = []) {
+  const skip = new Set(ignored || []);
+  const recent = v.months.slice(-4);
   const seen = new Map();
-  recent.forEach((k) => v.by[k].entries.forEach((e) => {
-    if (e.type !== 'Expense' || !e.description.trim()) return;
-    const n = e.description.trim().toLowerCase();
-    if (have.has(n)) return;
-    const g = seen.get(n) || { name: e.description.trim(), months: new Set(), amounts: [], last: e, cat: e.category === 'Subscriptions' };
-    g.months.add(k); g.amounts.push(e.amount); if (e.date > g.last.date) g.last = e;
-    seen.set(n, g);
+  recent.forEach((k) => (v.by[k] ? v.by[k].entries : []).forEach((e) => {
+    if (e.type !== 'Expense' || !String(e.description || '').trim()) return;
+    if (v.subs.some((s) => entryMatchesSub(e, s) || (namesMatch(e.description, s.name) && amountClose(e.amount, costs(s).month)))) return;
+    const key = normName(e.description) || e.description.trim().toLowerCase();
+    const g = seen.get(key) || { key, name: e.description.trim(), months: new Set(), amounts: [], days: [], last: e, cat: false, everyday: false };
+    g.months.add(k); g.amounts.push(Number(e.amount)); g.days.push(+String(e.date).slice(8, 10));
+    if (String(e.category).toLowerCase() === 'subscriptions' || SUBLIKE_RE.test(e.sub || '')) g.cat = true;
+    if (EVERYDAY_RE.test(`${e.category} ${e.sub || ''}`)) g.everyday = true;
+    if (e.date > g.last.date) g.last = e;
+    seen.set(key, g);
   }));
-  return [...seen.values()].filter((g) => {
+  const all = [...seen.values()].filter((g) => {
+    if (NOT_SUB_RE.test(g.name)) return false;
+    if (g.cat || brandRow(g.name) >= 0) return true;
+    if (g.everyday) return false;
+    const ks = [...g.months].sort();
+    let run = 1, best = 1;
+    for (let i = 1; i < ks.length; i++) { run = ks[i] === mkNext(ks[i - 1]) ? run + 1 : 1; best = Math.max(best, run); }
     const lo = Math.min(...g.amounts), hi = Math.max(...g.amounts);
-    return (g.months.size >= 2 && hi <= lo * 1.15) || (g.cat && g.months.size >= 1);
-  }).slice(0, 4);
+    const dLo = Math.min(...g.days), dHi = Math.max(...g.days);
+    return best >= 3 && g.amounts.length <= ks.length + 1 && hi <= lo * 1.05 && dHi - dLo <= 5;
+  });
+  return { list: all.filter((g) => !skip.has(g.key)).slice(0, 4), hidden: all.filter((g) => skip.has(g.key)) };
+}
+function spotted() {
+  return spotCandidates(store.view(), store.ignoredSuggestions()).list;
 }
 
 // ---- the page

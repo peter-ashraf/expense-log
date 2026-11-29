@@ -1,10 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence, useMotionValue, useSpring } from 'motion/react';
+import { motion, AnimatePresence, useMotionValue, useSpring, useReducedMotion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import confetti from 'canvas-confetti';
-import { Sparkles, X, RotateCw, Pencil } from 'lucide-react';
+import { Sparkles, X, RotateCw, Pencil, Pause, Play, Ban, Undo2, Check } from 'lucide-react';
 import { formatAmt } from '../lib/helpers';
+import { SubLogo, StatusBadge, SubForm, renewLine, HeaderIcon, nextField } from './SubParts';
 
 const RATINGS = [
   { id: 'love', emoji: '🔥', label: '🔥 Worth it' },
@@ -22,28 +23,7 @@ function cardGradient(color) {
 }
 
 function BrandMark({ sub }) {
-  return (
-    <span
-      className="w-8 h-8 rounded-[10px] bg-white/95 flex items-center justify-center shrink-0 shadow-sm"
-      style={{ color: sub.color || '#4F46E5' }}
-    >
-      {sub.logo ? (
-        <span
-          aria-hidden="true"
-          className="w-[18px] h-[18px] block"
-          style={{
-            backgroundColor: 'currentColor',
-            WebkitMask: `url('icons/brands/${sub.logo}.svg') center / contain no-repeat`,
-            mask: `url('icons/brands/${sub.logo}.svg') center / contain no-repeat`,
-          }}
-        />
-      ) : (
-        <span className="text-[14px] font-black leading-none">
-          {(sub.name || '?').trim().charAt(0).toUpperCase()}
-        </span>
-      )}
-    </span>
-  );
+  return <SubLogo sub={sub} size={32} inner={18} radius={10} />;
 }
 
 function CardFrontContent({
@@ -56,15 +36,7 @@ function CardFrontContent({
   onFlipToBack,
   onClose,
 }) {
-  const statusTxt = sub.paidThisMonth
-    ? 'Paid ✓'
-    : sub.skippedThisMonth
-      ? 'Skipped'
-      : sub.daysLeft < 0
-        ? `${-sub.daysLeft}d late`
-        : sub.daysLeft === 0
-          ? 'Today'
-          : `in ${sub.daysLeft}d`;
+  const nf = nextField(sub);
 
   return (
     <div
@@ -81,19 +53,23 @@ function CardFrontContent({
       />
 
       {/* Top Row: Brand Mark, Name, Monthly EGP */}
-      <div className="relative z-10 flex items-center gap-2.5">
+      <div className="relative z-10 flex items-start gap-2.5">
         <BrandMark sub={sub} />
         <div className="flex-1 min-w-0">
-          <div className="text-[15px] font-extrabold leading-tight truncate">{sub.name}</div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[15px] font-extrabold leading-tight truncate">{sub.name}</span>
+            {!showFlipToBack && <span className="shrink-0"><StatusBadge sub={sub} /></span>}
+          </div>
           <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75 truncate">
             {sub.category || 'Subscription'} · {sub.account || 'Card'}
           </div>
         </div>
         <div className="text-right shrink-0">
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Monthly</div>
+          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{sub.yearly ? 'Yearly' : 'Monthly'}</div>
           <div className="text-[16px] font-extrabold tabular-nums leading-tight">
             {formatAmt(sub.amount)} <span className="text-[10px] font-semibold">{currency}</span>
           </div>
+
         </div>
         {showFlipToBack && !isFocused && (
           <button
@@ -165,17 +141,17 @@ function CardFrontContent({
       {/* Bottom 3-Column Meta Grid */}
       <div className="relative z-10 grid grid-cols-3 gap-2 pt-1">
         <div>
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Next</div>
-          <div className="text-[13px] font-bold tabular-nums truncate">{statusTxt}</div>
+          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{nf.label}</div>
+          <div className="text-[13px] font-bold tabular-nums truncate">{nf.value}</div>
         </div>
         <div>
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Account</div>
-          <div className="text-[13px] font-bold truncate">{sub.account}</div>
+          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per day</div>
+          <div className="text-[13px] font-bold tabular-nums truncate">{(sub.costs ? sub.costs.day : sub.amount / 30).toFixed(2)}</div>
         </div>
         <div className="text-right">
           <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per year</div>
           <div className="text-[13px] font-bold tabular-nums truncate">
-            {formatAmt(sub.amount * 12)}
+            {formatAmt(sub.costs ? sub.costs.year : sub.amount * 12)}
           </div>
         </div>
       </div>
@@ -190,10 +166,34 @@ export default function WalletStack3D({
   onLogSubPaid,
   onSkipSubMonth,
   onEditSub,
+  onSaveSub,
+  onPauseSub,
+  onRequestCancel,
+  onUndoCancel,
+  accounts = [],
+  categories,
+  yearlySupported = true,
   focusedSubId,
   setFocusedSubId,
   isViewer = false,
 }) {
+  const [editing, setEditing] = useState(false);
+  const [savedPulse, setSavedPulse] = useState(0);
+  const reduceMotion = useReducedMotion();
+  // view <-> edit inside the same card: a short crossfade with a slight slide / blur, never a size change
+  const swapMotion = reduceMotion
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.12 } }
+    : {
+        initial: { opacity: 0, y: 8, filter: 'blur(4px)' },
+        animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+        exit: { opacity: 0, y: -6, filter: 'blur(4px)' },
+        transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+      };
+  useEffect(() => {
+    if (!savedPulse) return;
+    const t = setTimeout(() => setSavedPulse(0), 1100);
+    return () => clearTimeout(t);
+  }, [savedPulse]);
   const stackRef = useRef(null);
   const cardRefs = useRef({});
   const sheenRef = useRef(null);
@@ -265,24 +265,25 @@ export default function WalletStack3D({
 
     let dx = 0;
     let dy = 80;
-    let scaleX = 0.95;
-    let scaleY = 0.85;
+    let fromW = targetW * 0.95;
+    let fromH = targetH * 0.85;
 
     if (cardEl) {
       const r = cardEl.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
         dx = r.left + r.width / 2 - centerX;
         dy = r.top + r.height / 2 - centerY;
-        scaleX = Math.max(0.4, r.width / targetW);
-        scaleY = Math.max(0.4, r.height / targetH);
+        fromW = r.width;
+        fromH = r.height;
       }
     }
 
-    return { subId, dx, dy, scaleX, scaleY, targetW, targetH };
+    return { subId, dx, dy, fromW, fromH, targetW, targetH };
   };
 
   const startOpen = (subId) => {
     if (!subId) return;
+    setEditing(false);
     clearSeqTimers();
     closingRef.current = false;
 
@@ -329,6 +330,7 @@ export default function WalletStack3D({
   };
 
   const handleClose = () => {
+    setEditing(false);   // tapping outside / closing discards an unsaved edit
     resetTilt();
     const curStage = stageRef.current;
     if (curStage !== 'clearing' && curStage !== 'open') return;
@@ -394,7 +396,7 @@ export default function WalletStack3D({
 
   const handlePortalMove = (e) => {
     const el = portalCardRef.current;
-    if (!el) return;
+    if (!el || editing) return;
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
@@ -545,18 +547,31 @@ export default function WalletStack3D({
                 {/* Sibling 3: Centered Flight Box */}
                 <motion.div
                   ref={portalCardRef}
+                  // zero squish: the box changes its real width / height (text reflows, never stretches) and moves;
+                  // it is never scaled, so nothing can distort however different the stack slot's shape is
                   initial={{
                     x: portalFocus.dx,
                     y: portalFocus.dy,
-                    scaleX: portalFocus.scaleX,
-                    scaleY: portalFocus.scaleY,
+                    width: portalFocus.fromW,
+                    height: portalFocus.fromH,
+                    marginLeft: -portalFocus.fromW / 2,
+                    marginTop: -portalFocus.fromH / 2 - 14,
                   }}
-                  animate={{ x: 0, y: 0, scaleX: 1, scaleY: 1 }}
+                  animate={{
+                    x: 0,
+                    y: 0,
+                    width: portalFocus.targetW,
+                    height: portalFocus.targetH,
+                    marginLeft: -portalFocus.targetW / 2,
+                    marginTop: -portalFocus.targetH / 2 - 14,
+                  }}
                   exit={{
                     x: portalFocus.dx,
                     y: portalFocus.dy,
-                    scaleX: portalFocus.scaleX,
-                    scaleY: portalFocus.scaleY,
+                    width: portalFocus.fromW,
+                    height: portalFocus.fromH,
+                    marginLeft: -portalFocus.fromW / 2,
+                    marginTop: -portalFocus.fromH / 2 - 14,
                     transition: EXIT_PORTAL_TRANSITION,
                   }}
                   transition={OPEN_PORTAL_TRANSITION}
@@ -569,10 +584,6 @@ export default function WalletStack3D({
                     position: 'absolute',
                     left: '50%',
                     top: '50%',
-                    width: portalFocus.targetW,
-                    height: portalFocus.targetH,
-                    marginLeft: -portalFocus.targetW / 2,
-                    marginTop: -portalFocus.targetH / 2 - 14,
                     perspective: 1200,
                   }}
                 >
@@ -605,13 +616,13 @@ export default function WalletStack3D({
                     />
                   </motion.div>
 
-                  {/* Face 2: Dark Metallic Back Face */}
+                  {/* Face 2: Dark Metallic Back Face (same fixed size as the front; edit happens inside it) */}
                   <motion.div
                     initial={{ rotateY: 180 }}
                     animate={{ rotateY: showFront ? 180 : 0 }}
                     exit={{ rotateY: 180, transition: EXIT_PORTAL_TRANSITION }}
                     transition={OPEN_PORTAL_TRANSITION}
-                    className="rounded-[22px] p-4 border text-white flex flex-col justify-between overflow-hidden select-none"
+                    className="rounded-[22px] border overflow-hidden select-none"
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -632,52 +643,109 @@ export default function WalletStack3D({
                           'linear-gradient(175deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 60%)',
                       }}
                     />
-
-                    {/* Header */}
+                    <AnimatePresence mode="wait" initial={false}>
+                      {editing ? (
+                        <motion.div
+                          key="edit"
+                          {...swapMotion}
+                          className="absolute inset-0 flex flex-col p-3.5 gap-2"
+                          style={{ backgroundColor: 'var(--bg-sheet)', color: 'var(--text-primary)' }}
+                        >
+                          <div className="flex items-center justify-between gap-2 shrink-0">
+                            <h3 className="text-[14px] font-extrabold truncate">Edit {focusedSub.name}</h3>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <HeaderIcon label="Cancel editing" light onClick={() => setEditing(false)}>
+                                <X size={14} />
+                              </HeaderIcon>
+                              <HeaderIcon label="Save changes" light primary type="submit" form={`subedit-${focusedSub.id}`}>
+                                <Check size={14} strokeWidth={3} />
+                              </HeaderIcon>
+                            </div>
+                          </div>
+                          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar -mx-1 px-1 pb-1">
+                            <SubForm
+                              key={`edit-${focusedSub.id}`}
+                              formId={`subedit-${focusedSub.id}`}
+                              compact
+                              initial={focusedSub.raw || focusedSub}
+                              accounts={accounts}
+                              categories={categories}
+                              currency={currency}
+                              yearlySupported={yearlySupported}
+                              onCancel={() => setEditing(false)}
+                              onSave={(payload) => {
+                                onSaveSub?.(payload);
+                                setEditing(false);
+                                setSavedPulse(Date.now());
+                              }}
+                            />
+                          </div>
+                        </motion.div>
+                      ) : (
+                        <motion.div key="view" {...swapMotion} className="absolute inset-0 p-4 text-white flex flex-col justify-between gap-2">
+                    {/* Header: every card action is a small icon here, so the back keeps the front's height */}
                     <div className="relative z-10 flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <BrandMark sub={focusedSub} />
                         <div className="min-w-0">
-                          <h3 className="font-display text-[16px] font-extrabold leading-tight truncate text-white">
-                            {focusedSub.name}
-                          </h3>
-                          <div className="text-[11px] truncate text-white/65">
-                            Renews {focusedSub.nextDate} · day {focusedSub.day}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <h3 className="font-display text-[16px] font-extrabold leading-tight truncate text-white">
+                              {focusedSub.name}
+                            </h3>
+                            <AnimatePresence>
+                              {savedPulse && (
+                                <motion.span
+                                  key={savedPulse}
+                                  initial={reduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.5 }}
+                                  animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: [0.5, 1.25, 1] }}
+                                  exit={{ opacity: 0 }}
+                                  transition={{ duration: 0.36 }}
+                                  role="status"
+                                  aria-label="Saved"
+                                  className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0"
+                                >
+                                  <Check size={10} strokeWidth={3.5} />
+                                </motion.span>
+                              )}
+                            </AnimatePresence>
                           </div>
+                          <div className="text-[11px] leading-snug text-white/70 line-clamp-2 break-words">
+                            {renewLine(focusedSub)}
+                          </div>
+                          {!focusedSub.paidThisMonth && (
+                            <div className="mt-0.5"><StatusBadge sub={focusedSub} /></div>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        {!isViewer && onEditSub && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleClose();
-                              onEditSub(focusedSub);
-                            }}
-                            aria-label="Edit subscription"
-                            className="w-7 h-7 rounded-full flex items-center justify-center bg-white/10 border border-white/15 text-white/90 hover:bg-white/20"
-                          >
+                        {!isViewer && onSaveSub && (
+                          <HeaderIcon label={`Edit ${focusedSub.name}`} onClick={() => { setShowFront(false); setEditing(true); }}>
                             <Pencil size={12} />
-                          </button>
+                          </HeaderIcon>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => setShowFront(true)}
-                          className="h-7 px-2 rounded-full flex items-center gap-1 text-[10px] font-bold bg-white/10 border border-white/15 text-white/90 hover:bg-white/20 active:scale-95 transition-transform"
-                          aria-label="Peek front of card"
-                        >
-                          <RotateCw size={11} />
-                          <span>Peek</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleClose}
-                          aria-label="Close card"
-                          className="w-7 h-7 rounded-full flex items-center justify-center bg-white/10 border border-white/15 text-white/90 hover:bg-white/20 active:scale-90 transition-transform"
-                        >
+                        {!isViewer && onPauseSub && (
+                          <HeaderIcon label={focusedSub.paused ? `Resume ${focusedSub.name}` : `Pause ${focusedSub.name}`} onClick={() => onPauseSub(focusedSub)}>
+                            {focusedSub.paused ? <Play size={12} /> : <Pause size={12} />}
+                          </HeaderIcon>
+                        )}
+                        {!isViewer && focusedSub.ends && onUndoCancel ? (
+                          <HeaderIcon label="Undo cancel" onClick={() => onUndoCancel(focusedSub)}>
+                            <Undo2 size={12} />
+                          </HeaderIcon>
+                        ) : (
+                          !isViewer && onRequestCancel && (
+                            <HeaderIcon label="Cancel subscription" tone="danger" onClick={() => onRequestCancel(focusedSub)}>
+                              <Ban size={12} />
+                            </HeaderIcon>
+                          )
+                        )}
+                        <HeaderIcon label="Peek front of card" onClick={() => setShowFront(true)}>
+                          <RotateCw size={12} />
+                        </HeaderIcon>
+                        <HeaderIcon label="Close card" onClick={handleClose}>
                           <X size={14} />
-                        </button>
+                        </HeaderIcon>
                       </div>
                     </div>
 
@@ -686,19 +754,19 @@ export default function WalletStack3D({
                       <div className="p-2 rounded-xl border bg-white/[0.07] border-white/12">
                         <div className="text-[9px] font-bold uppercase text-white/55">Per Week</div>
                         <div className="text-[13px] font-extrabold tabular-nums text-white">
-                          <NumberFlow value={Math.round(focusedSub.amount / 4.33)} /> {currency}
+                          <NumberFlow value={focusedSub.costs.week} format={{ maximumFractionDigits: 0 }} /> {currency}
                         </div>
                       </div>
                       <div className="p-2 rounded-xl border bg-white/[0.07] border-white/12">
                         <div className="text-[9px] font-bold uppercase text-white/55">Per Day</div>
                         <div className="text-[13px] font-extrabold tabular-nums text-white">
-                          <NumberFlow value={Math.round((focusedSub.amount / 30) * 10) / 10} /> {currency}
+                          <NumberFlow value={focusedSub.costs.day} format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }} /> {currency}
                         </div>
                       </div>
                       <div className="p-2 rounded-xl border bg-white/[0.07] border-white/12">
                         <div className="text-[9px] font-bold uppercase text-white/55">Per Year</div>
                         <div className="text-[13px] font-extrabold tabular-nums text-white">
-                          <NumberFlow value={focusedSub.amount * 12} />
+                          <NumberFlow value={focusedSub.costs.year} format={{ maximumFractionDigits: 0 }} />
                         </div>
                       </div>
                     </div>
@@ -729,10 +797,10 @@ export default function WalletStack3D({
 
                     {/* Action Buttons */}
                     {!isViewer && (
-                      <div className="relative z-10 grid grid-cols-2 gap-2">
+                      <div className={`relative z-10 grid gap-2 ${focusedSub.paidThisMonth ? 'grid-cols-1' : 'grid-cols-2'}`}>
                         <button
                           type="button"
-                          disabled={focusedSub.paidThisMonth}
+                          disabled={!focusedSub.canLog}
                           onClick={() => {
                             onLogSubPaid?.(focusedSub);
                             confetti({ particleCount: 44, spread: 56, origin: { y: 0.6 } });
@@ -742,22 +810,28 @@ export default function WalletStack3D({
                           style={{ backgroundColor: '#FFFFFF', color: '#0B1020' }}
                         >
                           <Sparkles size={13} />
-                          <span>{focusedSub.paidThisMonth ? 'Paid this month ✓' : 'Log as paid'}</span>
+                          <span>{focusedSub.paidThisMonth ? (focusedSub.yearly ? 'Paid ✓' : 'Paid this month ✓') : focusedSub.canLog ? 'Log as paid' : 'No renewal due'}</span>
                         </button>
 
+                        {!focusedSub.paidThisMonth && (
                         <button
                           type="button"
-                          disabled={focusedSub.paidThisMonth}
+                          disabled={!focusedSub.canLog}
                           onClick={() => {
                             onSkipSubMonth?.(focusedSub);
                             handleClose();
                           }}
                           className="py-2.5 rounded-xl text-[12px] font-bold border bg-white/10 border-white/18 text-white active:scale-[0.98] transition-transform disabled:opacity-40"
                         >
-                          {focusedSub.skippedThisMonth ? 'Undo skip' : 'Skip month'}
+                          {focusedSub.skippedThisMonth ? 'Undo skip' : focusedSub.yearly ? 'Skip this year' : 'Skip month'}
                         </button>
+                        )}
                       </div>
                     )}
+
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
                     <div
                       ref={sheenRef}

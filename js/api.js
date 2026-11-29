@@ -69,6 +69,7 @@ function seed() {
     entries.push(e(k + '-11', 'Gym membership', 320, 'Expense', 'Health', 'Gym'));
     entries.push(e(k + '-14', 'Headphones', 899, 'Expense', 'Shopping', 'Electronics'));
     entries.push(e(k + '-18', 'Fuel', 310, 'Expense', 'Transport', 'Fuel'));
+    entries.push(e(k + '-09', 'Anghami Plus', 59.99, 'Expense', 'Subscriptions', 'Other Services'));
   });
   entries.push(e(mk(0) + '-04', 'Taxi', 95, 'Expense', 'Transport', 'Taxi'));
   entries.push(e(mk(0) + '-09', 'Street food', 60, 'Expense', 'Food', 'Dining Out'));
@@ -77,6 +78,7 @@ function seed() {
   const subscriptions = [
     { id: 'demo-sub-nf', name: 'Netflix', amount: 149.99, day: 6, category: 'Subscriptions', sub: 'Netflix', account: 'Credit Card', logo: 'netflix', color: '#E50914', rating: '', paused: false, skipped: '' },
     { id: 'demo-sub-sp', name: 'Spotify', amount: 99, day: 14, category: 'Subscriptions', sub: '', account: 'Credit Card', logo: 'spotify', color: '#1DB954', rating: '🔥', paused: false, skipped: '' },
+    { id: 'demo-sub-gm', name: 'Gemini AI Pro', amount: 650, day: 20, category: 'Subscriptions', sub: '', account: 'Credit Card', logo: '', color: '', rating: '', paused: false, skipped: '' },
     { id: 'demo-sub-gym', name: 'Gym', amount: 320, day: 11, category: 'Health', sub: 'Gym', account: 'Credit Card', logo: '', color: '#F97316', rating: '', paused: false, skipped: '' },
   ];
   return { firstStart: 150000, months: [mk(2), mk(1), mk(0)], entries, accounts, subscriptions, cats: JSON.parse(JSON.stringify(CATS)) };
@@ -94,6 +96,7 @@ function demoTransport(cfg = {}) {
     categories: { order: Object.keys(s.cats || CATS), map: s.cats || CATS },
     accounts: s.accounts || [{ name: 'Credit Card', type: 'card', limit: 0, archived: false }],
     subscriptions: s.subscriptions || [],
+    prefs: s.prefs || {},
     // like the real server, a blank account means the default (first) account
     entries: s.entries.map((x) => ({ ...x, account: x.account || (s.accounts || [{ name: 'Credit Card' }])[0].name })),
     firstStart: s.firstStart,
@@ -176,6 +179,9 @@ function demoTransport(cfg = {}) {
               s.subscriptions = s.subscriptions || [];
               const i = s.subscriptions.findIndex((x) => x.id === op.id);
               if (i >= 0) s.subscriptions[i] = row; else s.subscriptions.push(row);
+            } else if (op.type === 'setPref') {
+              if (op.key !== 'ignoredSuggestions' || !Array.isArray(op.value)) throw new Error('Unknown preference.');
+              s.prefs = { ...(s.prefs || {}), [op.key]: [...new Set(op.value.map((x) => String(x).trim()).filter(Boolean))].slice(-200) };
             } else if (op.type === 'deleteSubscription') {
               s.subscriptions = (s.subscriptions || []).filter((x) => x.id !== op.id);
             } else if (op.type === 'delete') {
