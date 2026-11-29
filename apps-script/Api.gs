@@ -26,6 +26,8 @@ var HEADERS = ['Date', 'Description', 'Amount', 'Type', 'Category', 'Sub-Categor
 var ACCOUNTS_SHEET = 'Accounts';
 var DEFAULT_ACCOUNT = 'Credit Card';
 var SUBS_SHEET = 'Subscriptions';
+var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferences such as ignoredSuggestions
+var PREF_KEYS = { ignoredSuggestions: true };
 var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
 var BALANCE_LABELS = ['Starting Balance', 'Total Spent', 'Available Balance'];
 var HEADER_ROW = 4;
@@ -326,6 +328,7 @@ function snapshot_() {
     categories: { order: cats.order, map: cats.map },
     accounts: readAccounts_(),
     subscriptions: readSubs_(),
+    prefs: readPrefs_(),
     firstStart: firstStart,
     months: sheets.map(function (m) { return m.key; }),
     entries: entries,
@@ -362,6 +365,7 @@ function applyOp_(op) {
   if (op.type === 'deleteAccount') return deleteAccount_(op);
   if (op.type === 'saveSubscription') return saveSub_(op);
   if (op.type === 'deleteSubscription') return deleteSub_(op);
+  if (op.type === 'setPref') return setPref_(op);
   var loc = findById_(op.id);
   if (op.type === 'delete') {
     if (loc) loc.sheet.deleteRow(loc.row);
@@ -941,4 +945,45 @@ function deleteSub_(op) {
   if (!sh || sh.getLastRow() < 2) return;
   var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
   for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === String(op.id)) sh.deleteRow(i + 2);
+}
+
+// ------------------------------------------------------------------ synced preferences (script v12)
+// Hidden "Prefs" tab, Key | Value (JSON). Only known keys are accepted; "ignoredSuggestions" is a list of short strings.
+function readPrefs_() {
+  var out = {};
+  var sh = SpreadsheetApp.getActive().getSheetByName(PREFS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
+    var k = String(r[0] || '').trim();
+    if (!PREF_KEYS[k]) return;
+    try { out[k] = JSON.parse(String(r[1] || 'null')); } catch (e) { /* a hand-edited cell: ignore it */ }
+  });
+  return out;
+}
+
+function setPref_(op) {
+  var key = String(op.key || '').trim();
+  if (!PREF_KEYS[key]) throw new Error('Unknown preference "' + key + '".');
+  var v = op.value;
+  if (key === 'ignoredSuggestions') {
+    if (!Array.isArray(v)) throw new Error('ignoredSuggestions must be a list.');
+    var seen = {};
+    v = v.map(function (x) { return String(x).trim().slice(0, 80); }).filter(function (x) { if (!x || seen[x]) return false; seen[x] = true; return true; }).slice(-200);
+  }
+  var json = JSON.stringify(v);
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(PREFS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(PREFS_SHEET);
+    sh.getRange(1, 1, 1, 2).setValues([['Key', 'Value']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 2, sh.getMaxRows(), 1).setNumberFormat('@');
+    sh.hideSheet();
+  }
+  var last = sh.getLastRow();
+  if (last >= 2) {
+    var keys = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < keys.length; i++) if (String(keys[i][0]).trim() === key) { sh.getRange(i + 2, 2).setValue(json); return; }
+  }
+  sh.appendRow([key, json]);
 }

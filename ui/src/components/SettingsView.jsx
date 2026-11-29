@@ -171,11 +171,11 @@ export default function SettingsView({
   );
 
   // Spotted recurring purchases not yet in subscriptions (the same helper as js/subs.js)
-  const ignoredSugg = state.settings?.ignoredSuggestions || [];
+  const ignoredSugg = store.ignoredSuggestions();   // synced via the sheet's Prefs tab (script v12), else this device only
   const spotted = useMemo(() => spotCandidates(viewData, ignoredSugg), [subscriptions, viewData, ignoredSugg.join('|')]);
   const spottedSubs = spotted.list;
-  const ignoreSuggestion = (key) => store.saveSettings({ ignoredSuggestions: [...new Set([...ignoredSugg, key])].slice(-200) });
-  const unignoreSuggestion = (key) => store.saveSettings({ ignoredSuggestions: ignoredSugg.filter((k) => k !== key) });
+  const ignoreSuggestion = (key) => store.setIgnoredSuggestions([...ignoredSugg, key]);
+  const unignoreSuggestion = (key) => store.setIgnoredSuggestions(ignoredSugg.filter((k) => k !== key));
 
   const canV12 = subsV12(state);
   const openNewSubForm = (preset = null) => {

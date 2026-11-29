@@ -77,8 +77,11 @@ iPhone Shortcut (the existing SMS automation), before the **Get contents of URL*
 - **Status on every card** (also when stacked): "✓ Paid", "Skipped", "in N days", "N days late" or "Ends <date>".
 - **Matching**: one helper (`js/subs.js`) for "paid this month" and suggestions: same brand, or the same name once
   words like sub / premium / pro / plan / membership are dropped, with the amount within 15% (an exact name still
-  counts). Suggestions that match a subscription are left out; "Don't suggest" hides one (kept in this device's
-  settings) and "Hidden suggestions · Show" brings it back.
+  counts). Suggestions that match a subscription are left out; "Don't suggest" hides one and "Hidden suggestions ·
+  Show" brings it back. The hidden list syncs across devices through a hidden `Prefs` tab (`Key | Value`, value as
+  JSON; key `ignoredSuggestions`), written with a queued `setPref` op like any other change and read back with every
+  sync (view-only links can read it, never write it). Keys hidden on a device before then are merged up on the first
+  sync with script v12; against an older script the list stays on the device.
 - **Edit in the opened card**, Pause / Resume, and **Cancel subscription**: "Cancel at end of period" (stays until the
   day before the next renewal, then moves to a collapsed "Ended" list with Restore / Delete; "Undo cancel" while it is
   still running) or "Delete now" (Undo for 8 seconds re-saves it with the same id).

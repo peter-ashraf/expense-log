@@ -199,6 +199,12 @@ function enqueue(op) {
   guard();
   op.opId = uid();
   op.ts = Date.now();
+  if (op.type === 'setPref') {   // only the latest value per key matters
+    S.queue = S.queue.filter((o) => !(o.type === 'setPref' && o.key === op.key));
+    S.queue.push(op);
+    persist(); emit(); scheduleSync();
+    return;
+  }
   if (op.type === 'saveSubscription' || op.type === 'deleteSubscription') {
     // only the latest pending change per subscription matters; a never-uploaded one that is deleted just disappears
     const known = (S.snap.subscriptions || []).some((x) => x.id === op.id);
@@ -359,6 +365,34 @@ export function saveSubscription(sub) {
   return id;
 }
 
+// ---- synced preferences (script v12 "Prefs" tab) ------------------------------
+// Once the server has sent a prefs object (script v12+, and the demo) they sync; an older script has no Prefs tab, so they stay on this device.
+export const prefsSynced = () => !!(S.snap && S.snap.prefs && typeof S.snap.prefs === 'object');
+export function getPref(key) {
+  for (let i = S.queue.length - 1; i >= 0; i--) if (S.queue[i].type === 'setPref' && S.queue[i].key === key) return S.queue[i].value;
+  const p = S.snap && S.snap.prefs;
+  return p && p[key] !== undefined ? p[key] : undefined;
+}
+export function ignoredSuggestions() {
+  const local = (S.settings && S.settings.ignoredSuggestions) || [];
+  if (!prefsSynced()) return local;
+  const synced = getPref('ignoredSuggestions');
+  return [...new Set([...(Array.isArray(synced) ? synced : []), ...local])];
+}
+export function setIgnoredSuggestions(list) {
+  const v = [...new Set(list.map(String))].slice(-200);
+  if (!prefsSynced() || isViewer()) return saveSettings({ ignoredSuggestions: v });
+  guard();
+  enqueue({ type: 'setPref', id: 'pref-ignoredSuggestions', key: 'ignoredSuggestions', value: v });
+  if (S.settings.ignoredSuggestions && S.settings.ignoredSuggestions.length) saveSettings({ ignoredSuggestions: [] });
+}
+// keys hidden on this device before the sheet could hold them: union them up once the script supports it
+function migrateLocalPrefs() {
+  const local = (S.settings && S.settings.ignoredSuggestions) || [];
+  if (!local.length || isViewer() || !(S.snap && S.snap.prefs)) return;
+  setIgnoredSuggestions(ignoredSuggestions());
+}
+
 export function deleteSubscription(id) {
   guard();
   enqueue({ type: 'deleteSubscription', id });
@@ -370,7 +404,7 @@ export function view() {
   const map = new Map(S.snap.entries.map((e) => [e.id, e]));
   const pending = new Set();
   for (const o of S.queue) {
-    if (o.type === 'addCategory' || o.type === 'addSub' || o.type === 'addAccount' || o.type === 'updateAccount' || o.type === 'deleteAccount' || o.type === 'saveSubscription' || o.type === 'deleteSubscription') continue;
+    if (o.type === 'addCategory' || o.type === 'addSub' || o.type === 'addAccount' || o.type === 'updateAccount' || o.type === 'deleteAccount' || o.type === 'saveSubscription' || o.type === 'deleteSubscription' || o.type === 'setPref') continue;
     pending.add(o.id);
     if (o.type === 'delete') map.delete(o.id);
     else map.set(o.id, { id: o.id, ...o.data, amount: Number(o.data.amount) });
@@ -485,12 +519,13 @@ export async function sync() {
     S.queue = S.queue.filter((o) => !done.has(o.opId));
     S.scriptLoader = !!r.loader;
     S.scriptVersion = Number(r.scriptVersion) || 0;   // 0 = an older script that cannot update itself yet
-    S.snap = { categories: r.categories, accounts: r.accounts || [], subscriptions: r.subscriptions, firstStart: r.firstStart, months: r.months, entries: r.entries, ...(r.viewer ? { viewer: r.viewer } : {}) };
+    S.snap = { categories: r.categories, accounts: r.accounts || [], subscriptions: r.subscriptions, ...(r.prefs && typeof r.prefs === 'object' ? { prefs: r.prefs } : {}), firstStart: r.firstStart, months: r.months, entries: r.entries, ...(r.viewer ? { viewer: r.viewer } : {}) };
     S.lastSync = Date.now();
     retries = 0;
     S.status = 'synced';
     S.error = '';
     db.set(k('lastSync'), S.lastSync).catch(() => {});
+    try { migrateLocalPrefs(); } catch (e) { /* view only */ }
   } catch (e) {
     if (inflight !== ctl) return;
     const msg = (e && e.message) || String(e);

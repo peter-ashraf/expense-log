@@ -95,6 +95,7 @@ function demoTransport(cfg = {}) {
     categories: { order: Object.keys(s.cats || CATS), map: s.cats || CATS },
     accounts: s.accounts || [{ name: 'Credit Card', type: 'card', limit: 0, archived: false }],
     subscriptions: s.subscriptions || [],
+    prefs: s.prefs || {},
     // like the real server, a blank account means the default (first) account
     entries: s.entries.map((x) => ({ ...x, account: x.account || (s.accounts || [{ name: 'Credit Card' }])[0].name })),
     firstStart: s.firstStart,
@@ -177,6 +178,9 @@ function demoTransport(cfg = {}) {
               s.subscriptions = s.subscriptions || [];
               const i = s.subscriptions.findIndex((x) => x.id === op.id);
               if (i >= 0) s.subscriptions[i] = row; else s.subscriptions.push(row);
+            } else if (op.type === 'setPref') {
+              if (op.key !== 'ignoredSuggestions' || !Array.isArray(op.value)) throw new Error('Unknown preference.');
+              s.prefs = { ...(s.prefs || {}), [op.key]: [...new Set(op.value.map((x) => String(x).trim()).filter(Boolean))].slice(-200) };
             } else if (op.type === 'deleteSubscription') {
               s.subscriptions = (s.subscriptions || []).filter((x) => x.id !== op.id);
             } else if (op.type === 'delete') {

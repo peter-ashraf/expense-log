@@ -308,6 +308,19 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
     ok(r.subscriptions.length === 0, 'cleaned up');
   }
 
+  // script v12: synced preferences on a hidden Prefs tab
+  {
+    ok(JSON.stringify(call('pull').prefs) === '{}' && !ss.getSheetByName('Prefs'), 'no Prefs tab yet: empty prefs, nothing created on read');
+    r = call('push', { ops: [{ opId: 'p1', type: 'setPref', id: 'pref-x', key: 'ignoredSuggestions', value: ['fuel', ' fuel ', 'headphones', ''] }] });
+    const pt = ss.getSheetByName('Prefs');
+    ok(r.applied.join() === 'p1' && JSON.stringify(r.prefs.ignoredSuggestions) === '["fuel","headphones"]', 'ignoredSuggestions stored (trimmed, no duplicates or blanks)');
+    ok(pt && pt.hiddenSheet && pt.get(1, 1) === 'Key' && pt.get(2, 1) === 'ignoredSuggestions', 'Prefs is a hidden Key | Value tab');
+    r = call('push', { ops: [{ opId: 'p2', type: 'setPref', id: 'pref-x', key: 'ignoredSuggestions', value: ['fuel'] }] });
+    ok(JSON.stringify(r.prefs.ignoredSuggestions) === '["fuel"]' && pt.getLastRow() === 2, 'setting it again replaces the one row');
+    r = call('push', { ops: [{ opId: 'p3', type: 'setPref', id: 'pref-x', key: 'apiKey', value: 'x' }, { opId: 'p4', type: 'setPref', id: 'pref-x', key: 'ignoredSuggestions', value: 'fuel' }] });
+    ok(r.rejected.length === 2 && JSON.stringify(r.prefs) === '{"ignoredSuggestions":["fuel"]}', 'unknown keys and non-lists are rejected');
+  }
+
   // removing an account
   r = call('push', { ops: [{ opId: 'd0', type: 'addAccount', id: 'acc-w', name: 'Wallet', accType: 'cash' }] });
   r = call('push', { ops: [{ opId: 'd1', type: 'add', id: 'w-1', data: { date: '2026-10-02', description: 'Snack', amount: 15, type: 'Expense', category: 'Food', sub: 'Coffee', account: 'Wallet' } }] });
@@ -392,6 +405,7 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   ok(v.ok && v.viewer.name === 'Mona' && v.viewer.note === 'Our budget' && v.entries.length === own.entries.length && v.months.join() === own.months.join(), 'a token can view the same data as pull');
   ok(call('shareList').viewers[0].lastOpened, 'view records when it was last opened');
   const before = JSON.stringify(own.entries);
+  ok(JSON.stringify(v.prefs) === JSON.stringify(own.prefs), 'a token reads the synced prefs');
   for (const a of ['push', 'pull', 'smsAdd', 'smsList', 'smsDone', 'selfUpdate', 'shareCreate', 'shareList', 'shareRevoke'])
     ok(tcall(a, c.token, { ops: [{ opId: 'x', type: 'delete', id: own.entries[0].id }], sms: 'hi', name: 'X', token: c.token, url: 'u' }).error === 'Unauthorized', `a token cannot ${a}`);
   ok(JSON.stringify(call('pull').entries) === before && call('shareList').viewers.length === 2, 'rejected token calls changed nothing');

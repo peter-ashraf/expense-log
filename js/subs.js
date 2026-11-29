@@ -188,7 +188,7 @@ export function spotCandidates(v, ignored = []) {
   return { list: all.filter((g) => !skip.has(g.key)).slice(0, 4), hidden: all.filter((g) => skip.has(g.key)) };
 }
 function spotted() {
-  return spotCandidates(store.view(), (store.getState().settings || {}).ignoredSuggestions).list;
+  return spotCandidates(store.view(), store.ignoredSuggestions()).list;
 }
 
 // ---- the page
