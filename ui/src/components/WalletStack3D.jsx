@@ -13,65 +13,103 @@ const RATINGS = [
   { id: 'sleep', emoji: '💤', label: '💤 Sleepy' },
 ];
 
-const PEEK = 56;
-// compact stack card: header + one row of figures, no empty middle (about 398x162 at a 430px-wide screen)
-const CARD_RATIO = 2.45;
+const PEEK = 58;
+// a real card: ISO ID-1 proportions (85.6 x 54 mm), about 398x251 on a 430px-wide screen
+const CARD_RATIO = 1.586;
 const OPEN_PORTAL_TRANSITION = { duration: 0.52, ease: [0.22, 1, 0.36, 1] };
 const EXIT_PORTAL_TRANSITION = { duration: 0.44, ease: [0.32, 0.72, 0, 1] };
 
-function cardGradient(color) {
-  const c = color || '#6366F1';
-  return `radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, ${c} 75%, #fff 25%) 0%, transparent 56%), linear-gradient(150deg, ${c} 0%, color-mix(in srgb, ${c} 54%, #000 46%) 100%)`;
+// ---- card finish: brand gradient, diagonal sheen, faint noise, thin inner border; text colour picked for AA contrast
+function hexRgb(c) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(c || '').trim());
+  if (!m) return [99, 102, 241];
+  const h = m[1].length === 3 ? m[1].split('').map((x) => x + x).join('') : m[1];
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+}
+const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const rgbCss = (a) => `rgb(${a[0]}, ${a[1]}, ${a[2]})`;
+function lum([r, g, b]) {
+  const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const INK = [17, 20, 28];
+const WHITE = [255, 255, 255];
+// The card is drawn from a lighter top-left stop to a deeper bottom-right one. White text is used when it reaches 4.5:1
+// on the lightest part of the card; otherwise the base is deepened a little (keeps the brand hue), and only if that is
+// not enough the card switches to dark ink.
+export function cardFinish(color) {
+  const c = hexRgb(color);
+  let base = c;
+  for (let k = 0; k < 6 && contrast(WHITE, mixRgb(base, WHITE, 0.1)) < 4.5; k++) base = mixRgb(base, [0, 0, 0], 0.12);
+  const whiteOk = contrast(WHITE, mixRgb(base, WHITE, 0.1)) >= 4.5;
+  if (!whiteOk) base = c;
+  const top = mixRgb(base, WHITE, 0.1);
+  const bottom = mixRgb(base, [0, 0, 0], whiteOk ? 0.38 : 0.18);
+  return {
+    dark: !whiteOk,
+    fg: whiteOk ? '#FFFFFF' : rgbCss(INK),
+    sub: whiteOk ? 'rgba(255,255,255,0.78)' : 'rgba(17,20,28,0.72)',
+    background: `radial-gradient(130% 120% at 0% 0%, ${rgbCss(top)} 0%, ${rgbCss(base)} 46%, ${rgbCss(bottom)} 100%)`,
+  };
 }
 
-function BrandMark({ sub }) {
-  return <SubLogo sub={sub} size={32} inner={18} radius={10} />;
+function BrandMark({ sub, size = 34 }) {
+  return <SubLogo sub={sub} size={size} inner={Math.round(size * 0.55)} radius={Math.round(size * 0.29)} />;
 }
 
+// An Apple Wallet style card face: logo + name (category · account under it) and the status on top, the amount as the
+// hero, and the "cardholder line" (next date, per year) at the bottom. Behind the front card only the top strip shows,
+// so that strip carries the amount too (`strip`).
 function CardFrontContent({
   sub,
   currency = 'EGP',
-  onRateSubscription,
-  interactiveRatings = true,
+  strip = false,
   isFocused = false,
   showFlipToBack = false,
   onFlipToBack,
   onClose,
 }) {
   const nf = nextField(sub);
-
+  const fin = cardFinish(sub.color);
+  const per = sub.yearly ? 'year' : 'month';
   return (
     <div
-      style={{ background: cardGradient(sub.color) }}
-      className="relative w-full h-full rounded-[20px] p-4 text-white border border-white/25 flex flex-col justify-between overflow-hidden shadow-xl select-none"
+      style={{
+        background: fin.background,
+        color: fin.fg,
+        boxShadow: '0 1px 1px rgba(0,0,0,0.08), 0 10px 24px -10px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.15)',
+      }}
+      className="relative w-full h-full rounded-[18px] px-4 pt-3.5 pb-3.5 flex flex-col overflow-hidden select-none"
     >
-      <div className="pointer-events-none absolute inset-0 wcard-noise" />
+      {/* soft diagonal sheen + faint noise */}
       <div
-        className="pointer-events-none absolute -top-1/2 -left-1/4 -right-1/4 h-[85%] -rotate-6 opacity-30"
-        style={{
-          background:
-            'linear-gradient(175deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 62%)',
-        }}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{ background: 'linear-gradient(118deg, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.06) 34%, rgba(255,255,255,0) 52%)' }}
       />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 wcard-noise" style={{ opacity: 0.08 }} />
 
-      {/* Top Row: Brand Mark, Name, Monthly EGP */}
-      <div className="relative z-10 flex items-start gap-2.5">
+      {/* Top strip (all that shows of the cards behind) */}
+      <div className="relative z-10 flex items-start gap-2.5 min-h-[34px]">
         <BrandMark sub={sub} />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[15px] font-extrabold leading-tight truncate">{sub.name}</span>
-            {!showFlipToBack && <span className="shrink-0"><StatusBadge sub={sub} /></span>}
-          </div>
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75 truncate">
+        <div className="flex-1 min-w-0 pt-px">
+          <div className="text-[15px] font-bold leading-[18px] truncate tracking-[-0.01em]">{sub.name}</div>
+          <div className="text-[10.5px] font-medium leading-[14px] truncate" style={{ color: fin.sub }}>
             {sub.category || 'Subscription'} · {sub.account || 'Card'}
           </div>
         </div>
-        <div className="text-right shrink-0">
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{sub.yearly ? 'Yearly' : 'Monthly'}</div>
-          <div className="text-[16px] font-extrabold tabular-nums leading-tight">
-            {formatAmt(sub.amount)} <span className="text-[10px] font-semibold">{currency}</span>
-          </div>
-
+        <div className="shrink-0 flex items-center gap-1.5 pt-px">
+          {strip ? (
+            <>
+              <StatusBadge sub={sub} />
+              <div className="text-[15px] font-bold tabular-nums leading-[18px]">
+                {formatAmt(sub.amount)} <span className="text-[10px] font-semibold" style={{ color: fin.sub }}>{currency}</span>
+              </div>
+            </>
+          ) : (
+            !showFlipToBack && <StatusBadge sub={sub} />
+          )}
         </div>
         {showFlipToBack && !isFocused && (
           <button
@@ -82,52 +120,44 @@ function CardFrontContent({
             }}
             className="ml-1 w-7 h-7 rounded-full bg-black/25 border border-white/20 flex items-center justify-center text-white/95 hover:bg-black/40 active:scale-90 transition-transform"
             aria-label="Flip to details"
+            title="Flip to details"
           >
             <RotateCw size={13} />
           </button>
         )}
         {isFocused && (
-          <div className="flex items-center gap-1 ml-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onFlipToBack?.();
-              }}
-              className="w-7 h-7 rounded-full bg-black/25 flex items-center justify-center text-white/90 hover:bg-black/40"
-              aria-label="Flip to details"
-            >
-              <RotateCw size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose?.();
-              }}
-              className="w-7 h-7 rounded-full bg-black/25 flex items-center justify-center text-white/90 hover:bg-black/40"
-              aria-label="Close card"
-            >
-              <X size={14} />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose?.();
+            }}
+            className="ml-1 w-7 h-7 rounded-full bg-black/25 flex items-center justify-center text-white/90 hover:bg-black/40"
+            aria-label="Close card"
+          >
+            <X size={14} />
+          </button>
         )}
       </div>
 
-      {/* Bottom 3-Column Meta Grid (rating lives on the opened card's back) */}
-      <div className="relative z-10 grid grid-cols-3 gap-2 pt-1">
-        <div>
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{nf.label}</div>
-          <div className="text-[13px] font-bold tabular-nums truncate">{nf.value}</div>
+      {/* Hero: the amount, like a card's balance */}
+      <div className="relative z-10 flex-1 flex flex-col justify-center">
+        <div className="font-display tabular-nums leading-none tracking-[-0.02em]">
+          <span className="text-[34px] font-bold">{formatAmt(sub.amount)}</span>
+          <span className="text-[14px] font-semibold ml-1.5" style={{ color: fin.sub }}>{currency} / {per}</span>
         </div>
-        <div>
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per day</div>
-          <div className="text-[13px] font-bold tabular-nums truncate">{(sub.costs ? sub.costs.day : sub.amount / 30).toFixed(2)}</div>
+      </div>
+
+      {/* Cardholder line */}
+      <div className="relative z-10 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[9px] font-semibold uppercase tracking-[0.14em]" style={{ color: fin.sub }}>{nf.label}</div>
+          <div className="text-[13px] font-semibold tabular-nums truncate">{nf.value}</div>
         </div>
-        <div className="text-right">
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per year</div>
-          <div className="text-[13px] font-bold tabular-nums truncate">
-            {formatAmt(sub.costs ? sub.costs.year : sub.amount * 12)}
+        <div className="text-right min-w-0">
+          <div className="text-[9px] font-semibold uppercase tracking-[0.14em]" style={{ color: fin.sub }}>Per year</div>
+          <div className="text-[13px] font-semibold tabular-nums truncate">
+            {formatAmt(sub.costs ? sub.costs.year : sub.amount * 12)} {currency}
           </div>
         </div>
       </div>
@@ -232,8 +262,10 @@ export default function WalletStack3D({
       ? shell.getBoundingClientRect()
       : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 
-    const targetW = Math.min(352, Math.max(260, sr.width - 32));
-    const targetH = Math.max(268, Math.round(targetW / 1.42));
+    // the opened card is the same card (same 1.586 ratio, as wide as the stack), so opening / closing only moves it
+    const slot = cardRefs.current[subId] ? cardRefs.current[subId].getBoundingClientRect() : null;
+    const targetW = Math.round(slot && slot.width ? slot.width : Math.min(400, Math.max(260, sr.width - 32)));
+    const targetH = Math.round(targetW / CARD_RATIO);
     const centerX =
       sr.left + (shell?.clientLeft || 0) + (shell?.clientWidth || sr.width) / 2;
     const centerY =
@@ -459,12 +491,7 @@ export default function WalletStack3D({
                 transition={{ duration: 0.12 }}
                 className="w-full h-full"
               >
-                <CardFrontContent
-                  sub={sub}
-                  currency={currency}
-                  onRateSubscription={onRateSubscription}
-                  interactiveRatings={!isViewer && !isBusy}
-                />
+                <CardFrontContent sub={sub} currency={currency} strip={idx < subscriptions.length - 1} />
               </motion.div>
             </motion.div>
           );
@@ -585,8 +612,6 @@ export default function WalletStack3D({
                     <CardFrontContent
                       sub={focusedSub}
                       currency={currency}
-                      onRateSubscription={onRateSubscription}
-                      interactiveRatings={!isViewer}
                       isFocused={false}
                       showFlipToBack={showFront}
                       onFlipToBack={() => setShowFront(false)}
@@ -599,7 +624,7 @@ export default function WalletStack3D({
                     animate={{ rotateY: showFront ? 180 : 0 }}
                     exit={{ rotateY: 180, transition: EXIT_PORTAL_TRANSITION }}
                     transition={OPEN_PORTAL_TRANSITION}
-                    className="rounded-[22px] border overflow-hidden select-none"
+                    className="rounded-[18px] border overflow-hidden select-none"
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -659,7 +684,7 @@ export default function WalletStack3D({
                           </div>
                         </motion.div>
                       ) : (
-                        <motion.div key="view" {...swapMotion} className="absolute inset-0 p-4 text-white flex flex-col justify-between gap-2">
+                        <motion.div key="view" {...swapMotion} className="absolute inset-0 p-3.5 text-white flex flex-col justify-between gap-1.5">
                     {/* Header: every card action is a small icon here, so the back keeps the front's height */}
                     <div className="relative z-10 flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -783,7 +808,7 @@ export default function WalletStack3D({
                             confetti({ particleCount: 44, spread: 56, origin: { y: 0.6 } });
                             handleClose();
                           }}
-                          className="py-2.5 rounded-xl text-[12px] font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition-transform disabled:opacity-60"
+                          className="py-2 rounded-xl text-[12px] font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition-transform disabled:opacity-60"
                           style={{ backgroundColor: '#FFFFFF', color: '#0B1020' }}
                         >
                           <Sparkles size={13} />
@@ -798,7 +823,7 @@ export default function WalletStack3D({
                             onSkipSubMonth?.(focusedSub);
                             handleClose();
                           }}
-                          className="py-2.5 rounded-xl text-[12px] font-bold border bg-white/10 border-white/18 text-white active:scale-[0.98] transition-transform disabled:opacity-40"
+                          className="py-2 rounded-xl text-[12px] font-bold border bg-white/10 border-white/18 text-white active:scale-[0.98] transition-transform disabled:opacity-40"
                         >
                           {focusedSub.skippedThisMonth ? 'Undo skip' : focusedSub.yearly ? 'Skip this year' : 'Skip month'}
                         </button>
@@ -813,7 +838,7 @@ export default function WalletStack3D({
                     <div
                       ref={sheenRef}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 rounded-[22px] transition-opacity duration-200"
+                      className="pointer-events-none absolute inset-0 rounded-[18px] transition-opacity duration-200"
                       style={{ opacity: 0 }}
                     />
                   </motion.div>
