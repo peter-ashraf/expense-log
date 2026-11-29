@@ -13,7 +13,9 @@ const RATINGS = [
   { id: 'sleep', emoji: '💤', label: '💤 Sleepy' },
 ];
 
-const PEEK = 58;
+const PEEK = 56;
+// compact stack card: header + one row of figures, no empty middle (about 398x162 at a 430px-wide screen)
+const CARD_RATIO = 2.45;
 const OPEN_PORTAL_TRANSITION = { duration: 0.52, ease: [0.22, 1, 0.36, 1] };
 const EXIT_PORTAL_TRANSITION = { duration: 0.44, ease: [0.32, 0.72, 0, 1] };
 
@@ -112,33 +114,7 @@ function CardFrontContent({
         )}
       </div>
 
-      {/* Clickable Front-Face Rating Pills */}
-      <div className="relative z-10 flex items-center gap-1.5">
-        {RATINGS.map((r) => {
-          const active = sub.rating === r.id;
-          return (
-            <button
-              key={r.id}
-              type="button"
-              disabled={!interactiveRatings}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRateSubscription?.(sub.id, r.id);
-              }}
-              aria-label={`Rate ${sub.name} ${r.id}`}
-              className={`px-2.5 py-1 rounded-full text-[13px] transition-all active:scale-90 ${
-                active
-                  ? 'bg-white/95 shadow-sm scale-105'
-                  : 'bg-white/15 hover:bg-white/25 border border-white/25'
-              }`}
-            >
-              {r.emoji}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Bottom 3-Column Meta Grid */}
+      {/* Bottom 3-Column Meta Grid (rating lives on the opened card's back) */}
       <div className="relative z-10 grid grid-cols-3 gap-2 pt-1">
         <div>
           <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{nf.label}</div>
@@ -231,7 +207,7 @@ export default function WalletStack3D({
     if (!el) return;
     const updateH = () => {
       const w = el.clientWidth;
-      if (w > 0) setCardHeight(Math.round(w / 1.586));
+      if (w > 0) setCardHeight(Math.round(w / CARD_RATIO));
     };
     updateH();
     if (typeof ResizeObserver !== 'undefined') {
@@ -468,9 +444,10 @@ export default function WalletStack3D({
               }}
               animate={animateState}
               transition={transitionCfg}
-              className="absolute left-0 right-0 aspect-[1.586/1] cursor-pointer focus:outline-none"
+              className="absolute left-0 right-0 cursor-pointer focus:outline-none"
               style={{
                 top: idx * PEEK,
+                height: cardHeight,
                 zIndex: idx + 1,
                 willChange: 'transform',
                 pointerEvents: isHiddenSlot || isBusy ? 'none' : 'auto',

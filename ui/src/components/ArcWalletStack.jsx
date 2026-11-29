@@ -29,12 +29,6 @@ const RATING_LIST = [
   { id: 'sleep', emoji: '💤', short: 'Sleepy', label: '💤 Sleepy' },
 ];
 
-const RATING_META = {
-  love: RATING_LIST[0],
-  meh: RATING_LIST[1],
-  sleep: RATING_LIST[2],
-};
-
 const CLOSED_PEEK = 58;
 const POCKET_PEEK = 50;
 const CARD_SPRING = { type: 'spring', stiffness: 235, damping: 28, mass: 0.95 };
@@ -56,7 +50,6 @@ function PassBrandBadge({ sub }) {
 function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen = false }) {
   const finish = getPassFinish(sub);
   const sheenRef = useRef(null);
-  const ratingObj = RATING_META[sub.rating];
   const cyclePct = Math.max(
     8,
     Math.min(100, Math.round(((30 - Math.min(30, Math.max(0, sub.daysLeft))) / 30) * 100))
@@ -131,12 +124,6 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
       <div className="relative z-10 my-auto space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-white/90 leading-snug line-clamp-2 break-words">{renewLabel}</span>
-          {ratingObj && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/28 border border-white/20 text-white shrink-0">
-              <span>{ratingObj.emoji}</span>
-              <span>{ratingObj.short}</span>
-            </span>
-          )}
         </div>
         <div className="h-1.5 w-full rounded-full bg-black/30 overflow-hidden">
           <div
