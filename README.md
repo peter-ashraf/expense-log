@@ -95,3 +95,6 @@ iPhone Shortcut (the existing SMS automation), before the **Get contents of URL*
   deploy a new version). Against an older script the app keeps working: cancel-at-end and yearly are hidden.
 - Accessibility: keyboard / screen-reader rows in lists, labels on icon buttons, a visible focus ring, pinch-zoom
   allowed again, and reduced motion honoured.
+
+v3.21.1: the 3D Flip stack cards are compact (header and one row of figures, no empty middle), and the rating
+buttons moved off the stacked card fronts; rate a subscription on its opened card (Worth it / Okay / Sleepy).
