@@ -62,3 +62,30 @@ iPhone Shortcut (the existing SMS automation), before the **Get contents of URL*
    fields `lat` = Latitude, `lon` = Longitude, `place` = Street (or Name).
 4. The first run asks for location access: choose **Always Allow** (Settings > Privacy & Security > Location Services
    > Shortcuts > While Using / Always) so the automation can run without asking.
+
+
+## Subscriptions upgrade (v3.21, script v12)
+
+- **Logos**: more Simple Icons (CC0) bundled in `icons/brands` (Gemini / Google AI, ChatGPT, Prime Video, Xbox, Canva,
+  Adobe, Microsoft, LinkedIn, Apple, Apple Arcade, Uber, Vodafone, Orange, Chess.com, Medium, Figma, Cursor,
+  Grammarly). The logo is worked out when a card is drawn, so existing subscriptions with an empty Logo pick up new
+  ones. In the edit form, "Choose icon" picks a bundled logo, a website icon (`fav:<domain>`, loaded from Google's
+  favicon service only after you apply a website; cached by the service worker) or an uploaded image (resized to a
+  small PNG `data:` URL in the browser, stored in the Logo column). Services Simple Icons doesn't carry (Shahid,
+  Anghami, OSN, WATCH IT, STARZPLAY, Disney+, Careem, e&, WE, Midjourney) keep their colour and first letter unless you
+  pick a website icon.
+- **Status on every card** (also when stacked): "✓ Paid", "Skipped", "in N days", "N days late" or "Ends <date>".
+- **Matching**: one helper (`js/subs.js`) for "paid this month" and suggestions: same brand, or the same name once
+  words like sub / premium / pro / plan / membership are dropped, with the amount within 15% (an exact name still
+  counts). Suggestions that match a subscription are left out; "Don't suggest" hides one (kept in this device's
+  settings) and "Hidden suggestions · Show" brings it back.
+- **Edit in the opened card**, Pause / Resume, and **Cancel subscription**: "Cancel at end of period" (stays until the
+  day before the next renewal, then moves to a collapsed "Ended" list with Restore / Delete; "Undo cancel" while it is
+  still running) or "Delete now" (Undo for 8 seconds re-saves it with the same id).
+- **Yearly billing**: the amount is per year, renewing on a month + day; per week / day / year figures follow.
+- **Sheet**: the `Subscriptions` tab gains column M `Ends` (YYYY-MM-DD) and N `Cycle` (blank = monthly,
+  `yearly-MM`). An older tab only gets the two header cells on the next save; rows are untouched, and a save from an
+  older app keeps what those columns hold. Needs script v12 (it updates itself like before, or paste `Api.gs` and
+  deploy a new version). Against an older script the app keeps working: cancel-at-end and yearly are hidden.
+- Accessibility: keyboard / screen-reader rows in lists, labels on icon buttons, a visible focus ring, pinch-zoom
+  allowed again, and reduced motion honoured.

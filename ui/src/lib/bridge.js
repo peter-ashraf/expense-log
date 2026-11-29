@@ -9,12 +9,12 @@ import { parseMessages, suggestNote, FUEL_BIG_FILL } from '../../../js/quick.js'
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from '../../../js/insights.js';
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
-import { brandOf, stateOf as subStateOf } from '../../../js/subs.js';
+import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.20.3';
-export const SCRIPT_LATEST = 11;
+export const APP_VERSION = '3.21.0';
+export const SCRIPT_LATEST = 12;
 export const VLINK_KEY = 'el_vlink';
-export { store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf };
+export { store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -256,22 +256,38 @@ export function mapEntryToUi(e, pendingSet) {
 
 export function mapSubToUi(s, v) {
   const st = subStateOf(s);
-  const brand = s.color ? { logo: s.logo, color: s.color } : brandOf(s.name);
-  const color = s.color || brand.color || '#6366F1';
-  const logo = s.logo || brand.logo || '';
+  // resolved on every render: an explicit stored choice wins, otherwise the name's brand (so new bundled logos apply)
+  const look = resolveLogo(s);
+  const cyc = cycleOf(s);
   return {
     ...s,
     raw: s,
     daysLeft: st.until,
     nextDate: st.next,
+    thisDate: st.thisDate,
     paidThisMonth: st.paid,
     skippedThisMonth: st.skipped,
     overdue: st.overdue,
-    color,
-    logo,
+    ends: st.ends,
+    ended: st.ended,
+    noMoreRenewals: st.noMore,
+    canLog: st.canLog,
+    yearly: cyc.yearly,
+    renewMonth: cyc.month,
+    costs: subCosts(s),
+    color: look.color || '#6366F1',
+    look,
+    logo: look.kind === 'slug' ? look.slug : '',
+    storedLogo: s.logo || '',
     rating: toUiRating(s.rating),
     subCategory: s.sub || s.category,
   };
+}
+
+// The scripts before v12 have no Ends / Cycle columns; the demo and a never-synced setup are treated as new.
+export function subsV12(st = store.getState()) {
+  const v = Number(st.scriptVersion);
+  return !(v > 0 && v < 12) || Boolean(st.cfg && st.cfg.demo);
 }
 
 // Runtime bootstrap (call once on app mount)
@@ -430,7 +446,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
       clearTimeout(rescueTimer);
 
       const st = store.getState();
-      // First-run defaults matching Prototype v9 (Dark Obsidian)
+      // First-run defaults (Dark Obsidian)
       const patch = {};
       if (!st.settings.style) patch.style = 'obsidian';
       if (!localStorage.getItem('el_theme_set') && (!st.settings.theme || st.settings.theme === 'system')) {

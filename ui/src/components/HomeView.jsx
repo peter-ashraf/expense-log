@@ -206,10 +206,11 @@ export default function HomeView({
 
   // Next unhandled subscription
   const nextSub = useMemo(() => {
-    const due = subscriptions
-      .filter((s) => !s.paused && !s.paidThisMonth && !s.skippedThisMonth)
+    const live = subscriptions.filter((s) => !s.paused && !s.ended && !s.noMoreRenewals);
+    const due = live
+      .filter((s) => !s.paidThisMonth && !s.skippedThisMonth)
       .sort((a, b) => a.daysLeft - b.daysLeft);
-    return due[0] || subscriptions.filter((s) => !s.paused).sort((a, b) => a.daysLeft - b.daysLeft)[0] || null;
+    return due[0] || live.sort((a, b) => a.daysLeft - b.daysLeft)[0] || null;
   }, [subscriptions]);
 
   // Real streak from all recorded entry dates

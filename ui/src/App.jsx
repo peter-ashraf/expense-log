@@ -11,6 +11,7 @@ import {
   mapSubToUi,
   scopedMonth,
   store,
+  subStateOf,
   toStoreRating,
   useExpenseStore,
   util,
@@ -81,7 +82,13 @@ export default function App() {
   });
   const [month, setMonth] = useState('');
   const [passDeckOpen, setPassDeckOpen] = useState(false);
-  const [hasSwipedHint, setHasSwipedHint] = useState(false);
+  const [hasSwipedHint, setHasSwipedHintState] = useState(() => {
+    try { return localStorage.getItem('el_swipe_hint_done') === '1'; } catch { return false; }
+  });
+  const setHasSwipedHint = (v) => {
+    setHasSwipedHintState(v);
+    try { localStorage.setItem('el_swipe_hint_done', v ? '1' : '0'); } catch { /* private mode: just this session */ }
+  };
 
   // Activity cross-filters
   const [actSearch, setActSearch] = useState('');
@@ -453,8 +460,9 @@ export default function App() {
   };
 
   const handleLogSubPaid = (sub) => {
+    const today = util.todayStr();
     store.addEntry({
-      date: util.todayStr(),
+      date: sub.thisDate && sub.thisDate <= today && sub.thisDate.slice(0, 7) === today.slice(0, 7) ? sub.thisDate : today,
       description: sub.name,
       amount: sub.amount,
       type: 'Expense',
@@ -469,7 +477,7 @@ export default function App() {
   const handleSkipSubMonth = (sub) => {
     const rawSub = view.subs.find((s) => s.id === sub.id);
     if (!rawSub) return;
-    const key = util.monthKeyOf(util.todayStr());
+    const key = subStateOf(rawSub).key;   // this month, or the renewal month of a yearly plan
     const nextSkipped = rawSub.skipped === key ? '' : key;
     store.saveSubscription({ ...rawSub, skipped: nextSkipped });
     toast(nextSkipped ? `Skipped ${sub.name} this month` : `Restored ${sub.name} this month`);
@@ -480,9 +488,32 @@ export default function App() {
     toast.success(payload.id ? `Updated ${payload.name}` : `Added ${payload.name}`);
   };
 
+  // Delete at once, with Undo for 8 s: re-saves the same id with every field
   const handleDeleteSub = (id) => {
+    const raw = view.subs.find((s) => s.id === id);
     store.deleteSubscription(id);
-    toast('Subscription deleted');
+    if (!raw) return;
+    toast(`Deleted ${raw.name}`, {
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          try {
+            store.saveSubscription({ ...raw });
+            toast.success(`Restored ${raw.name}`);
+          } catch (err) {
+            toast.error(err.message || 'Could not restore');
+          }
+        },
+      },
+    });
+  };
+
+  const handlePatchSub = (id, patch, msg) => {
+    const raw = view.subs.find((s) => s.id === id);
+    if (!raw) return;
+    store.saveSubscription({ ...raw, ...patch });
+    if (msg) toast(msg);
   };
 
   const handleDisconnect = async () => {
@@ -728,6 +759,7 @@ export default function App() {
                   onSkipSubMonth={handleSkipSubMonth}
                   onSaveSubscription={handleSaveSub}
                   onDeleteSubscription={handleDeleteSub}
+                  onPatchSubscription={handlePatchSub}
                   onRestoreTrash={(tid) => {
                     store.restoreTrash(tid);
                     toast.success('Restored entry');

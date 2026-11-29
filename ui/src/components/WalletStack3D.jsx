@@ -5,6 +5,7 @@ import NumberFlow from '@number-flow/react';
 import confetti from 'canvas-confetti';
 import { Sparkles, X, RotateCw, Pencil } from 'lucide-react';
 import { formatAmt } from '../lib/helpers';
+import { SubLogo, StatusBadge, SubForm, SubActionRow, renewLine } from './SubParts';
 
 const RATINGS = [
   { id: 'love', emoji: '🔥', label: '🔥 Worth it' },
@@ -22,28 +23,7 @@ function cardGradient(color) {
 }
 
 function BrandMark({ sub }) {
-  return (
-    <span
-      className="w-8 h-8 rounded-[10px] bg-white/95 flex items-center justify-center shrink-0 shadow-sm"
-      style={{ color: sub.color || '#4F46E5' }}
-    >
-      {sub.logo ? (
-        <span
-          aria-hidden="true"
-          className="w-[18px] h-[18px] block"
-          style={{
-            backgroundColor: 'currentColor',
-            WebkitMask: `url('icons/brands/${sub.logo}.svg') center / contain no-repeat`,
-            mask: `url('icons/brands/${sub.logo}.svg') center / contain no-repeat`,
-          }}
-        />
-      ) : (
-        <span className="text-[14px] font-black leading-none">
-          {(sub.name || '?').trim().charAt(0).toUpperCase()}
-        </span>
-      )}
-    </span>
-  );
+  return <SubLogo sub={sub} size={32} inner={18} radius={10} />;
 }
 
 function CardFrontContent({
@@ -56,15 +36,7 @@ function CardFrontContent({
   onFlipToBack,
   onClose,
 }) {
-  const statusTxt = sub.paidThisMonth
-    ? 'Paid ✓'
-    : sub.skippedThisMonth
-      ? 'Skipped'
-      : sub.daysLeft < 0
-        ? `${-sub.daysLeft}d late`
-        : sub.daysLeft === 0
-          ? 'Today'
-          : `in ${sub.daysLeft}d`;
+  const statusTxt = sub.noMoreRenewals ? 'None' : sub.nextDate || '—';
 
   return (
     <div
@@ -90,7 +62,10 @@ function CardFrontContent({
           </div>
         </div>
         <div className="text-right shrink-0">
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Monthly</div>
+          <div className="flex items-center justify-end gap-1">
+            <StatusBadge sub={sub} />
+            <span className="text-[9px] font-bold uppercase tracking-wider text-white/70">{sub.yearly ? 'Yearly' : 'Monthly'}</span>
+          </div>
           <div className="text-[16px] font-extrabold tabular-nums leading-tight">
             {formatAmt(sub.amount)} <span className="text-[10px] font-semibold">{currency}</span>
           </div>
@@ -175,7 +150,7 @@ function CardFrontContent({
         <div className="text-right">
           <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per year</div>
           <div className="text-[13px] font-bold tabular-nums truncate">
-            {formatAmt(sub.amount * 12)}
+            {formatAmt(sub.costs ? sub.costs.year : sub.amount * 12)}
           </div>
         </div>
       </div>
@@ -190,10 +165,18 @@ export default function WalletStack3D({
   onLogSubPaid,
   onSkipSubMonth,
   onEditSub,
+  onSaveSub,
+  onPauseSub,
+  onRequestCancel,
+  onUndoCancel,
+  accounts = [],
+  categories,
+  yearlySupported = true,
   focusedSubId,
   setFocusedSubId,
   isViewer = false,
 }) {
+  const [editing, setEditing] = useState(false);
   const stackRef = useRef(null);
   const cardRefs = useRef({});
   const sheenRef = useRef(null);
@@ -257,7 +240,7 @@ export default function WalletStack3D({
       : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 
     const targetW = Math.min(352, Math.max(260, sr.width - 32));
-    const targetH = Math.max(268, Math.round(targetW / 1.42));
+    const targetH = Math.max(318, Math.round(targetW / 1.1));
     const centerX =
       sr.left + (shell?.clientLeft || 0) + (shell?.clientWidth || sr.width) / 2;
     const centerY =
@@ -283,6 +266,7 @@ export default function WalletStack3D({
 
   const startOpen = (subId) => {
     if (!subId) return;
+    setEditing(false);
     clearSeqTimers();
     closingRef.current = false;
 
@@ -329,6 +313,7 @@ export default function WalletStack3D({
   };
 
   const handleClose = () => {
+    setEditing(false);   // tapping outside / closing discards an unsaved edit
     resetTilt();
     const curStage = stageRef.current;
     if (curStage !== 'clearing' && curStage !== 'open') return;
@@ -394,7 +379,7 @@ export default function WalletStack3D({
 
   const handlePortalMove = (e) => {
     const el = portalCardRef.current;
-    if (!el) return;
+    if (!el || editing) return;
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
@@ -409,6 +394,7 @@ export default function WalletStack3D({
   };
 
   const brandColor = focusedSub ? focusedSub.color || '#6366F1' : '#6366F1';
+  const editH = editing && typeof window !== 'undefined' ? Math.min(620, window.innerHeight - 60) : 0;
   const isBusy = Boolean(targetId);
 
   return (
@@ -536,7 +522,7 @@ export default function WalletStack3D({
                   animate={{ opacity: 0.85 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.22 }}
-                  style={{ top: `calc(50% + ${Math.round(portalFocus.targetH / 2 + 6)}px)` }}
+                  style={{ top: `calc(50% + ${Math.round(portalFocus.targetH / 2 + 6)}px)`, display: editing ? 'none' : undefined }}
                   className="absolute inset-x-0 text-center text-[12px] font-semibold text-white pointer-events-none"
                 >
                   Tap outside to put it back
@@ -570,9 +556,9 @@ export default function WalletStack3D({
                     left: '50%',
                     top: '50%',
                     width: portalFocus.targetW,
-                    height: portalFocus.targetH,
+                    height: editH || portalFocus.targetH,
                     marginLeft: -portalFocus.targetW / 2,
-                    marginTop: -portalFocus.targetH / 2 - 14,
+                    marginTop: -(editH || portalFocus.targetH) / 2 - 14,
                     perspective: 1200,
                   }}
                 >
@@ -611,7 +597,7 @@ export default function WalletStack3D({
                     animate={{ rotateY: showFront ? 180 : 0 }}
                     exit={{ rotateY: 180, transition: EXIT_PORTAL_TRANSITION }}
                     transition={OPEN_PORTAL_TRANSITION}
-                    className="rounded-[22px] p-4 border text-white flex flex-col justify-between overflow-hidden select-none"
+                    className={`rounded-[22px] p-4 border flex flex-col overflow-y-auto no-scrollbar ${editing ? 'gap-2' : 'text-white justify-between gap-2 select-none'}`}
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -619,11 +605,30 @@ export default function WalletStack3D({
                       WebkitBackfaceVisibility: 'hidden',
                       pointerEvents: showFront ? 'none' : 'auto',
                       rotateX: tiltX,
-                      backgroundImage: `radial-gradient(120% 80% at 12% 0%, ${brandColor}36 0%, transparent 56%), linear-gradient(155deg, rgba(15,18,28,0.92), rgba(8,10,18,0.98))`,
+                      backgroundColor: editing ? 'var(--bg-sheet)' : undefined,
+                      color: editing ? 'var(--text-primary)' : undefined,
+                      backgroundImage: editing ? 'none' : `radial-gradient(120% 80% at 12% 0%, ${brandColor}36 0%, transparent 56%), linear-gradient(155deg, rgba(15,18,28,0.92), rgba(8,10,18,0.98))`,
                       borderColor: `${brandColor}55`,
                       boxShadow: `0 28px 60px -16px rgba(0, 0, 0, 0.72), 0 0 28px -8px ${brandColor}44, inset 0 1px 0 rgba(255, 255, 255, 0.16)`,
                     }}
                   >
+                    {editing ? (
+                      <SubForm
+                        key={`edit-${focusedSub.id}`}
+                        initial={focusedSub.raw || focusedSub}
+                        title={`Edit ${focusedSub.name}`}
+                        accounts={accounts}
+                        categories={categories}
+                        currency={currency}
+                        yearlySupported={yearlySupported}
+                        onCancel={() => setEditing(false)}
+                        onSave={(payload) => {
+                          onSaveSub?.(payload);
+                          setEditing(false);
+                        }}
+                      />
+                    ) : (
+                    <>
                     <div className="pointer-events-none absolute inset-0 wcard-noise" />
                     <div
                       className="pointer-events-none absolute -top-1/2 -left-1/4 -right-1/4 h-[80%] -rotate-6 opacity-25"
@@ -641,19 +646,20 @@ export default function WalletStack3D({
                           <h3 className="font-display text-[16px] font-extrabold leading-tight truncate text-white">
                             {focusedSub.name}
                           </h3>
-                          <div className="text-[11px] truncate text-white/65">
-                            Renews {focusedSub.nextDate} · day {focusedSub.day}
+                          <div className="text-[11px] leading-snug text-white/70 line-clamp-2 break-words">
+                            {renewLine(focusedSub)}
                           </div>
+                          <div className="mt-0.5"><StatusBadge sub={focusedSub} /></div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        {!isViewer && onEditSub && (
+                        {!isViewer && onSaveSub && (
                           <button
                             type="button"
                             onClick={() => {
-                              handleClose();
-                              onEditSub(focusedSub);
+                              setShowFront(false);
+                              setEditing(true);
                             }}
                             aria-label="Edit subscription"
                             className="w-7 h-7 rounded-full flex items-center justify-center bg-white/10 border border-white/15 text-white/90 hover:bg-white/20"
@@ -686,19 +692,19 @@ export default function WalletStack3D({
                       <div className="p-2 rounded-xl border bg-white/[0.07] border-white/12">
                         <div className="text-[9px] font-bold uppercase text-white/55">Per Week</div>
                         <div className="text-[13px] font-extrabold tabular-nums text-white">
-                          <NumberFlow value={Math.round(focusedSub.amount / 4.33)} /> {currency}
+                          <NumberFlow value={focusedSub.costs.week} format={{ maximumFractionDigits: 0 }} /> {currency}
                         </div>
                       </div>
                       <div className="p-2 rounded-xl border bg-white/[0.07] border-white/12">
                         <div className="text-[9px] font-bold uppercase text-white/55">Per Day</div>
                         <div className="text-[13px] font-extrabold tabular-nums text-white">
-                          <NumberFlow value={Math.round((focusedSub.amount / 30) * 10) / 10} /> {currency}
+                          <NumberFlow value={focusedSub.costs.day} format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }} /> {currency}
                         </div>
                       </div>
                       <div className="p-2 rounded-xl border bg-white/[0.07] border-white/12">
                         <div className="text-[9px] font-bold uppercase text-white/55">Per Year</div>
                         <div className="text-[13px] font-extrabold tabular-nums text-white">
-                          <NumberFlow value={focusedSub.amount * 12} />
+                          <NumberFlow value={focusedSub.costs.year} format={{ maximumFractionDigits: 0 }} />
                         </div>
                       </div>
                     </div>
@@ -732,7 +738,7 @@ export default function WalletStack3D({
                       <div className="relative z-10 grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          disabled={focusedSub.paidThisMonth}
+                          disabled={!focusedSub.canLog}
                           onClick={() => {
                             onLogSubPaid?.(focusedSub);
                             confetti({ particleCount: 44, spread: 56, origin: { y: 0.6 } });
@@ -742,21 +748,29 @@ export default function WalletStack3D({
                           style={{ backgroundColor: '#FFFFFF', color: '#0B1020' }}
                         >
                           <Sparkles size={13} />
-                          <span>{focusedSub.paidThisMonth ? 'Paid this month ✓' : 'Log as paid'}</span>
+                          <span>{focusedSub.paidThisMonth ? (focusedSub.yearly ? 'Paid ✓' : 'Paid this month ✓') : focusedSub.canLog ? 'Log as paid' : 'No renewal due'}</span>
                         </button>
 
                         <button
                           type="button"
-                          disabled={focusedSub.paidThisMonth}
+                          disabled={focusedSub.paidThisMonth || !focusedSub.canLog}
                           onClick={() => {
                             onSkipSubMonth?.(focusedSub);
                             handleClose();
                           }}
                           className="py-2.5 rounded-xl text-[12px] font-bold border bg-white/10 border-white/18 text-white active:scale-[0.98] transition-transform disabled:opacity-40"
                         >
-                          {focusedSub.skippedThisMonth ? 'Undo skip' : 'Skip month'}
+                          {focusedSub.skippedThisMonth ? 'Undo skip' : focusedSub.yearly ? 'Skip this year' : 'Skip month'}
                         </button>
                       </div>
+                    )}
+
+                    {!isViewer && (onPauseSub || onRequestCancel) && (
+                      <div className="relative z-10">
+                        <SubActionRow sub={focusedSub} dark onPause={onPauseSub} onRequestCancel={onRequestCancel} onUndoCancel={onUndoCancel} />
+                      </div>
+                    )}
+                    </>
                     )}
 
                     <div

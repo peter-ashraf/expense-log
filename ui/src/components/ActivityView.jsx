@@ -37,6 +37,7 @@ export default function ActivityView({
   const [allMonths, setAllMonths] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const [bulkSubmenu, setBulkSubmenu] = useState(null); // null | 'account' | 'category'
   const [pendingCat, setPendingCat] = useState(categories.order[0] || '');
 
@@ -247,6 +248,7 @@ export default function ActivityView({
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         {placeFilter && (
           <button
+            aria-label={`Clear place filter ${placeFilter}`}
             type="button"
             onClick={() => setPlaceFilter('')}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 border"
@@ -332,7 +334,7 @@ export default function ActivityView({
                     onDelete={onDeleteTx}
                     privacyBlur={privacyBlur}
                     selectMode={selectMode}
-                    isSelected={selectedIds.includes(tx.id)}
+                    isSelected={selectedSet.has(tx.id)}
                     onToggleSelect={toggleSelect}
                     showSwipeHint={gIdx === 0 && tIdx === 0 && !hasSwipedHint}
                     onFirstSwipe={onFirstSwipe}
@@ -385,7 +387,7 @@ export default function ActivityView({
                       onDelete={onDeleteTx}
                       privacyBlur={privacyBlur}
                       selectMode={selectMode}
-                      isSelected={selectedIds.includes(tx.id)}
+                      isSelected={selectedSet.has(tx.id)}
                       onToggleSelect={toggleSelect}
                       showDate
                       isViewer={isViewer}

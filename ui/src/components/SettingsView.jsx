@@ -28,7 +28,6 @@ import { toast } from 'sonner';
 import { formatAmt, formatEGP } from '../lib/helpers';
 import {
   APP_VERSION,
-  brandOf,
   buildWorkbook,
   cashLeft,
   cashStartFor,
@@ -40,7 +39,9 @@ import {
   parseWorkbook,
   readCsvEntries,
   SCRIPT_LATEST,
+  spotCandidates,
   store,
+  subsV12,
   util,
   vault,
   viewLinkUrl,
@@ -48,6 +49,7 @@ import {
 import SlidingHighlight from './SlidingHighlight';
 import WalletStack3D from './WalletStack3D';
 import ArcWalletStack from './ArcWalletStack';
+import { SubForm, SubLogo, CancelSheet, fmtDate } from './SubParts';
 
 export default function SettingsView({
   concept,
@@ -88,18 +90,16 @@ export default function SettingsView({
   onSkipSubMonth,
   onSaveSubscription,
   onDeleteSubscription,
+  onPatchSubscription,
   onRestoreTrash,
   onEmptyTrash,
   onDisconnect,
 }) {
   const [focusedSubId, setFocusedSubId] = useState(null);
   const [showSubForm, setShowSubForm] = useState(false);
-  const [editingSubId, setEditingSubId] = useState(null);
-  const [subName, setSubName] = useState('');
-  const [subAmount, setSubAmount] = useState('');
-  const [subDay, setSubDay] = useState('1');
-  const [subAcc, setSubAcc] = useState(accounts[0]?.name || '');
-  const [subCat, setSubCat] = useState(categories.order.includes('Subscriptions') ? 'Subscriptions' : categories.order[0] || '');
+  const [subPreset, setSubPreset] = useState(null);
+  const [cancelSub, setCancelSub] = useState(null);
+  const [showHiddenSugg, setShowHiddenSugg] = useState(false);
 
   // Accounts & budget states
   const [newAccType, setNewAccType] = useState('card');
@@ -150,80 +150,55 @@ export default function SettingsView({
     }
   }, [settingsPage, isViewer, viewersList, shareBusy]);
 
+  // Ended (cancelled and past their end date) live in their own collapsed list, not in the stacks or totals
+  const stackSubs = useMemo(() => subscriptions.filter((s) => !s.ended), [subscriptions]);
+  const endedSubs = useMemo(() => subscriptions.filter((s) => s.ended), [subscriptions]);
+
   const upcoming14 = useMemo(
     () =>
-      subscriptions
-        .filter((s) => !s.paused && !s.paidThisMonth && !s.skippedThisMonth && s.daysLeft <= 14)
+      stackSubs
+        .filter((s) => !s.paused && !s.paidThisMonth && !s.skippedThisMonth && !s.noMoreRenewals && s.daysLeft <= 14)
         .sort((a, b) => a.daysLeft - b.daysLeft),
-    [subscriptions]
+    [stackSubs]
   );
 
   const sleepyAnnualSavings = useMemo(
     () =>
-      subscriptions
-        .filter((s) => !s.paused && s.rating === 'sleep')
-        .reduce((sum, s) => sum + s.amount * 12, 0),
-    [subscriptions]
+      stackSubs
+        .filter((s) => !s.paused && !s.noMoreRenewals && s.rating === 'sleep')
+        .reduce((sum, s) => sum + s.costs.year, 0),
+    [stackSubs]
   );
 
-  // Spotted recurring purchases not yet in subscriptions (matching subs.js)
-  const spottedSubs = useMemo(() => {
-    const have = new Set(subscriptions.map((s) => s.name.trim().toLowerCase()));
-    const recentMonths = (viewData.months || []).slice(-3);
-    const seen = new Map();
-    for (const mk of recentMonths) {
-      for (const e of (viewData.by?.[mk]?.entries || [])) {
-        if (e.type !== 'Expense' || !e.description?.trim()) continue;
-        const n = e.description.trim().toLowerCase();
-        if (have.has(n)) continue;
-        const g = seen.get(n) || { name: e.description.trim(), months: new Set(), amounts: [], last: e, cat: e.category === 'Subscriptions' };
-        g.months.add(mk);
-        g.amounts.push(e.amount);
-        if (e.date > g.last.date) g.last = e;
-        seen.set(n, g);
-      }
-    }
-    return [...seen.values()]
-      .filter((g) => {
-        const lo = Math.min(...g.amounts);
-        const hi = Math.max(...g.amounts);
-        return (g.months.size >= 2 && hi <= lo * 1.15) || (g.cat && g.months.size >= 1);
-      })
-      .slice(0, 4);
-  }, [subscriptions, viewData]);
+  // Spotted recurring purchases not yet in subscriptions (the same helper as js/subs.js)
+  const ignoredSugg = state.settings?.ignoredSuggestions || [];
+  const spotted = useMemo(() => spotCandidates(viewData, ignoredSugg), [subscriptions, viewData, ignoredSugg.join('|')]);
+  const spottedSubs = spotted.list;
+  const ignoreSuggestion = (key) => store.saveSettings({ ignoredSuggestions: [...new Set([...ignoredSugg, key])].slice(-200) });
+  const unignoreSuggestion = (key) => store.saveSettings({ ignoredSuggestions: ignoredSugg.filter((k) => k !== key) });
 
+  const canV12 = subsV12(state);
   const openNewSubForm = (preset = null) => {
-    setEditingSubId(preset?.id || null);
-    setSubName(preset?.name || '');
-    setSubAmount(preset?.amount ? String(preset.amount) : '');
-    setSubDay(preset?.day ? String(preset.day) : String(Math.min(28, Number(util.todayStr().slice(8, 10)) || 1)));
-    setSubAcc(preset?.account || accounts[0]?.name || '');
-    setSubCat(preset?.category || (categories.order.includes('Subscriptions') ? 'Subscriptions' : categories.order[0] || ''));
+    setSubPreset(preset || {});
     setShowSubForm(true);
   };
-
-  const handleSaveSubForm = (e) => {
-    e.preventDefault();
-    const amt = Math.round(parseFloat(subAmount) * 100) / 100;
-    const day = Math.max(1, Math.min(31, parseInt(subDay, 10) || 1));
-    if (!subName.trim() || !(amt > 0)) {
-      toast.error('Enter a subscription name and valid amount');
-      return;
-    }
-    const brand = brandOf(subName.trim());
-    onSaveSubscription({
-      id: editingSubId || undefined,
-      name: subName.trim(),
-      amount: amt,
-      day,
-      category: subCat,
-      account: subAcc || accounts[0]?.name || '',
-      logo: brand.logo,
-      color: brand.color,
-    });
+  const closeSubForm = () => {
     setShowSubForm(false);
-    setEditingSubId(null);
+    setSubPreset(null);
   };
+  const saveSub = (payload) => {
+    onSaveSubscription(payload);
+    closeSubForm();
+  };
+  const patchSub = (sub, patch, msg) => onPatchSubscription?.(sub.id, patch, msg);
+  const subHandlers = isViewer
+    ? {}
+    : {
+        onSaveSub: (payload) => onSaveSubscription(payload),
+        onPauseSub: (sub) => patchSub(sub, { paused: !sub.paused }, sub.paused ? `${sub.name} resumed` : `${sub.name} paused · left out of totals`),
+        onRequestCancel: (sub) => setCancelSub(sub),
+        onUndoCancel: (sub) => patchSub(sub, { ends: '' }, `${sub.name} will keep renewing`),
+      };
 
   // Account helpers
   const handleAddAccount = (e) => {
@@ -574,7 +549,7 @@ export default function SettingsView({
         {
           id: 'subscriptions',
           label: 'Subscriptions',
-          sub: `${subscriptions.filter((s) => !s.paused).length} active · ${subsStyle === 'arc' ? 'Pass Deck' : '3D Flip Stack'}`,
+          sub: `${subscriptions.filter((s) => !s.paused && !s.ended).length} active · ${subsStyle === 'arc' ? 'Pass Deck' : '3D Flip Stack'}`,
           badge: subscriptions.length ? `${subscriptions.length}` : null,
           Icon: CreditCard,
           color: '#8B5CF6',
@@ -766,7 +741,8 @@ export default function SettingsView({
                 {!isViewer && (
                   <button
                     type="button"
-                    onClick={() => (showSubForm ? setShowSubForm(false) : openNewSubForm())}
+                    onClick={() => (showSubForm ? closeSubForm() : openNewSubForm())}
+                    aria-expanded={showSubForm}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[12px] font-bold shrink-0"
                     style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                   >
@@ -806,104 +782,26 @@ export default function SettingsView({
 
               <AnimatePresence>
                 {showSubForm && !isViewer && (
-                  <motion.form
-                    onSubmit={handleSaveSubForm}
+                  <motion.div
+                    key="sub-add-form"
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    className="surface-card p-3.5 space-y-2.5 overflow-hidden"
+                    className="surface-card p-3.5 overflow-hidden"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="text-[12px] font-bold">
-                        {editingSubId ? 'Edit Subscription' : 'New Subscription'}
-                      </div>
-                      {editingSubId && onDeleteSubscription && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirm(`Delete "${subName}"?`)) {
-                              onDeleteSubscription(editingSubId);
-                              setShowSubForm(false);
-                              setEditingSubId(null);
-                            }
-                          }}
-                          className="text-[11px] font-bold text-rose-500"
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        placeholder="Service name"
-                        value={subName}
-                        onChange={(e) => setSubName(e.target.value)}
-                        className="col-span-2 px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                        style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="Day 1-31"
-                        min="1"
-                        max="31"
-                        value={subDay}
-                        onChange={(e) => setSubDay(e.target.value)}
-                        className="px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                        style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder={`${currency} / mo`}
-                        value={subAmount}
-                        onChange={(e) => setSubAmount(e.target.value)}
-                        className="px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                        style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                      />
-                      <select
-                        value={subCat}
-                        onChange={(e) => setSubCat(e.target.value)}
-                        className="px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                        style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                      >
-                        {categories.order.map((c) => (
-                          <option key={c} value={c} style={{ color: '#000' }}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex gap-1.5 flex-wrap">
-                        {accounts.map((a) => (
-                          <button
-                            key={a.name}
-                            type="button"
-                            onClick={() => setSubAcc(a.name)}
-                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold border"
-                            style={{
-                              backgroundColor: subAcc === a.name ? 'var(--accent)' : 'var(--bg-pill)',
-                              borderColor: subAcc === a.name ? 'var(--accent)' : 'var(--border-subtle)',
-                              color: subAcc === a.name ? 'var(--accent-fg)' : 'var(--text-secondary)',
-                            }}
-                          >
-                            {a.name}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="submit"
-                        className="px-3.5 py-1.5 rounded-xl text-[12px] font-bold"
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </motion.form>
+                    <SubForm
+                      key={subPreset?.name || 'new'}
+                      initial={subPreset || {}}
+                      title="New Subscription"
+                      saveLabel="Add subscription"
+                      accounts={accounts}
+                      categories={categories}
+                      currency={currency}
+                      yearlySupported={canV12}
+                      onSave={saveSub}
+                      onCancel={closeSubForm}
+                    />
+                  </motion.div>
                 )}
               </AnimatePresence>
 
@@ -951,7 +849,7 @@ export default function SettingsView({
                 </div>
               )}
 
-              {subscriptions.length === 0 ? (
+              {stackSubs.length === 0 ? (
                 <div className="surface-card p-8 text-center">
                   <div className="text-[14px] font-bold">No subscriptions yet</div>
                   <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
@@ -960,25 +858,33 @@ export default function SettingsView({
                 </div>
               ) : subsStyle === 'arc' ? (
                 <ArcWalletStack
-                  subscriptions={subscriptions}
+                  subscriptions={stackSubs}
+                  accounts={accounts}
+                  categories={categories}
+                  yearlySupported={canV12}
+                  {...subHandlers}
                   allEntries={allEntries}
                   currency={currency}
                   onRateSubscription={onRateSubscription}
                   onLogSubPaid={onLogSubPaid}
                   onSkipSubMonth={onSkipSubMonth}
-                  onEditSub={isViewer ? null : openNewSubForm}
+                  onEditSub={null}
                   focusedSubId={focusedSubId}
                   setFocusedSubId={setFocusedSubId}
                   isViewer={isViewer}
                 />
               ) : (
                 <WalletStack3D
-                  subscriptions={subscriptions}
+                  subscriptions={stackSubs}
+                  accounts={accounts}
+                  categories={categories}
+                  yearlySupported={canV12}
+                  {...subHandlers}
                   currency={currency}
                   onRateSubscription={onRateSubscription}
                   onLogSubPaid={onLogSubPaid}
                   onSkipSubMonth={onSkipSubMonth}
-                  onEditSub={isViewer ? null : openNewSubForm}
+                  onEditSub={null}
                   focusedSubId={focusedSubId}
                   setFocusedSubId={setFocusedSubId}
                   isViewer={isViewer}
@@ -986,19 +892,31 @@ export default function SettingsView({
               )}
 
               {/* Spotted recurring charges */}
-              {spottedSubs.length > 0 && !isViewer && (
+              {(spottedSubs.length > 0 || spotted.hidden.length > 0) && !isViewer && (
                 <div className="surface-card p-3.5 space-y-2">
-                  <div className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Spotted in your entries
-                  </div>
+                  {spottedSubs.length > 0 && (
+                    <div className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Spotted in your entries
+                    </div>
+                  )}
                   {spottedSubs.map((sp) => (
-                    <div key={sp.name} className="flex items-center justify-between gap-2 text-[12px]">
-                      <div className="min-w-0">
+                    <div key={sp.key} className="flex items-center justify-between gap-2 text-[12px]">
+                      <SubLogo sub={{ name: sp.name }} size={28} inner={15} radius={8} />
+                      <div className="min-w-0 flex-1">
                         <div className="font-semibold truncate">{sp.name}</div>
                         <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                          {formatAmt(sp.last.amount)} {currency} · {sp.months.size} months
+                          {formatAmt(sp.last.amount)} {currency} · {sp.months.size} month{sp.months.size === 1 ? '' : 's'}
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => ignoreSuggestion(sp.key)}
+                        className="px-2 py-1 rounded-full text-[11px] font-semibold"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label={`Don't suggest ${sp.name} again`}
+                      >
+                        Don’t suggest
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -1010,6 +928,7 @@ export default function SettingsView({
                             account: sp.last.account,
                           })
                         }
+                        aria-label={`Add ${sp.name} as a subscription`}
                         className="px-2.5 py-1 rounded-full text-[11px] font-bold border"
                         style={{
                           backgroundColor: 'var(--accent-soft)',
@@ -1021,8 +940,85 @@ export default function SettingsView({
                       </button>
                     </div>
                   ))}
+                  {spotted.hidden.length > 0 && (
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Hidden suggestions ({spotted.hidden.length}) ·{' '}
+                      <button type="button" className="underline font-semibold" aria-expanded={showHiddenSugg} onClick={() => setShowHiddenSugg((v) => !v)}>
+                        {showHiddenSugg ? 'Hide' : 'Show'}
+                      </button>
+                      {showHiddenSugg && (
+                        <div className="mt-1.5 space-y-1">
+                          {spotted.hidden.map((sp) => (
+                            <div key={sp.key} className="flex items-center justify-between gap-2">
+                              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>{sp.name}</span>
+                              <button type="button" className="font-bold" style={{ color: 'var(--accent)' }} onClick={() => unignoreSuggestion(sp.key)}>
+                                Suggest again
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Ended: cancelled at the end of their period, and that day has passed */}
+              {endedSubs.length > 0 && (
+                <details className="surface-card p-3.5">
+                  <summary className="text-[12px] font-bold cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+                    Ended ({endedSubs.length})
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    {endedSubs.map((s) => (
+                      <div key={s.id} className="flex items-center gap-2 text-[12px]">
+                        <SubLogo sub={s} size={28} inner={15} radius={8} />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold truncate">{s.name}</div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            Ended {fmtDate(s.ends)} · {formatAmt(s.amount)} {currency}{s.yearly ? '/yr' : '/mo'}
+                          </div>
+                        </div>
+                        {!isViewer && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => patchSub(s, { ends: '' }, `${s.name} restored`)}
+                              className="px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                              style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                            >
+                              Restore
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSubscription?.(s.id)}
+                              className="px-2.5 py-1 rounded-full text-[11px] font-bold text-rose-500"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              <CancelSheet
+                sub={cancelSub}
+                canEndOfPeriod={canV12}
+                onClose={() => setCancelSub(null)}
+                onEndOfPeriod={(sub, until) => {
+                  setCancelSub(null);
+                  setFocusedSubId(null);
+                  patchSub(sub, { ends: until }, `${sub.name} cancelled · stays until ${fmtDate(until)}`);
+                }}
+                onDeleteNow={(sub) => {
+                  setCancelSub(null);
+                  setFocusedSubId(null);
+                  onDeleteSubscription?.(sub.id);
+                }}
+              />
             </div>
           )}
 
@@ -1230,7 +1226,7 @@ export default function SettingsView({
             </div>
           )}
 
-          {/* SUB-PAGE 3: APPEARANCE & NAV (All 5 Prototype v9 Options + Hold-Drag-Release Pills) */}
+          {/* SUB-PAGE 3: APPEARANCE & NAV (style options + hold-drag-release pills) */}
           {settingsPage === 'appearance' && (
             <div className="space-y-3.5">
               <h2 className="font-display text-[18px] font-bold">Appearance & Nav</h2>
@@ -1661,7 +1657,7 @@ export default function SettingsView({
                     Mask balances everywhere in the app
                   </div>
                 </div>
-                <button
+                <button role="switch" aria-checked={privacyBlur} aria-label="Hide numbers"
                   type="button"
                   onClick={onTogglePrivacy}
                   className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
@@ -1856,7 +1852,7 @@ export default function SettingsView({
                 {isDemo && (
                   <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                     <span className="text-[12px] font-semibold">Simulate offline (demo)</span>
-                    <button
+                    <button role="switch" aria-checked={demoOffline} aria-label="Simulate offline"
                       type="button"
                       onClick={() => {
                         const next = !demoOffline;
@@ -2114,7 +2110,7 @@ export default function SettingsView({
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-[15px] font-bold">Import from {importPreview.kind}</h3>
-                <button type="button" onClick={() => setImportPreview(null)} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ backgroundColor: 'var(--bg-pill)' }}>
+                <button type="button" aria-label="Close import preview" onClick={() => setImportPreview(null)} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ backgroundColor: 'var(--bg-pill)' }}>
                   <X size={14} />
                 </button>
               </div>

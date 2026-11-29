@@ -593,7 +593,13 @@ html.cover #app {
   background: var(--bg-card);
   color: var(--text-primary);
   font-size: 16px;
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+#vaultInput:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .lock-btn {
   width: 100%;
@@ -615,4 +621,61 @@ html.cover #app {
   background: transparent;
   border: 0;
   cursor: pointer;
+}
+
+/* Keyboard focus: a visible ring on everything that can take focus (mouse / touch taps don't show it) */
+:focus-visible {
+  outline: 2px solid var(--accent, #6366f1);
+  outline-offset: 2px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 0;
+}
+
+/* iOS zooms into any field under 16px when it gets focus; pinch-zoom stays allowed (no user-scalable=no) */
+@supports (-webkit-touch-callout: none) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* Reduced motion: keep state changes, drop the flights, flips and spins */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* subscription status pill on card headers */
+.sub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+.sub-badge[data-tone='late'] {
+  background: rgba(190, 18, 60, 0.85);
+}
+.sub-badge[data-tone='ok'] {
+  background: rgba(4, 120, 87, 0.85);
+}
+.sub-badge[data-tone='ends'] {
+  background: rgba(146, 64, 14, 0.88);
 }

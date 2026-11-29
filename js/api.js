@@ -77,6 +77,7 @@ function seed() {
   const subscriptions = [
     { id: 'demo-sub-nf', name: 'Netflix', amount: 149.99, day: 6, category: 'Subscriptions', sub: 'Netflix', account: 'Credit Card', logo: 'netflix', color: '#E50914', rating: '', paused: false, skipped: '' },
     { id: 'demo-sub-sp', name: 'Spotify', amount: 99, day: 14, category: 'Subscriptions', sub: '', account: 'Credit Card', logo: 'spotify', color: '#1DB954', rating: '🔥', paused: false, skipped: '' },
+    { id: 'demo-sub-gm', name: 'Gemini AI Pro', amount: 650, day: 20, category: 'Subscriptions', sub: '', account: 'Credit Card', logo: '', color: '', rating: '', paused: false, skipped: '' },
     { id: 'demo-sub-gym', name: 'Gym', amount: 320, day: 11, category: 'Health', sub: 'Gym', account: 'Credit Card', logo: '', color: '#F97316', rating: '', paused: false, skipped: '' },
   ];
   return { firstStart: 150000, months: [mk(2), mk(1), mk(0)], entries, accounts, subscriptions, cats: JSON.parse(JSON.stringify(CATS)) };

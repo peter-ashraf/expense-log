@@ -260,7 +260,7 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   const sub = { opId: 'v1', type: 'saveSubscription', id: 'sub-nf', data: { name: ' Netflix ', amount: 190, day: 1, category: 'Subscriptions', sub: 'Netflix', account: 'cash', logo: 'netflix', color: '#E50914' } };
   r = call('push', { ops: [sub] });
   ok(r.applied.join() === 'v1' && r.subscriptions.length === 1 && r.subscriptions[0].name === 'Netflix' && r.subscriptions[0].account === 'Cash' && r.subscriptions[0].day === 1, 'subscription saved on its own tab (name trimmed, account resolved)');
-  ok(ss.getSheetByName('Subscriptions').get(1, 1) === 'ID' && ss.getSheetByName('Subscriptions').get(1, 12) === 'Skipped', 'Subscriptions tab has its header');
+  ok(ss.getSheetByName('Subscriptions').get(1, 1) === 'ID' && ss.getSheetByName('Subscriptions').get(1, 12) === 'Skipped' && ss.getSheetByName('Subscriptions').get(1, 14) === 'Cycle', 'Subscriptions tab has its header');
   r = call('push', { ops: [{ ...sub, opId: 'v1b' }] });
   ok(r.subscriptions.length === 1, 'retried save does not duplicate');
   r = call('push', { ops: [{ opId: 'v2', type: 'saveSubscription', id: 'sub-nf', data: { ...sub.data, amount: 220, rating: '💤', skipped: '2026-10', paused: true } }] });
@@ -274,6 +274,39 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   ok(r.rejected.length === 4 && r.subscriptions.length === 1, 'bad subscriptions rejected (no name, zero amount, day 32, unknown account)');
   r = call('push', { ops: [{ opId: 'v7', type: 'deleteSubscription', id: 'sub-nf' }, { opId: 'v8', type: 'deleteSubscription', id: 'ghost' }] });
   ok(r.applied.length === 2 && r.subscriptions.length === 0, 'subscription deleted; deleting a missing one is harmless');
+
+  // script v12: Ends + Cycle columns; an older 12-column tab is migrated without touching its rows
+  {
+    const st = ss.getSheetByName('Subscriptions');
+    ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped'].forEach((h, i) => st.set(1, i + 1, h));
+    st.set(1, 13, ''); st.set(1, 14, '');
+    st.appendRow(['sub-old', 'Shahid', 100, 5, 'Subscriptions', 'Shahid', 'Credit Card', '', '#16C2A3', '', '', '']);
+    const oldRow = JSON.stringify([...Array(12).keys()].map((c) => st.get(2, c + 1)));
+    r = call('pull');
+    const so = r.subscriptions.find((x) => x.id === 'sub-old');
+    ok(so && so.ends === '' && so.cycle === '' && so.amount === 100, 'a row from an older script reads with empty Ends / Cycle');
+    r = call('push', { ops: [{ opId: 'e1', type: 'saveSubscription', id: 'sub-yr', data: { name: 'Gemini AI Pro', amount: 1200, day: 14, account: 'Credit Card', ends: '2027-03-14', cycle: 'yearly-03', logo: 'fav:gemini.google.com' } }] });
+    ok(st.get(1, 13) === 'Ends' && st.get(1, 14) === 'Cycle', 'older tab gets the Ends and Cycle headers');
+    ok(JSON.stringify([...Array(12).keys()].map((c) => st.get(2, c + 1))) === oldRow && st.get(2, 13) === '' && st.get(2, 14) === '', 'existing rows untouched by the migration');
+    const yr = r.subscriptions.find((x) => x.id === 'sub-yr');
+    ok(r.applied.join() === 'e1' && yr.ends === '2027-03-14' && yr.cycle === 'yearly-03' && yr.logo === 'fav:gemini.google.com', 'ends, yearly cycle and a website icon are stored');
+    r = call('push', { ops: [{ opId: 'e2', type: 'saveSubscription', id: 'sub-yr', data: { name: 'Gemini AI Pro', amount: 1300, day: 14, account: 'Credit Card' } }] });
+    const yr2 = r.subscriptions.find((x) => x.id === 'sub-yr');
+    ok(yr2.amount === 1300 && yr2.ends === '2027-03-14' && yr2.cycle === 'yearly-03', 'an older app that sends no ends / cycle keeps them');
+    r = call('push', { ops: [{ opId: 'e3', type: 'saveSubscription', id: 'sub-yr', data: { ...yr, ends: '', cycle: 'monthly' } }] });
+    const yr3 = r.subscriptions.find((x) => x.id === 'sub-yr');
+    ok(yr3.ends === '' && yr3.cycle === '', 'undo cancel clears Ends; monthly clears Cycle');
+    r = call('push', { ops: [
+      { opId: 'e4', type: 'saveSubscription', id: 'sub-bad5', data: { name: 'X', amount: 5, day: 3, ends: '31/12/2026' } },
+      { opId: 'e5', type: 'saveSubscription', id: 'sub-bad6', data: { name: 'X', amount: 5, day: 3, cycle: 'yearly-13' } },
+      { opId: 'e6', type: 'saveSubscription', id: 'sub-bad7', data: { name: 'X', amount: 5, day: 3, logo: 'data:image/png;base64,' + 'A'.repeat(40000) } }] });
+    ok(r.rejected.length === 3, 'bad end date, bad cycle and an oversized icon are rejected');
+    r = call('push', { ops: [{ opId: 'e7', type: 'deleteSubscription', id: 'sub-yr' }, { opId: 'e8', type: 'deleteSubscription', id: 'sub-old' }] });
+    r = call('push', { ops: [{ opId: 'e9', type: 'saveSubscription', id: 'sub-yr', data: { ...yr } }] });
+    ok(r.subscriptions.length === 1 && r.subscriptions[0].id === 'sub-yr' && r.subscriptions[0].ends === '2027-03-14', 'undo of a delete re-saves the same id with all fields');
+    r = call('push', { ops: [{ opId: 'e10', type: 'deleteSubscription', id: 'sub-yr' }] });
+    ok(r.subscriptions.length === 0, 'cleaned up');
+  }
 
   // removing an account
   r = call('push', { ops: [{ opId: 'd0', type: 'addAccount', id: 'acc-w', name: 'Wallet', accType: 'cash' }] });

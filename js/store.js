@@ -350,6 +350,10 @@ export function saveSubscription(sub) {
     name: String(sub.name || '').replace(/\s+/g, ' ').trim(), amount: round2(sub.amount), day: Math.round(Number(sub.day)),
     category: sub.category || '', sub: sub.sub || '', account: sub.account || '', logo: sub.logo || '', color: sub.color || '',
     rating: sub.rating || '', paused: !!sub.paused, skipped: sub.skipped || '',
+    // script v12+: "Ends" (YYYY-MM-DD, cancelled at the end of the period) and "Cycle" ('' monthly, 'yearly-MM'). An older
+    // script just ignores them, so they then live only until the next sync.
+    ends: /^\d{4}-\d{2}-\d{2}$/.test(String(sub.ends || '')) ? sub.ends : '',
+    cycle: /^yearly-(0[1-9]|1[0-2])$/.test(String(sub.cycle || '')) ? sub.cycle : '',
   };
   enqueue({ type: 'saveSubscription', id, data });
   return id;

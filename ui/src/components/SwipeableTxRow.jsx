@@ -76,6 +76,9 @@ export default function SwipeableTxRow({
         <div className="absolute inset-y-0 right-0 flex items-center gap-1.5 pr-1.5">
           <button
             type="button"
+            tabIndex={isOpen ? 0 : -1}
+            aria-hidden={isOpen ? undefined : true}
+            aria-label={`Copy ${tx.title} to today`}
             onClick={() => {
               closeRow();
               onCopy?.(tx);
@@ -87,6 +90,9 @@ export default function SwipeableTxRow({
           </button>
           <button
             type="button"
+            tabIndex={isOpen ? 0 : -1}
+            aria-hidden={isOpen ? undefined : true}
+            aria-label={`Delete ${tx.title}`}
             onClick={() => {
               closeRow();
               onDelete?.(tx);
@@ -112,12 +118,29 @@ export default function SwipeableTxRow({
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onClick={handleRowClick}
+        {...(selectMode
+          ? { role: 'checkbox', 'aria-checked': isSelected }
+          : !isViewer
+            ? { role: 'button' }
+            : {})}
+        tabIndex={selectMode || !isViewer ? 0 : undefined}
+        aria-label={`${tx.title}, ${isIncome ? 'income' : tx.category}, ${privacyBlur ? 'amount hidden' : `${isIncome ? '+' : '-'}${formatAmt(tx.amount)} ${currency}`}${tx.date ? `, ${tx.date}` : ''}${selectMode ? '' : isViewer ? '' : '. Opens the editor'}`}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleRowClick();
+          } else if (e.key === 'Escape' && isOpen) {
+            closeRow();
+          }
+        }}
         className={`relative z-10 flex items-center gap-3 px-3 py-2.5 rounded-2xl border select-none touch-pan-y ${
           !isViewer || selectMode ? 'cursor-pointer' : ''
         }`}
       >
         {selectMode && (
           <div
+            aria-hidden="true"
             className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition-colors"
             style={{
               backgroundColor: isSelected ? 'var(--accent)' : 'transparent',
@@ -196,6 +219,7 @@ export default function SwipeableTxRow({
                 e.stopPropagation();
                 if (tx.mapHref) window.open(tx.mapHref, '_blank', 'noopener');
               }}
+              aria-label={`Open ${tx.place || 'location'} in Maps`}
               className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium hover:underline"
               style={{ color: 'var(--accent)' }}
             >
