@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence, useMotionValue, animate } from 'motion/react';
+import { motion, AnimatePresence, useMotionValue, animate, useReducedMotion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import confetti from 'canvas-confetti';
 import {
@@ -12,10 +12,14 @@ import {
   CheckCircle2,
   ArrowLeft,
   Pencil,
+  Pause,
+  Play,
+  Ban,
+  Undo2,
 } from 'lucide-react';
 import { formatAmt } from '../lib/helpers';
 import { entryMatchesSub } from '../lib/bridge';
-import { SubLogo, StatusBadge, SubForm, SubActionRow, renewLine, fmtDate } from './SubParts';
+import { SubLogo, StatusBadge, SubForm, renewLine, fmtDate } from './SubParts';
 
 const RATING_LIST = [
   { id: 'love', emoji: '🔥', short: 'Worth it', label: '🔥 Worth it' },
@@ -183,6 +187,15 @@ export default function ArcWalletStack({
   isViewer = false,
 }) {
   const [editing, setEditing] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const swapMotion = reduceMotion
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.12 } }
+    : {
+        initial: { opacity: 0, y: 8, filter: 'blur(4px)' },
+        animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+        exit: { opacity: 0, y: -6, filter: 'blur(4px)' },
+        transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+      };
   const headerRef = useRef(null);
   const stageRef = useRef(null);
   const panelInnerRef = useRef(null);
@@ -563,8 +576,9 @@ export default function ArcWalletStack({
               }}
             >
               <div ref={panelInnerRef} className="space-y-2.5">
+                <AnimatePresence mode="wait" initial={false}>
                 {editing && !isViewer && (
-                  <div className="surface-card p-3.5">
+                  <motion.div key="edit" {...swapMotion} className="surface-card p-3.5">
                     <SubForm
                       key={`edit-${panelSub.id}`}
                       initial={panelSub.raw || panelSub}
@@ -579,10 +593,10 @@ export default function ArcWalletStack({
                         setEditing(false);
                       }}
                     />
-                  </div>
+                  </motion.div>
                 )}
                 {!isViewer && !editing && (
-                  <div className="surface-card p-3 space-y-2.5">
+                  <motion.div key="view" {...swapMotion} className="surface-card p-3 space-y-2.5">
                     <div className="grid grid-cols-3 gap-1.5">
                       {RATING_LIST.map((r) => {
                         const active = panelSub.rating === r.id;
@@ -619,9 +633,10 @@ export default function ArcWalletStack({
                         <span>{panelSub.paidThisMonth ? 'Paid ✓' : panelSub.canLog ? 'Log as paid' : 'No renewal due'}</span>
                       </button>
 
+                      {!panelSub.paidThisMonth && (
                       <button
                         type="button"
-                        disabled={panelSub.paidThisMonth || !panelSub.canLog}
+                        disabled={!panelSub.canLog}
                         onClick={() => onSkipSubMonth?.(panelSub)}
                         className="flex-1 py-2 rounded-xl text-[12px] font-bold border flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
                         style={{
@@ -633,6 +648,7 @@ export default function ArcWalletStack({
                         <SkipForward size={13} />
                         <span>{panelSub.skippedThisMonth ? 'Undo skip' : panelSub.yearly ? 'Skip year' : 'Skip month'}</span>
                       </button>
+                      )}
 
                       {onSaveSub && (
                         <button
@@ -649,12 +665,26 @@ export default function ArcWalletStack({
                           <Pencil size={13} />
                         </button>
                       )}
+                      {onPauseSub && (
+                        <button type="button" onClick={() => onPauseSub(panelSub)} aria-label={panelSub.paused ? `Resume ${panelSub.name}` : `Pause ${panelSub.name}`} title={panelSub.paused ? 'Resume' : 'Pause'} className="px-3 py-2 rounded-xl border flex items-center justify-center" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+                          {panelSub.paused ? <Play size={13} /> : <Pause size={13} />}
+                        </button>
+                      )}
+                      {panelSub.ends && onUndoCancel ? (
+                        <button type="button" onClick={() => onUndoCancel(panelSub)} aria-label="Undo cancel" title="Undo cancel" className="px-3 py-2 rounded-xl border flex items-center justify-center" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+                          <Undo2 size={13} />
+                        </button>
+                      ) : (
+                        onRequestCancel && (
+                          <button type="button" onClick={() => onRequestCancel(panelSub)} aria-label="Cancel subscription" title="Cancel subscription" className="px-3 py-2 rounded-xl border flex items-center justify-center text-rose-500" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}>
+                            <Ban size={13} />
+                          </button>
+                        )
+                      )}
                     </div>
-                    {(onPauseSub || onRequestCancel) && (
-                      <SubActionRow sub={panelSub} onPause={onPauseSub} onRequestCancel={onRequestCancel} onUndoCancel={onUndoCancel} />
-                    )}
-                  </div>
+                  </motion.div>
                 )}
+                </AnimatePresence>
 
                 {/* Billing Timeline */}
                 <div className="surface-card p-3 space-y-1.5">

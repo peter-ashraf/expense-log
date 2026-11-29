@@ -76,9 +76,9 @@ export function StatusBadge({ sub }) {
 
 export function renewLine(sub) {
   if (sub.ended) return `Ended ${fmtDate(sub.ends)}`;
-  const cyc = sub.yearly ? `every year on ${sub.day} ${MONTHS[(sub.renewMonth || 1) - 1]}` : `day ${sub.day} of each month`;
-  if (sub.noMoreRenewals) return `Cancelled · stays until ${fmtDate(sub.ends)} · ${cyc}`;
-  return `Renews ${fmtDate(sub.nextDate)} · ${cyc}${sub.ends ? ` · ends ${fmtDate(sub.ends)}` : ''}`;
+  const cyc = sub.yearly ? 'yearly' : `day ${sub.day}`;
+  if (sub.noMoreRenewals) return `Cancelled · stays until ${fmtDate(sub.ends)}`;
+  return `Renews ${fmtDate(sub.nextDate)} · ${cyc}`;
 }
 
 // ---- uploaded icon: square-crop, 128 px PNG (smaller if needed to stay under ~20 KB)
@@ -261,7 +261,7 @@ const lblCls = 'block text-[10px] font-bold uppercase tracking-wider mb-1';
 const lblStyle = { color: 'var(--text-secondary)' };
 
 // Add / edit form. `initial` is a raw (store) subscription or a preset; onSave gets the whole record for saveSubscription.
-export function SubForm({ initial = {}, accounts = [], categories, currency = 'EGP', title, onSave, onCancel, saveLabel = 'Save', yearlySupported = true }) {
+export function SubForm({ initial = {}, accounts = [], categories, currency = 'EGP', title, onSave, onCancel, saveLabel = 'Save', yearlySupported = true, formId, compact = false }) {
   const cats = (categories?.order || []).filter((c) => c !== 'Income');
   const initYearly = /^yearly-/.test(initial.cycle || '');
   const [name, setName] = useState(initial.name || '');
@@ -304,7 +304,7 @@ export function SubForm({ initial = {}, accounts = [], categories, currency = 'E
   };
 
   return (
-    <form onSubmit={submit} className="space-y-2.5" aria-label={title}>
+    <form id={formId} onSubmit={submit} className={compact ? 'space-y-2' : 'space-y-2.5'} aria-label={title || `Edit ${initial.name || 'subscription'}`}>
       {title && <div className="text-[13px] font-bold" style={{ color: 'var(--text-primary)' }}>{title}</div>}
       <label className="block">
         <span className={lblCls} style={lblStyle}>Name</span>
@@ -379,6 +379,7 @@ export function SubForm({ initial = {}, accounts = [], categories, currency = 'E
       </div>
       <IconChooser name={name} value={logo} onChange={setLogo} />
       {err && <div role="alert" className="text-[12px] font-semibold text-rose-500">{err}</div>}
+      {!compact && (
       <div className="grid grid-cols-2 gap-2 pt-0.5">
         <button type="button" onClick={onCancel} className="py-2.5 rounded-xl text-[13px] font-bold border" style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)', backgroundColor: 'var(--bg-pill)' }}>
           Cancel
@@ -387,6 +388,7 @@ export function SubForm({ initial = {}, accounts = [], categories, currency = 'E
           {saveLabel}
         </button>
       </div>
+      )}
     </form>
   );
 }
