@@ -69,6 +69,7 @@ function seed() {
     entries.push(e(k + '-11', 'Gym membership', 320, 'Expense', 'Health', 'Gym'));
     entries.push(e(k + '-14', 'Headphones', 899, 'Expense', 'Shopping', 'Electronics'));
     entries.push(e(k + '-18', 'Fuel', 310, 'Expense', 'Transport', 'Fuel'));
+    entries.push(e(k + '-09', 'Anghami Plus', 59.99, 'Expense', 'Subscriptions', 'Other Services'));
   });
   entries.push(e(mk(0) + '-04', 'Taxi', 95, 'Expense', 'Transport', 'Taxi'));
   entries.push(e(mk(0) + '-09', 'Street food', 60, 'Expense', 'Food', 'Dining Out'));

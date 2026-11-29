@@ -5,7 +5,8 @@ Offline-first expense tracker (PWA) that syncs to a Google Sheet through a small
 - `index.html`, `css/`, `js/`, `sw.js`, `manifest.webmanifest`, `icons/` - the static app (host on GitHub Pages).
 - `apps-script/Api.gs` - paste into the Google Sheet's Apps Script project (Extensions > Apps Script), set `API_KEY`,
   run `setupAfterImport` once, then Deploy > Web app (Execute as: Me, Access: Anyone).
-- `tests/api.test.js` - `node tests/api.test.js` checks the Apps Script logic against an in-memory fake of Sheets.
+- `tests/api.test.js` - `node tests/api.test.js` checks the Apps Script logic against an in-memory fake of Sheets;
+  `node tests/subs.test.mjs` checks the subscription suggestion rules.
 
 The app has no secrets. On first launch enter the web-app URL and access key (or open `.../#u=<url>&k=<key>` once).
 Try it without a backend using "Try the demo".
@@ -77,7 +78,9 @@ iPhone Shortcut (the existing SMS automation), before the **Get contents of URL*
 - **Status on every card** (also when stacked): "✓ Paid", "Skipped", "in N days", "N days late" or "Ends <date>".
 - **Matching**: one helper (`js/subs.js`) for "paid this month" and suggestions: same brand, or the same name once
   words like sub / premium / pro / plan / membership are dropped, with the amount within 15% (an exact name still
-  counts). Suggestions that match a subscription are left out; "Don't suggest" hides one and "Hidden suggestions ·
+  counts). Suggestions are only made for entries in a Subscriptions-like category, known services, or something that
+  repeats every month for 3+ months at the same amount (±5%) on about the same day, outside everyday categories (food,
+  fuel, transport, shopping, ...) and rent / salary-like names. Suggestions that match a subscription are left out; "Don't suggest" hides one and "Hidden suggestions ·
   Show" brings it back. The hidden list syncs across devices through a hidden `Prefs` tab (`Key | Value`, value as
   JSON; key `ignoredSuggestions`), written with a queued `setPref` op like any other change and read back with every
   sync (view-only links can read it, never write it). Keys hidden on a device before then are merged up on the first

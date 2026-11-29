@@ -166,24 +166,42 @@ export function homeStrip(fmt) {
     </button>`;
 }
 
-// ---- suggestions: the same purchase in at least two of the last three months, not yet a subscription.
-// Grouped by normalised name; anything that matches an existing subscription (name/brand + amount within 15%) is left
-// out, and so is anything the person said not to suggest (`ignored`: the group keys).
+// ---- suggestions: purchases that look like a subscription and are not one yet. Only:
+//  - an entry in a Subscriptions category (or a sub-category that reads like one: streaming, membership, ...), or
+//  - a name that is a known service (BRANDS), or
+//  - the same thing every month for 3+ consecutive months, amount within 5%, on about the same day (±5),
+//    outside everyday categories (food, fuel, transport, shopping, ...) and not rent / salary-like names.
+// Grouped by normalised name; anything matching an existing subscription (name/brand + amount within 15%) and anything
+// the person said not to suggest (`ignored`: the group keys) is left out.
+const SUBLIKE_RE = /subscri|streaming|membership|netflix|spotify|youtube|premium|cloud|services/i;
+const EVERYDAY_RE = /food|grocer|dining|restaurant|coffee|fuel|gas|petrol|transport|taxi|transit|metro|uber\s*ride|shopping|clothes|electronic|household|travel|flight|hotel|pharmacy|doctor|income|transfer/i;
+const NOT_SUB_RE = /\b(rent|salary|loan|installment|tuition|school|insurance)\b|ايجار|إيجار/i;
+const mkNext = (k) => { const [y, m] = k.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
 export function spotCandidates(v, ignored = []) {
   const skip = new Set(ignored || []);
-  const recent = v.months.slice(-3);
+  const recent = v.months.slice(-4);
   const seen = new Map();
   recent.forEach((k) => (v.by[k] ? v.by[k].entries : []).forEach((e) => {
     if (e.type !== 'Expense' || !String(e.description || '').trim()) return;
     if (v.subs.some((s) => entryMatchesSub(e, s) || (namesMatch(e.description, s.name) && amountClose(e.amount, costs(s).month)))) return;
     const key = normName(e.description) || e.description.trim().toLowerCase();
-    const g = seen.get(key) || { key, name: e.description.trim(), months: new Set(), amounts: [], last: e, cat: e.category === 'Subscriptions' };
-    g.months.add(k); g.amounts.push(e.amount); if (e.date > g.last.date) g.last = e;
+    const g = seen.get(key) || { key, name: e.description.trim(), months: new Set(), amounts: [], days: [], last: e, cat: false, everyday: false };
+    g.months.add(k); g.amounts.push(Number(e.amount)); g.days.push(+String(e.date).slice(8, 10));
+    if (String(e.category).toLowerCase() === 'subscriptions' || SUBLIKE_RE.test(e.sub || '')) g.cat = true;
+    if (EVERYDAY_RE.test(`${e.category} ${e.sub || ''}`)) g.everyday = true;
+    if (e.date > g.last.date) g.last = e;
     seen.set(key, g);
   }));
   const all = [...seen.values()].filter((g) => {
+    if (NOT_SUB_RE.test(g.name)) return false;
+    if (g.cat || brandRow(g.name) >= 0) return true;
+    if (g.everyday) return false;
+    const ks = [...g.months].sort();
+    let run = 1, best = 1;
+    for (let i = 1; i < ks.length; i++) { run = ks[i] === mkNext(ks[i - 1]) ? run + 1 : 1; best = Math.max(best, run); }
     const lo = Math.min(...g.amounts), hi = Math.max(...g.amounts);
-    return (g.months.size >= 2 && hi <= lo * 1.15) || (g.cat && g.months.size >= 1);
+    const dLo = Math.min(...g.days), dHi = Math.max(...g.days);
+    return best >= 3 && g.amounts.length <= ks.length + 1 && hi <= lo * 1.05 && dHi - dLo <= 5;
   });
   return { list: all.filter((g) => !skip.has(g.key)).slice(0, 4), hidden: all.filter((g) => skip.has(g.key)) };
 }

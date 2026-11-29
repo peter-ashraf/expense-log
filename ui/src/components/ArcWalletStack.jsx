@@ -16,10 +16,12 @@ import {
   Play,
   Ban,
   Undo2,
+  X,
+  Check,
 } from 'lucide-react';
 import { formatAmt } from '../lib/helpers';
 import { entryMatchesSub } from '../lib/bridge';
-import { SubLogo, StatusBadge, SubForm, renewLine, fmtDate } from './SubParts';
+import { SubLogo, StatusBadge, SubForm, renewLine, fmtDate, HeaderIcon, nextField } from './SubParts';
 
 const RATING_LIST = [
   { id: 'love', emoji: '🔥', short: 'Worth it', label: '🔥 Worth it' },
@@ -107,7 +109,7 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
       />
 
       {/* Crown Row */}
-      <div className="relative z-10 flex items-center gap-2.5 min-h-[34px]">
+      <div className="relative z-10 flex items-start gap-2.5 min-h-[34px]">
         <PassBrandBadge sub={sub} />
         <div className="flex-1 min-w-0">
           <div className="text-[9px] font-bold uppercase tracking-[0.11em] text-white/75 truncate leading-tight">
@@ -147,8 +149,10 @@ function SubscriptionPassCard({ sub, currency = 'EGP', stackedIndex = 0, isOpen 
       {/* Bottom Perforation Footer */}
       <div className="relative z-10 border-t border-white/15 pt-2 grid grid-cols-3 gap-2">
         <div>
-          <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Account</div>
-          <div className="text-[11px] font-bold truncate">{sub.account}</div>
+          <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Per day</div>
+          <div className="text-[11px] font-bold tabular-nums truncate">
+            {(sub.costs ? sub.costs.day : sub.amount / 30).toFixed(2)} {currency}
+          </div>
         </div>
         <div className="text-center">
           <div className="text-[8px] font-bold uppercase tracking-wider text-white/65">Weekly</div>
@@ -187,6 +191,12 @@ export default function ArcWalletStack({
   isViewer = false,
 }) {
   const [editing, setEditing] = useState(false);
+  const [savedPulse, setSavedPulse] = useState(0);
+  useEffect(() => {
+    if (!savedPulse) return;
+    const t = setTimeout(() => setSavedPulse(0), 1100);
+    return () => clearTimeout(t);
+  }, [savedPulse]);
   const reduceMotion = useReducedMotion();
   const swapMotion = reduceMotion
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.12 } }
@@ -578,11 +588,23 @@ export default function ArcWalletStack({
               <div ref={panelInnerRef} className="space-y-2.5">
                 <AnimatePresence mode="wait" initial={false}>
                 {editing && !isViewer && (
-                  <motion.div key="edit" {...swapMotion} className="surface-card p-3.5">
+                  <motion.div key="edit" {...swapMotion} className="surface-card p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[14px] font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>Edit {panelSub.name}</h3>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <HeaderIcon label="Cancel editing" light onClick={() => setEditing(false)}>
+                          <X size={14} />
+                        </HeaderIcon>
+                        <HeaderIcon label="Save changes" light primary type="submit" form={`passedit-${panelSub.id}`}>
+                          <Check size={14} strokeWidth={3} />
+                        </HeaderIcon>
+                      </div>
+                    </div>
                     <SubForm
                       key={`edit-${panelSub.id}`}
+                      formId={`passedit-${panelSub.id}`}
+                      compact
                       initial={panelSub.raw || panelSub}
-                      title={`Edit ${panelSub.name}`}
                       accounts={accounts}
                       categories={categories}
                       currency={currency}
@@ -591,12 +613,28 @@ export default function ArcWalletStack({
                       onSave={(payload) => {
                         onSaveSub?.(payload);
                         setEditing(false);
+                        setSavedPulse(Date.now());
                       }}
                     />
                   </motion.div>
                 )}
                 {!isViewer && !editing && (
-                  <motion.div key="view" {...swapMotion} className="surface-card p-3 space-y-2.5">
+                  <motion.div key="view" {...swapMotion} className="surface-card p-3 space-y-2.5 relative">
+                    <AnimatePresence>
+                      {savedPulse && (
+                        <motion.div
+                          key={savedPulse}
+                          role="status"
+                          initial={reduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.6 }}
+                          animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: [0.6, 1.15, 1] }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.36 }}
+                          className="absolute -top-2 right-3 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold shadow"
+                        >
+                          <Check size={11} strokeWidth={3.5} /> Saved
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                     <div className="grid grid-cols-3 gap-1.5">
                       {RATING_LIST.map((r) => {
                         const active = panelSub.rating === r.id;
@@ -619,6 +657,7 @@ export default function ArcWalletStack({
                     </div>
 
                     <div className="flex gap-2">
+                      {!panelSub.paidThisMonth && (
                       <button
                         type="button"
                         disabled={!panelSub.canLog}
@@ -630,8 +669,14 @@ export default function ArcWalletStack({
                         style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                       >
                         <Sparkles size={13} />
-                        <span>{panelSub.paidThisMonth ? 'Paid ✓' : panelSub.canLog ? 'Log as paid' : 'No renewal due'}</span>
+                        <span>{panelSub.canLog ? 'Log as paid' : 'No renewal due'}</span>
                       </button>
+                      )}
+                      {panelSub.paidThisMonth && (
+                        <span className="flex-1 py-2 text-[12px] font-semibold flex items-center" style={{ color: 'var(--text-secondary)' }}>
+                          Logged {panelSub.yearly ? 'this year' : 'this month'}
+                        </span>
+                      )}
 
                       {!panelSub.paidThisMonth && (
                       <button
@@ -705,7 +750,7 @@ export default function ArcWalletStack({
                     <div className="flex items-center gap-2 min-w-0">
                       <CalendarClock size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
                       <div className="text-[11px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                        {panelSub.noMoreRenewals ? `Ends · ${fmtDate(panelSub.ends)}` : `Next · ${fmtDate(panelSub.nextDate)}`}
+                        {`${nextField(panelSub).label} · ${nextField(panelSub).value}`}
                       </div>
                     </div>
                     <span className="text-[11px] font-extrabold tabular-nums shrink-0" style={{ color: 'var(--accent)' }}>
@@ -730,7 +775,7 @@ export default function ArcWalletStack({
                         <div className="flex items-center gap-2 min-w-0">
                           <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
                           <span className="text-[11px] font-semibold truncate">
-                            {item.date} · {item.account}
+                            {fmtDate(item.date)} · {item.account}
                           </span>
                         </div>
                         <span className="text-[11px] font-bold tabular-nums shrink-0">

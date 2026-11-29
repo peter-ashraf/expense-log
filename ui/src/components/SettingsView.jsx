@@ -821,7 +821,7 @@ export default function SettingsView({
                       >
                         <div className="text-[12px] font-bold">{s.name}</div>
                         <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                          {s.daysLeft < 0 ? `${-s.daysLeft}d late` : s.daysLeft === 0 ? 'today' : `in ${s.daysLeft}d`} · {formatAmt(s.amount)} {currency}
+                          {s.daysLeft < 0 ? `${-s.daysLeft} day${s.daysLeft === -1 ? '' : 's'} late` : s.daysLeft === 0 ? 'Today' : s.daysLeft === 1 ? 'Tomorrow' : `in ${s.daysLeft} days`} · {formatAmt(s.amount)} {currency}
                         </div>
                       </button>
                     ))}

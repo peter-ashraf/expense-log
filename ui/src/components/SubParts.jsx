@@ -27,7 +27,7 @@ export function SubLogo({ sub, size = 32, inner = 18, radius = 10 }) {
   const look = sub.look || resolveLogo(sub);
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [look.src]);
-  const letter = (sub.name || '?').trim().charAt(0).toUpperCase() || '?';
+  const letter = (sub.name || '').trim().charAt(0).toUpperCase() || '+';
   return (
     <span
       className="bg-white/95 flex items-center justify-center shrink-0 shadow-sm overflow-hidden"
@@ -74,10 +74,19 @@ export function StatusBadge({ sub }) {
   );
 }
 
+// the "Next" field on a card: a friendly date, and for a late one the date it was due
+export function nextField(sub) {
+  if (sub.ended) return { label: 'Ended', value: fmtDate(sub.ends) };
+  if (sub.noMoreRenewals) return { label: 'Ends', value: fmtDate(sub.ends) };
+  if (sub.overdue) return { label: 'Was due', value: fmtDate(sub.thisDate) };
+  return { label: 'Next', value: fmtDate(sub.nextDate) || '—' };
+}
+
 export function renewLine(sub) {
   if (sub.ended) return `Ended ${fmtDate(sub.ends)}`;
   const cyc = sub.yearly ? 'yearly' : `day ${sub.day}`;
   if (sub.noMoreRenewals) return `Cancelled · stays until ${fmtDate(sub.ends)}`;
+  if (sub.overdue) return `Was due ${fmtDate(sub.thisDate)} · ${cyc}`;
   return `Renews ${fmtDate(sub.nextDate)} · ${cyc}`;
 }
 
@@ -502,3 +511,26 @@ export function CancelSheet({ sub, canEndOfPeriod = true, onEndOfPeriod, onDelet
     host
   );
 }
+
+// a small round icon button for the card header (label = accessible name and tooltip)
+export function HeaderIcon({ label, onClick, children, tone, light = false, primary = false, type = 'button', form }) {
+  const style = light
+    ? primary
+      ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', borderColor: 'var(--accent)' }
+      : { backgroundColor: 'var(--bg-pill)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }
+    : { backgroundColor: 'rgba(255,255,255,0.1)', borderColor: 'rgba(255,255,255,0.15)', color: tone === 'danger' ? '#FDA4AF' : 'rgba(255,255,255,0.9)' };
+  return (
+    <button
+      type={type}
+      form={form}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="w-7 h-7 rounded-full flex items-center justify-center border active:scale-90 transition-transform"
+      style={style}
+    >
+      {children}
+    </button>
+  );
+}
+

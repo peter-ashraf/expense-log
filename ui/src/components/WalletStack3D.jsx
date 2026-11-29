@@ -5,7 +5,7 @@ import NumberFlow from '@number-flow/react';
 import confetti from 'canvas-confetti';
 import { Sparkles, X, RotateCw, Pencil, Pause, Play, Ban, Undo2, Check } from 'lucide-react';
 import { formatAmt } from '../lib/helpers';
-import { SubLogo, StatusBadge, SubForm, renewLine } from './SubParts';
+import { SubLogo, StatusBadge, SubForm, renewLine, HeaderIcon, nextField } from './SubParts';
 
 const RATINGS = [
   { id: 'love', emoji: '🔥', label: '🔥 Worth it' },
@@ -26,28 +26,6 @@ function BrandMark({ sub }) {
   return <SubLogo sub={sub} size={32} inner={18} radius={10} />;
 }
 
-// a small round icon button for the card header (label = accessible name and tooltip)
-function HeaderIcon({ label, onClick, children, tone, light = false, primary = false, type = 'button', form }) {
-  const style = light
-    ? primary
-      ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', borderColor: 'var(--accent)' }
-      : { backgroundColor: 'var(--bg-pill)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }
-    : { backgroundColor: 'rgba(255,255,255,0.1)', borderColor: 'rgba(255,255,255,0.15)', color: tone === 'danger' ? '#FDA4AF' : 'rgba(255,255,255,0.9)' };
-  return (
-    <button
-      type={type}
-      form={form}
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      className="w-7 h-7 rounded-full flex items-center justify-center border active:scale-90 transition-transform"
-      style={style}
-    >
-      {children}
-    </button>
-  );
-}
-
 function CardFrontContent({
   sub,
   currency = 'EGP',
@@ -58,7 +36,7 @@ function CardFrontContent({
   onFlipToBack,
   onClose,
 }) {
-  const statusTxt = sub.noMoreRenewals ? 'None' : sub.nextDate || '—';
+  const nf = nextField(sub);
 
   return (
     <div
@@ -75,12 +53,12 @@ function CardFrontContent({
       />
 
       {/* Top Row: Brand Mark, Name, Monthly EGP */}
-      <div className="relative z-10 flex items-center gap-2.5">
+      <div className="relative z-10 flex items-start gap-2.5">
         <BrandMark sub={sub} />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[15px] font-extrabold leading-tight truncate">{sub.name}</span>
-            <span className="shrink-0"><StatusBadge sub={sub} /></span>
+            {!showFlipToBack && <span className="shrink-0"><StatusBadge sub={sub} /></span>}
           </div>
           <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75 truncate">
             {sub.category || 'Subscription'} · {sub.account || 'Card'}
@@ -163,12 +141,12 @@ function CardFrontContent({
       {/* Bottom 3-Column Meta Grid */}
       <div className="relative z-10 grid grid-cols-3 gap-2 pt-1">
         <div>
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Next</div>
-          <div className="text-[13px] font-bold tabular-nums truncate">{statusTxt}</div>
+          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{nf.label}</div>
+          <div className="text-[13px] font-bold tabular-nums truncate">{nf.value}</div>
         </div>
         <div>
-          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Account</div>
-          <div className="text-[13px] font-bold truncate">{sub.account}</div>
+          <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per day</div>
+          <div className="text-[13px] font-bold tabular-nums truncate">{(sub.costs ? sub.costs.day : sub.amount / 30).toFixed(2)}</div>
         </div>
         <div className="text-right">
           <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">Per year</div>
