@@ -643,17 +643,8 @@ textarea:focus-visible {
   }
 }
 
-/* Reduced motion: keep state changes, drop the flights, flips and spins */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* Reduced motion is handled per component in JS (useReducedMotion: fades instead of slides / flips). No global
+   transition kill here: it also froze the app's own CSS transitions (tab-bar and segmented-control pills). */
 
 /* subscription status pill on card headers */
 .sub-badge {

@@ -98,3 +98,6 @@ iPhone Shortcut (the existing SMS automation), before the **Get contents of URL*
 
 v3.21.1: the 3D Flip stack cards are compact (header and one row of figures, no empty middle), and the rating
 buttons moved off the stacked card fronts; rate a subscription on its opened card (Worth it / Okay / Sleepy).
+
+v3.21.2: tab-bar and segmented-control pills slide again when the phone's Reduce Motion is on (a global CSS rule
+added in v3.21.0 had frozen every CSS transition; reduced motion is handled per component instead).
