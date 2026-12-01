@@ -30,7 +30,7 @@ var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferenc
 var PREF_KEYS = { ignoredSuggestions: true };
 var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
 var INST_SHEET = 'Installments';
-var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off'];
+var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off', 'Settle Fee %'];
 var BALANCE_LABELS = ['Starting Balance', 'Total Spent', 'Available Balance'];
 var HEADER_ROW = 4;
 var FIRST_ROW = 5;
@@ -965,19 +965,22 @@ function deleteSub_(op) {
 
 // ------------------------------------------------------------------ installment plans (script v13)
 // "Installments" tab, made on the first save, one row per plan: ID | Entry ID | Label | Account | Principal | Months |
-// Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off.  "Entry ID" is the original purchase (it stays
+// Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off | Settle Fee %.  "Entry ID" is the original purchase (it stays
 // on its month tab and the app counts it as 0); the app logs one normal entry per month (category Installments) with
 // ids inst-<plan>-<n>, inst-<plan>-fee and inst-<plan>-payoff. Rate Type: blank = 0%, "flat" = % of the purchase per
 // month, "annual" = yearly rate on the reducing balance. Fee Type: blank = amount, "pct" = % of the purchase.
 // Monthly = the bank's stated monthly amount (blank = worked out). Closed = early payoff day, Paid Off = installments
-// billed before it. So the month tab's "Total Spent" matches the app, its B2 formula leaves out rows whose ID is on
+// billed before it. Settle Fee % = early settlement fee on the principal still owed at payoff (blank = 5, 0 allowed).
+// So the month tab's "Total Spent" matches the app, its B2 formula leaves out rows whose ID is on
 // this tab (see excludeConverted_).
 
 function readInstallments_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(INST_SHEET);
   var out = [];
   if (!sh || sh.getLastRow() < 2) return out;
-  sh.getRange(2, 1, sh.getLastRow() - 1, INST_HEADERS.length).getValues().forEach(function (r) {
+  var nc = Math.min(INST_HEADERS.length, sh.getMaxColumns());
+  sh.getRange(2, 1, sh.getLastRow() - 1, nc).getValues().forEach(function (r) {
+    var sf = r[14] === '' || r[14] === undefined || r[14] === null || !isFinite(Number(r[14])) ? 5 : Math.min(100, Math.max(0, Number(r[14])));
     var id = String(r[0]).trim();
     if (!id) return;
     var start = r[10] instanceof Date ? Utilities.formatDate(r[10], 'UTC', 'yyyy-MM') : String(r[10] || '').trim();
@@ -987,7 +990,7 @@ function readInstallments_() {
                principal: Number(r[4]) || 0, months: Math.round(Number(r[5]) || 0), rateType: rt === 'flat' || rt === 'annual' ? rt : '',
                rate: Number(r[7]) || 0, feeType: String(r[8] || '').trim().toLowerCase() === 'pct' ? 'pct' : '', fee: Number(r[9]) || 0,
                start: /^\d{4}-\d{2}$/.test(start) ? start : '', monthly: Number(r[11]) || 0,
-               closed: /^\d{4}-\d{2}-\d{2}$/.test(closed) ? closed : '', paidOff: Math.round(Number(r[13]) || 0) });
+               closed: /^\d{4}-\d{2}-\d{2}$/.test(closed) ? closed : '', paidOff: Math.round(Number(r[13]) || 0), settleFee: sf });
   });
   return out;
 }
@@ -995,7 +998,11 @@ function readInstallments_() {
 function ensureInstallmentsSheet_() {
   var ss = SpreadsheetApp.getActive();
   var sh = ss.getSheetByName(INST_SHEET);
-  if (sh) return sh;
+  if (sh) {   // a tab made before the Settle Fee % column: add its header cell only
+    if (sh.getMaxColumns() < INST_HEADERS.length) sh.insertColumnsAfter(sh.getMaxColumns(), INST_HEADERS.length - sh.getMaxColumns());
+    if (!String(sh.getRange(1, INST_HEADERS.length).getValue() || '').trim()) sh.getRange(1, INST_HEADERS.length).setValue(INST_HEADERS[INST_HEADERS.length - 1]).setFontWeight('bold');
+    return sh;
+  }
   sh = ss.insertSheet(INST_SHEET);
   sh.getRange(1, 1, 1, INST_HEADERS.length).setValues([INST_HEADERS]).setFontWeight('bold');
   sh.setFrozenRows(1);
@@ -1022,12 +1029,14 @@ function saveInstallment_(op) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(start)) throw new Error('First month must be YYYY-MM.');
   var closed = String(d.closed || '').trim();
   if (closed && !/^\d{4}-\d{2}-\d{2}$/.test(closed)) throw new Error('Payoff date must be YYYY-MM-DD.');
+  var settleFee = d.settleFee === undefined || d.settleFee === null || d.settleFee === '' ? 5 : Number(d.settleFee);
+  if (!isFinite(settleFee) || settleFee < 0 || settleFee > 100) throw new Error('Early settlement fee must be 0 to 100%.');
   var monthly = Math.round((Number(d.monthly) || 0) * 100) / 100;
   if (monthly < 0) throw new Error('Monthly amount cannot be negative.');
   var account = resolveAccount_(d.account);
   var entryId = String(d.entryId || '').trim();
   var row = [op.id, entryId, String(d.label || '').replace(/\s+/g, ' ').trim().slice(0, 60), account, principal, months,
-             rateType, rate || '', feeType, fee || '', start, monthly || '', closed, closed ? Math.max(0, Math.round(Number(d.paidOff) || 0)) : ''];
+             rateType, rate || '', feeType, fee || '', start, monthly || '', closed, closed ? Math.max(0, Math.round(Number(d.paidOff) || 0)) : '', settleFee];
   var sh = ensureInstallmentsSheet_();
   var last = sh.getLastRow();
   var done = false;

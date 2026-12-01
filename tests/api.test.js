@@ -489,6 +489,14 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   p = r.installments.find((x) => x.id === 'plan-1');
   ok(r.installments.length === 1 && p.rateType === 'annual' && p.rate === 24 && p.closed === '2027-01-15' && p.paidOff === 3, 'saving again updates the same row (payoff kept)');
   ok(String(sept.get(2, 2)) === b2, 'B2 is changed only once');
+  ok(p.settleFee === 5 && ish.get(1, 15) === 'Settle Fee %' && ish.get(2, 15) === 5, 'no settleFee sent: 5% stored in column O');
+  r = call('push', { ops: [{ opId: 'sf1', type: 'saveInstallment', id: 'plan-1', data: { ...plan, settleFee: 0 } }, { opId: 'sf2', type: 'saveInstallment', id: 'plan-1', data: { ...plan, settleFee: 101 } }] });
+  ok(r.applied.join() === 'sf1' && r.rejected.length === 1 && /settlement fee/.test(r.rejected[0].error) && r.installments[0].settleFee === 0, '0% settlement fee kept; over 100% refused');
+  r = call('push', { ops: [{ opId: 'sf3', type: 'saveInstallment', id: 'plan-1', data: { ...plan, settleFee: 2.5, rateType: 'annual', rate: 24, closed: '2027-01-15', paidOff: 3 } }] });
+  p = r.installments.find((x) => x.id === 'plan-1');
+  ok(p.settleFee === 2.5, 'settlement fee % read back');
+  ish.set(2, 15, '');
+  ok(call('pull').installments[0].settleFee === 5, 'a blank Settle Fee % cell (older tab) reads as 5');
   const aug = ss.getSheetByName('Aug-26');
   aug.set(2, 2, 1234);
   call('push', { ops: [{ opId: 'ip2b', type: 'update', id: 'tv-1', data: { date: '2026-08-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });

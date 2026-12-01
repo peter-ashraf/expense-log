@@ -58,7 +58,17 @@ const closed = { ...plan, closed: '2027-02-10', paidOff: 3 };
 st = m.planStatus(closed, '2027-06');
 ok(st.done && st.remaining === 0 && st.paid === 3 && st.payoff === 9000, 'early payoff after 3: closes the plan, pays the 9,000 left');
 ex = m.expectedEntries(closed, 0, '2027-06', '2027-06-01');
-ok(ex.length === 5 && ex.some((x) => x.id === 'inst-p1-payoff' && x.amount === 9000 && x.date === '2027-02-10'), 'payoff entry for the remaining principal, no installments after it');
+ok(ex.length === 6 && ex.some((x) => x.id === 'inst-p1-payoff' && x.amount === 9000 && x.date === '2027-02-10'), 'payoff entry for the remaining principal, no installments after it');
+ok(ex.some((x) => x.id === 'inst-p1-settle' && x.amount === 450) && m.planStatus(closed, '2027-06').settleFee === 450, 'no settleFee stored: the default 5% applies (450 on 9,000)');
+const closedFee = { ...closed, settleFee: 5 };
+ex = m.expectedEntries(closedFee, 0, '2027-06', '2027-06-01');
+const sf = ex.find((x) => x.id === 'inst-p1-settle');
+ok(sf && sf.amount === 450 && sf.sub === m.FEE_SUB && sf.date === '2027-02-10' && sf.description === 'Laptop Store · early settlement fee', 'payoff makes a separate settlement fee entry (5% of 9,000 = 450, Fees & interest)');
+ok(ex.find((x) => x.id === 'inst-p1-payoff').amount === 9000, 'the payoff entry stays the principal only');
+ok(!m.expectedEntries({ ...closed, settleFee: 0 }, 0, '2027-06', '2027-06-01').some((x) => x.id === 'inst-p1-settle'), '0% settlement fee: no fee entry');
+ok(m.planStatus({ ...plan, settleFee: 2.5 }, '2027-02').settleFee === 225, 'running plan: settlement fee if paid off now (2.5% of 9,000 = 225)');
+ok(m.settleFeePct({}) === 5 && m.settleFeePct({ settleFee: '' }) === 5 && m.settleFeePct({ settleFee: 0 }) === 0 && m.settleFeePct({ settleFee: 150 }) === 100, 'settleFee: blank = 5, 0 allowed, capped at 100');
+ok(m.planOfEntryId('inst-p1-settle') === 'p1', 'settlement fee entry belongs to its plan');
 ok(m.unpaidPrincipal('credit card', [plan, closed], '2027-02') === 9000, 'unpaid principal per card (closed plans hold none)');
 ok(m.planOfEntryId('inst-p1-3') === 'p1' && m.planOfEntryId('inst-a-b-fee') === 'a-b' && m.planOfEntryId('x') === '', 'plan id from a generated entry id');
 

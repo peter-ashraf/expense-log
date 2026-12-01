@@ -444,6 +444,7 @@ export function saveInstallment(plan, { generate = true } = {}) {
     start: /^\d{4}-\d{2}$/.test(String(plan.start || '')) ? plan.start : monthKeyOf(todayStr()),
     monthly: round2(plan.monthly) > 0 ? round2(plan.monthly) : 0,
     closed: /^\d{4}-\d{2}-\d{2}$/.test(String(plan.closed || '')) ? plan.closed : '', paidOff: Math.max(0, Math.round(Number(plan.paidOff) || 0)),
+    settleFee: inst.settleFeePct(plan),
   };
   const m = inst.planMath(data);
   if (!m.ok) throw new Error(m.error);
@@ -467,16 +468,18 @@ export function deleteInstallment(id) {
   enqueue({ type: 'deleteInstallment', id });
 }
 
-// Early payoff: one final entry for the principal still owed (dated today), and the plan closes.
-export function payoffInstallment(id) {
+// Early payoff: one final entry for the principal still owed (dated today) plus the early settlement fee entry
+// (settleFee % of it, sub "Fees & interest"), and the plan closes. Returns { principal, fee }.
+export function payoffInstallment(id, patch = {}) {   // patch: e.g. { settleFee } typed in the plan sheet
   guard();
   const v = view();
-  const p = v.plans.find((x) => x.id === id);
-  if (!p) return 0;
+  const p0 = v.plans.find((x) => x.id === id);
+  const p = p0 && { ...p0, ...patch };
+  if (!p) return { principal: 0, fee: 0 };
   const st = inst.planStatus(p, planNowKey(p, v));
-  if (!st.ok || st.done) return 0;
+  if (!st.ok || st.done) return { principal: 0, fee: 0 };
   saveInstallment({ ...p, closed: todayStr(), paidOff: st.paid });
-  return st.remaining;
+  return { principal: st.remaining, fee: st.settleFee };
 }
 
 // Makes sure every plan has the entries it owes up to this calendar month (deterministic ids, so it is safe to run on

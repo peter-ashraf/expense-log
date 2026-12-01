@@ -127,14 +127,16 @@ v3.22.0: convert a card purchase into an installment plan, with statement closin
   `-fee`, `-payoff`), so phones never duplicate them. The admin fee is its own entry (sub "Fees & interest") in the
   first month. Interest + fees (the plan's cost) show on the plan.
 - **Plans card** (Home and Accounts & Budget): x/N paid, principal left, monthly amount, end month; tap for edit,
-  **Early payoff** (one entry for the principal still owed, dated today; the plan closes) or **Delete plan** (removes
-  its entries; the purchase counts in full again).
+  **Early payoff** (one entry for the principal still owed, dated today, plus a separate "early settlement fee" entry,
+  sub Fees & interest, of the plan's **Early settlement fee %** of that principal: default 5% as in CIB's fee schedule,
+  editable per plan, 0 = none; the plan closes) or **Delete plan** (removes its entries; the purchase counts in full
+  again).
 - **Card limit**: principal not billed yet is held on the card: the card's "left this month" and its meter count it.
 - **Statement**: each card can have a closing day (1-31, empty = calendar month). "Settle this statement" on the card's
   Home view and in Accounts & Budget = card charges in the open cycle + installments / fees due in it − refunds and
   payments credited in it ("CR" when the card is in credit).
 - **Sheet**: a new `Installments` tab, made on the first save (`ID | Entry ID | Label | Account | Principal | Months |
-  Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off`), written with queued `saveInstallment` /
+  Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off | Settle Fee %`; blank Settle Fee % = 5), written with queued `saveInstallment` /
   `deleteInstallment` ops; `Accounts` gains column E `Closing Day`. The installment entries are ordinary month-tab
   rows. So the sheet's Total Spent agrees with the app, the B2 formula of a tab holding a converted purchase becomes
   `=(<its formula>)-SUMPRODUCT(...)`, leaving out Expense rows whose ID is on the Installments tab (a typed number in

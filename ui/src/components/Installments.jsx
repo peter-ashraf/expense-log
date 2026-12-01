@@ -67,9 +67,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
         start: existing.start,
         monthly: existing.monthly ? String(existing.monthly) : '',
         label: existing.label || '',
+        settleFee: String(inst.settleFeePct(existing)),
       });
     } else {
-      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '' });
+      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE) });
     }
   }, [open, existing?.id, raw?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -84,9 +85,12 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
     fee: num(f.fee),
     monthly: num(f.monthly),
     start: f.start,
+    settleFee: String(f.settleFee).trim() === '' ? inst.DEFAULT_SETTLE_FEE : num(f.settleFee),
   };
   const math = useMemo(() => (draft ? inst.planMath(draft) : null), [JSON.stringify(draft)]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = existing ? mapPlanUi(existing, view).st : null;
+  // the settlement fee as typed in the sheet (applies to the payoff even before "Save plan")
+  const payoffFee = status && !status.closed ? Math.round(status.remaining * inst.settleFeePct({ settleFee: draft && draft.settleFee })) / 100 : 0;
   const startOpts = [0, 1, 2].map((n) => inst.addMonths(defStart, n));
   if (f && f.start && !startOpts.includes(f.start)) startOpts.unshift(f.start);
   const endKey = f && months >= 2 ? inst.addMonths(f.start, months - 1) : '';
@@ -111,8 +115,8 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
   };
   const payoff = () => {
     if (confirm !== 'payoff') { setConfirm('payoff'); return; }
-    const amt = store.payoffInstallment(existing.id);
-    toast.success(`Paid off: ${formatAmt(amt)} ${currency} logged today`);
+    const r = store.payoffInstallment(existing.id, { settleFee: draft.settleFee });
+    toast.success(`Paid off: ${formatAmt(r.principal)}${r.fee ? ` + ${formatAmt(r.fee)} settlement fee` : ''} ${currency} logged today`);
     onClose();
   };
   const del = () => {
@@ -164,6 +168,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                   {status.closed
                     ? `Paid off on ${util.dateLong(existing.closed)} after ${status.paid} of ${status.months}.`
                     : `${status.paid} of ${status.months} paid · ${formatAmt(status.remaining)} ${currency} principal left`}
+                  {status.closed && status.settleFee > 0 ? ` Settlement fee ${formatAmt(status.settleFee)} ${currency}.` : ''}
                 </div>
               )}
 
@@ -219,6 +224,15 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
               </div>
 
               <div>
+                <Label>Early settlement fee</Label>
+                <div className="flex items-center gap-2">
+                  <input inputMode="decimal" value={f.settleFee} onChange={(e) => setF({ ...f, settleFee: e.target.value })} placeholder="5" className={fieldCls} style={fieldStyle} aria-label="Early settlement fee percent" />
+                  <span className="text-[12px] shrink-0" style={{ color: 'var(--text-muted)' }}>% of what&rsquo;s left</span>
+                </div>
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Charged if you pay the plan off early (CIB: 5%, may vary by campaign). 0 = none.</div>
+              </div>
+
+              <div>
                 <Label>First installment</Label>
                 <select value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} className={fieldCls} style={fieldStyle}>
                   {startOpts.map((k, i) => (
@@ -262,7 +276,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                   {!status?.done ? (
                     <button type="button" onClick={payoff} className="py-2.5 rounded-xl text-[12px] font-bold border inline-flex items-center justify-center gap-1" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
                       <Zap size={13} />
-                      {confirm === 'payoff' ? `Pay ${formatAmt(status.remaining)} now?` : 'Early payoff'}
+                      {confirm === 'payoff' ? `Pay ${formatAmt(status.remaining)}${payoffFee ? ` + ${formatAmt(payoffFee)} fee` : ''} now?` : 'Early payoff'}
                     </button>
                   ) : <span />}
                   <button type="button" onClick={del} className="py-2.5 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1 text-white" style={{ backgroundColor: confirm === 'delete' ? '#DC2626' : '#F43F5E' }}>

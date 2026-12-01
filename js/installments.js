@@ -11,7 +11,14 @@
 // rateType ('' = 0% | 'flat' = % of the principal per month | 'annual' = APR, reducing balance), rate,
 // feeType ('' = amount | 'pct' = % of the principal), fee, start ('YYYY-MM', the statement cycle of installment 1),
 // monthly (the bank's stated monthly amount, 0 = work it out), closed ('YYYY-MM-DD' of an early payoff, '' = running),
-// paidOff (installments billed before the payoff).
+// paidOff (installments billed before the payoff), settleFee (early settlement fee, % of the principal still owed at
+// payoff; CIB charges 5%, "might vary in some campaigns"; blank = 5, 0 allowed).
+export const DEFAULT_SETTLE_FEE = 5;
+export const settleFeePct = (p) => {
+  const v = p && p.settleFee;
+  if (v === '' || v === null || v === undefined || !Number.isFinite(Number(v))) return DEFAULT_SETTLE_FEE;
+  return Math.min(100, Math.max(0, Number(v)));
+};
 
 export const TERMS = [3, 6, 9, 12, 18, 24, 36];
 export const INST_CATEGORY = 'Installments';
@@ -116,7 +123,11 @@ export function planStatus(plan, nowKey) {
   const paid = closed ? Math.min(n, Math.max(0, Math.round(Number(plan.paidOff) || 0))) : billed;
   const remaining = closed ? 0 : paid ? m.schedule[paid - 1].balance : m.principal;
   const nextKey = !closed && paid < n ? addMonths(plan.start, paid) : '';
-  return { ok: true, math: m, paid, months: n, remaining, monthly: m.monthly, endKey, nextKey, closed, done: closed || paid >= n, payoff: closed ? r2(m.schedule[paid - 1] ? m.schedule[paid - 1].balance : m.principal) : 0 };
+  const payoff = closed ? r2(m.schedule[paid - 1] ? m.schedule[paid - 1].balance : m.principal) : 0;
+  // what an early payoff costs now (or cost, once closed): the principal still owed + the settlement fee on it
+  const owed = closed ? payoff : remaining;
+  const settleFee = r2((owed * settleFeePct(plan)) / 100);
+  return { ok: true, math: m, paid, months: n, remaining, monthly: m.monthly, endKey, nextKey, closed, done: closed || paid >= n, payoff, settleFee };
 }
 
 // The entries a plan should have produced by cycle `nowKey` (what the store makes sure exist, by id).
@@ -135,10 +146,11 @@ export function expectedEntries(plan, closingDay, nowKey, today) {
   }
   if (st.closed && st.payoff > 0) {
     out.push({ ...base, id: `inst-${plan.id}-payoff`, date: plan.closed || today, description: `${label} · early payoff`, amount: st.payoff, sub: INST_SUB });
+    if (st.settleFee > 0) out.push({ ...base, id: `inst-${plan.id}-settle`, date: plan.closed || today, description: `${label} · early settlement fee`, amount: st.settleFee, sub: FEE_SUB });
   }
   return out;
 }
-export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff)$/.exec(String(id || '')); return m ? m[1] : ''; };
+export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|settle)$/.exec(String(id || '')); return m ? m[1] : ''; };
 
 // ---- "Settle this statement": card charges in the cycle + installments / fees due in it that are not logged yet
 // − refunds and payments credited in it. `entries`: every entry of the app (converted originals carry `converted`).
