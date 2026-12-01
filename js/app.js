@@ -27,7 +27,7 @@ const money = (n, c) => (priv() ? MASK : rawMoney(n, c));
 const dots = (s) => (priv() ? '••' : s);                                   // a percentage or a count
 const maskTxt = (s) => (priv() ? String(s).replace(/\d[\d,.]*/g, '••') : s);   // a sentence with numbers in it
 
-const APP_VERSION = '3.21.5';
+const APP_VERSION = '3.21.6';
 // The Google Sheet script this app expects (same number as SCRIPT_VERSION in apps-script/Api.gs).
 const SCRIPT_LATEST = 12;
 
@@ -1095,6 +1095,7 @@ function renderSettings(view) {
       <div class="card-h"><h3>Share the app</h3></div>
       <p class="muted sm" style="margin-top:0">Anyone can use it with their own Google Sheet. Send them this guide: a blank sheet, one script, about 10 minutes.</p>
       <button class="btn ghost" data-act="share-setup">${icon('file', 18)}Share the setup guide</button>
+      <button class="btn ghost" data-act="open-shortcuts" style="margin-top:8px">${icon('file', 18)}Set up bank SMS automation</button>
     </section>`;
   }
   view.innerHTML = `<div class="page ${ui.animate ? 'enter' : ''}">${head}${body}</div>`;
@@ -2670,6 +2671,7 @@ document.addEventListener('click', async (ev) => {
       try { await navigator.clipboard.writeText(url); toast('Link copied', 'ok'); } catch (e) { toast(url); }
       break;
     }
+    case 'open-shortcuts': window.open('https://cc-expenses.pages.dev/shortcuts', '_blank', 'noopener'); break;
     case 'su-now': maybeSelfUpdate(true); break;
     case 'share-new': {
       const name = (($('#shName') || {}).value || '').trim();

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Set up bank SMS automation · Credit Card Expenses</title>
+<meta name="description" content="Optional iPhone Shortcut that logs bank texts into Credit Card Expenses automatically.">
+<style>
+:root { --bg:#F4F5FA; --surface:#fff; --text:#0E1224; --muted:#6B7085; --line:rgba(14,18,36,.09); --accent:#5B5BF0; --pos:#2E9E62; --neg:#D9534F; --code:#F1F2F8; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0A0B10; --surface:#14161F; --text:#F2F3F8; --muted:#8A8FA6; --line:rgba(255,255,255,.09); --accent:#7C7CFF; --code:#1C1F2B; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+.wrap { max-width:640px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 20px) 16px 60px; }
+h1 { font-size:30px; line-height:1.15; letter-spacing:-.02em; margin:8px 0 6px; }
+.lead { color:var(--muted); margin:0 0 18px; }
+.step { background:var(--surface); border:1px solid var(--line); border-radius:22px; padding:16px 18px; margin:14px 0; }
+.step h2 { display:flex; line-height:1.25; align-items:center; gap:10px; font-size:18px; margin:0 0 8px; }
+.n { width:28px; height:28px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:14px; font-weight:800; flex:none; }
+.step ol, .step ul { margin:6px 0; padding-left:22px; } .step li { margin:4px 0; }
+.muted { color:var(--muted); } .sm { font-size:14px; }
+code, .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.92em; background:var(--code); padding:2px 6px; border-radius:6px; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:0; border-radius:14px; padding:12px 16px; font-weight:700; font-size:15px; cursor:pointer; background:var(--accent); color:#fff; text-decoration:none; }
+.btn.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+.box { display:flex; gap:8px; align-items:center; background:var(--code); border-radius:12px; padding:10px 12px; word-break:break-all; }
+.box .mono { background:none; padding:0; flex:1; }
+input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px solid var(--line); background:var(--code); color:var(--text); font-size:15px; }
+.note { border-left:3px solid var(--accent); padding:6px 12px; margin:10px 0; color:var(--muted); font-size:14px; }
+.warn { border-left-color:var(--neg); }
+.ok { color:var(--pos); font-weight:700; }
+#qr { background:#fff; padding:10px; border-radius:12px; display:inline-block; margin-top:8px; }
+.toast { position:fixed; left:50%; bottom:24px; transform:translate(-50%, 30px); opacity:0; background:var(--text); color:var(--bg); padding:10px 16px; border-radius:99px; font-weight:600; transition:.3s; pointer-events:none; }
+.toast.show { transform:translate(-50%, 0); opacity:1; }
+a { color:var(--accent); } .step { overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Set up bank SMS automation</h1>
+  <p class="lead">For iPhone. New bank texts get logged for you automatically. About 5 minutes.</p>
+
+  <p class="note warn"><b>This is optional.</b> The app works fully without it: add entries by hand, use <b>Quick add</b>, or paste a bank SMS into Quick add and it fills in the entry for you. Only do this if you want new bank texts to be logged automatically.</p>
+
+  <section class="step">
+    <h2><span class="n">0</span>What you need first</h2>
+    <ul>
+      <li>The app already <a href="setup.html">set up</a> with your own Google Sheet.</li>
+      <li>Your <b>Sheet web app URL</b> and <b>access key</b> (how to find them below).</li>
+    </ul>
+    <p style="margin:10px 0 4px"><b>The web app URL</b></p>
+    <ol>
+      <li>Open your Google Sheet → <b>Extensions → Apps Script</b>.</li>
+      <li>Top right: <b>Deploy → Manage deployments</b>.</li>
+      <li>Copy the <b>Web app URL</b>. It ends in <code>/exec</code>.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>The access key</b></p>
+    <ol>
+      <li>In Apps Script click the <b>gear</b> (Project Settings) → <b>Script Properties</b> → the value next to <code>API_KEY</code>.</li>
+      <li>If there is no such property, look at the <code>var API_KEY</code> line at the top of the code: if it isn’t the placeholder <code>PASTE-YOUR-SECRET-KEY-HERE</code>, that is your key.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">1</span>Install the Shortcut</h2>
+    <ol>
+      <li>On the iPhone, open <a href="https://www.icloud.com/shortcuts/c667da920f044ee9a2502a23d2512bbb" target="_blank" rel="noopener"><b>this Shortcut link</b></a> and tap <b>Add Shortcut</b>.</li>
+      <li>It asks for the <b>web app URL</b> and the <b>access key</b>. Paste the two from above.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">2</span>Make it run when a bank text arrives</h2>
+    <ol>
+      <li>Open <b>Shortcuts → Automation → +</b> and choose <b>Message</b>.</li>
+      <li><b>Message Contains:</b> the <b>last 4 digits of your card</b>, e.g. <code>1234</code>. Type only the digits: no <code>#</code>, because some banks write “# 1234” or “بـ 1234”.</li>
+      <li><b>Sender</b> (optional): your bank’s SMS name, to ignore other senders.</li>
+      <li>Tap <b>Next</b>, pick <b>Run Immediately</b>, and turn <b>Notify When Run</b> off.</li>
+      <li>Choose the Shortcut you just installed. Open its settings and make sure the <b>sms</b> field uses the <b>Message</b> from the trigger (the text that arrived).</li>
+      <li>If iPhone asks to use your <b>location</b>, allow it. This is optional and only adds <i>where</i> you paid.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">3</span>Test it</h2>
+    <ol>
+      <li>Send yourself (or forward) a bank text that has your 4 digits.</li>
+      <li>Open your Google Sheet: the <b>SMS Inbox</b> tab should have <b>one new row</b>.</li>
+      <li>Open the app and sync. The entry is logged.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">i</span>Good to know</h2>
+    <ul>
+      <li>Texts that arrive while the phone is offline are not queued: paste them into <b>Quick add</b> yourself.</li>
+      <li>Texts that contain your digits but are not purchases (one-time codes and the like) are ignored safely.</li>
+      <li><b>Android</b> can’t run this automation, so paste the SMS into Quick add instead.</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">!</span>Nothing logs from SMS?</h2>
+    <ul>
+      <li>Open the automation and check <b>Message Contains</b> (just the 4 digits) and that it is set to <b>Run Immediately</b>.</li>
+      <li>Look at the <b>SMS Inbox</b> tab. If the text is there, open the app and sync. If not, the Shortcut didn’t run or has a wrong URL or key.</li>
+    </ul>
+  </section>
+</div>
+</body>
+</html>
