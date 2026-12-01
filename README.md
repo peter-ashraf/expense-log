@@ -103,3 +103,5 @@ v3.21.2: tab-bar and segmented-control pills slide again when the phone's Reduce
 added in v3.21.0 had frozen every CSS transition; reduced motion is handled per component instead).
 
 v3.21.3: reopening the app shows "Syncing…" straight away instead of a stale "Synced" while it waits to refresh.
+
+v3.21.4: hiding balances no longer changes any card's height (the Home balance card, stat tiles, account rows and charts keep their layout when "Hide" is toggled).

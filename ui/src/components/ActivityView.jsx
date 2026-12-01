@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import Priv from './Priv';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useIsPresent } from 'motion/react';
 import NumberFlow from '@number-flow/react';
@@ -310,14 +311,12 @@ export default function ActivityView({
                   {getDayLabel(group.date)}
                 </span>
                 <span
-                  className={`text-[11px] font-semibold tabular-nums ${
-                    privacyBlur ? 'privacy-mask' : ''
-                  }`}
+                  className={`text-[11px] font-semibold tabular-nums`}
                   style={{
                     color: group.net >= 0 ? 'var(--positive)' : 'var(--text-muted)',
                   }}
                 >
-                  {privacyBlur ? '••••' : `${group.net >= 0 ? '+' : ''}${Math.round(group.net).toLocaleString('en-US')} ${currency}`}
+                  <Priv on={privacyBlur} mask="••••">{`${group.net >= 0 ? '+' : ''}${Math.round(group.net).toLocaleString('en-US')} ${currency}`}</Priv>
                 </span>
               </div>
 
@@ -366,12 +365,10 @@ export default function ActivityView({
                     {getDayLabel(group.date)}
                   </span>
                   <span
-                    className={`text-[11px] font-semibold tabular-nums ${
-                      privacyBlur ? 'privacy-mask' : ''
-                    }`}
+                    className={`text-[11px] font-semibold tabular-nums`}
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {privacyBlur ? '••••' : `${group.net >= 0 ? '+' : ''}${Math.round(group.net).toLocaleString('en-US')} ${currency}`}
+                    <Priv on={privacyBlur} mask="••••">{`${group.net >= 0 ? '+' : ''}${Math.round(group.net).toLocaleString('en-US')} ${currency}`}</Priv>
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -423,15 +420,13 @@ export default function ActivityView({
                 <div className="flex items-center justify-between">
                   <div className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
                     {selectedIds.length} selected ·{' '}
-                    <span className={`tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`} style={{ color: 'var(--accent)' }}>
-                      {privacyBlur ? (
-                        '••••'
-                      ) : (
+                    <span className={`tabular-nums`} style={{ color: 'var(--accent)' }}>
+                      <Priv on={privacyBlur} mask="••••">
                         <>
                           {selectedNet >= 0 ? '+' : ''}
                           <NumberFlow value={selectedNet} format={{ maximumFractionDigits: 2 }} /> {currency}
                         </>
-                      )}
+                      </Priv>
                     </span>
                   </div>
                   <button
@@ -595,21 +590,17 @@ export default function ActivityView({
                   </button>
                 </div>
                 <span
-                  className={`text-[13px] font-extrabold tabular-nums shrink-0 ${
-                    privacyBlur ? 'privacy-mask' : ''
-                  }`}
+                  className={`text-[13px] font-extrabold tabular-nums shrink-0`}
                   style={{
                     color: filteredNet >= 0 ? 'var(--positive)' : 'var(--negative)',
                   }}
                 >
-                  {privacyBlur ? (
-                    '••••'
-                  ) : (
+                  <Priv on={privacyBlur} mask="••••">
                     <>
                       {filteredNet >= 0 ? '+' : ''}
                       <NumberFlow value={filteredNet} format={{ maximumFractionDigits: 2 }} /> {currency}
                     </>
-                  )}
+                  </Priv>
                 </span>
               </div>
             )}

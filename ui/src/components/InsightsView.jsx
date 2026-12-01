@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import Priv from './Priv';
 import NumberFlow from '@number-flow/react';
 import { MapPin, ArrowRight, Sparkles, Store } from 'lucide-react';
 import { formatAmt, formatEGP, getCategoryColor } from '../lib/helpers';
@@ -290,12 +291,10 @@ export default function InsightsView({
                   {donutCenterLabel}
                 </span>
                 <span
-                  className={`text-[20px] font-extrabold tabular-nums mt-0.5 ${
-                    privacyBlur ? 'privacy-mask' : ''
-                  }`}
+                  className={`text-[20px] font-extrabold tabular-nums mt-0.5`}
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {privacyBlur ? '••••' : <NumberFlow value={donutCenterAmount} format={{ maximumFractionDigits: 0 }} />}
+                  <Priv on={privacyBlur} mask="••••"><NumberFlow value={donutCenterAmount} format={{ maximumFractionDigits: 0 }} /></Priv>
                 </span>
                 <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
                   {currency}
@@ -324,7 +323,7 @@ export default function InsightsView({
                       </span>
                     </div>
                     <span className="text-[11px] font-bold tabular-nums shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                      {privacyBlur ? '••' : `${seg.pct}%`}
+                      <Priv on={privacyBlur} mask="••">{`${seg.pct}%`}</Priv>
                     </span>
                   </button>
                 );
@@ -340,8 +339,8 @@ export default function InsightsView({
           <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
             Daily Avg
           </div>
-          <div className={`text-[20px] font-extrabold tabular-nums mt-0.5 ${privacyBlur ? 'privacy-mask' : ''}`}>
-            {privacyBlur ? '••••' : <NumberFlow value={dailyAvg} format={{ maximumFractionDigits: 0 }} />}{' '}
+          <div className={`text-[20px] font-extrabold tabular-nums mt-0.5`}>
+            <Priv on={privacyBlur} mask="••••"><NumberFlow value={dailyAvg} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
             <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
               {currency}
             </span>
@@ -364,8 +363,8 @@ export default function InsightsView({
           <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
             Largest Spend
           </div>
-          <div className={`text-[20px] font-extrabold tabular-nums mt-0.5 ${privacyBlur ? 'privacy-mask' : ''}`}>
-            {privacyBlur ? '••••' : <NumberFlow value={largestTx.amount} format={{ maximumFractionDigits: 0 }} />}{' '}
+          <div className={`text-[20px] font-extrabold tabular-nums mt-0.5`}>
+            <Priv on={privacyBlur} mask="••••"><NumberFlow value={largestTx.amount} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
             <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
               {currency}
             </span>
@@ -380,7 +379,7 @@ export default function InsightsView({
             Savings Rate
           </div>
           <div className="text-[20px] font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--positive)' }}>
-            {privacyBlur ? '••%' : <NumberFlow value={savingsRate} suffix="%" format={{ maximumFractionDigits: 0 }} />}
+            <Priv on={privacyBlur} mask="••%"><NumberFlow value={savingsRate} suffix="%" format={{ maximumFractionDigits: 0 }} /></Priv>
           </div>
           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
             of monthly income
@@ -395,8 +394,8 @@ export default function InsightsView({
             <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
               {activeBar?.fullLabel}
             </div>
-            <div className={`text-[17px] font-extrabold tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}>
-              {privacyBlur ? '••••' : <NumberFlow value={activeBar?.value || 0} format={{ maximumFractionDigits: 0 }} />}{' '}
+            <div className={`text-[17px] font-extrabold tabular-nums`}>
+              <Priv on={privacyBlur} mask="••••"><NumberFlow value={activeBar?.value || 0} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
               <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
                 {currency}
               </span>
@@ -575,8 +574,8 @@ export default function InsightsView({
                     {activePlaceObj.label}
                   </div>
                   <div className="text-[11px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                    <span className={`font-bold ${privacyBlur ? 'privacy-mask' : ''}`} style={{ color: 'var(--text-primary)' }}>
-                      {privacyBlur ? '••••' : <NumberFlow value={activePlaceObj.total} format={{ maximumFractionDigits: 0 }} />} {currency}
+                    <span className={`font-bold`} style={{ color: 'var(--text-primary)' }}>
+                      <Priv on={privacyBlur} mask="••••"><NumberFlow value={activePlaceObj.total} format={{ maximumFractionDigits: 0 }} /> {currency}</Priv>
                     </span>{' '}
                     across {activePlaceObj.count} {activePlaceObj.count === 1 ? 'visit' : 'visits'}
                   </div>
@@ -627,8 +626,8 @@ export default function InsightsView({
                       ({m.n}×)
                     </span>
                   </span>
-                  <span className={`font-bold tabular-nums shrink-0 ${privacyBlur ? 'privacy-mask' : ''}`}>
-                    {privacyBlur ? '••••' : `${formatAmt(m.amt)} ${currency}`}
+                  <span className={`font-bold tabular-nums shrink-0`}>
+                    <Priv on={privacyBlur} mask="••••">{`${formatAmt(m.amt)} ${currency}`}</Priv>
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
