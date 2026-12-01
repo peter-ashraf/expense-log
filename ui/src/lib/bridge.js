@@ -182,16 +182,8 @@ export function scopedMonth(v, monthKey, accountFilter) {
   const m = v.by[monthKey] || { key: monthKey, entries: [], spent: 0, income: 0, start: 0, available: 0 };
   if (!accountFilter || accountFilter === 'all') return m;
   const entries = m.entries.filter((e) => e.account === accountFilter);
-  let spent = 0;
-  let income = 0;
-  for (const e of entries) {
-    if (e.converted) continue;
-    if (e.type === 'Income') income += e.amount;
-    else spent += e.amount;
-  }
-  spent = Math.round(spent * 100) / 100;
-  income = Math.round(income * 100) / 100;
-  return { key: m.key, entries, spent, income, start: 0, available: Math.round((income - spent) * 100) / 100, scoped: true };
+  const t = inst.monthTotals(entries, v.plans || []);
+  return { key: m.key, entries, spent: t.spent, income: t.income, outflow: t.outflow, start: 0, available: Math.round((t.income - t.outflow) * 100) / 100, scoped: true };
 }
 
 export function budgetForAccount(v, settings, accountFilter) {

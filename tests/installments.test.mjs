@@ -143,5 +143,33 @@ ok(m.planPayDay({}, 20) === 20 && m.planPayDay({}, 0) === 1 && m.planPayDay({ pa
   ok(m.staleEntryIds({ ...cd, months: 1 }, 20, '2027-01', '2026-12-25', [{ id: 'inst-z-1' }, { id: 'inst-other-1' }]).length === 0, 'a plan whose maths fail removes nothing; other plans\' entries are ignored');
 }
 
+// running balance vs. budget: a converted purchase takes its FULL amount off the running balance in its month; the
+// plan's entries only take interest / fees there; the budget ("spent") counts the billed installments only
+{
+  const plan = { id: 'p1', entryId: 'e1', account: 'Card', principal: 20000, months: 10, rateType: 'flat', rate: 1, fee: 100, start: '2026-12' };
+  const plans = [plan];
+  const t = m.monthTotals([
+    { id: 'e1', type: 'Expense', amount: 20000, converted: 'p1' },
+    { id: 'inst-p1-1', type: 'Expense', amount: 2200 },
+    { id: 'inst-p1-fee', type: 'Expense', amount: 100 },
+    { id: 'x', type: 'Expense', amount: 50 },
+    { id: 'i', type: 'Income', amount: 1000 },
+  ], plans);
+  ok(t.spent === 2350, 'budget counts the installment + fee + other spending, not the converted purchase');
+  ok(t.income === 1000, 'income unchanged');
+  ok(t.outflow === 20350, 'running balance: full purchase + interest + fee + other, principal not twice');
+  const jan = m.monthTotals([{ id: 'inst-p1-2', type: 'Expense', amount: 2200 }], plans);
+  ok(jan.spent === 2200 && jan.outflow === 200, 'later months: budget the installment, balance only its interest');
+  const byId = new Map([['p1', plan]]);
+  ok(m.principalOfEntry({ id: 'inst-p1-payoff', type: 'Expense', amount: 16000 }, byId) === 16000, 'early payoff is all principal');
+  ok(m.principalOfEntry({ id: 'inst-p1-settle', type: 'Expense', amount: 800 }, byId) === 0, 'settlement fee counts in full');
+  ok(m.monthTotals([{ id: 'inst-zz-1', type: 'Expense', amount: 500 }], plans).outflow === 500, 'an entry whose plan is gone counts in full');
+  let out = 20000 + 100;
+  for (let k = 1; k <= 10; k++) out += m.monthTotals([{ id: `inst-p1-${k}`, type: 'Expense', amount: 2200 }], plans).outflow;
+  ok(out === 22100, 'over the whole plan the balance drops by principal + interest + fee exactly once');
+  const unconverted = m.monthTotals([{ id: 'e1', type: 'Expense', amount: 20000 }], []);
+  ok(unconverted.spent === 20000 && unconverted.outflow === 20000, 'no plan: spent = outflow');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

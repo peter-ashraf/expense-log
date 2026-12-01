@@ -69,6 +69,7 @@ export default function HomeView({
   onEditTx,
   onCopyTx,
   onDeleteTx,
+  onInstallmentsTx,
   onNavigateActivity,
   onNavigateSubscriptions,
   onNavigateBudget,
@@ -1044,6 +1045,7 @@ export default function HomeView({
                 onEdit={onEditTx}
                 onCopy={onCopyTx}
                 onDelete={onDeleteTx}
+                onInstallments={onInstallmentsTx}
                 privacyBlur={privacyBlur}
                 showSwipeHint={idx === 0 && !hasSwipedHint}
                 onFirstSwipe={onFirstSwipe}

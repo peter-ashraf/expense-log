@@ -297,8 +297,8 @@ export default function EntrySheet({
     );
   };
 
-  const handleSave = (e) => {
-    if (e) e.preventDefault();
+  const handleSave = (e, opts = {}) => {
+    if (e && e.preventDefault) e.preventDefault();
     if (evaluatedAmount <= 0) {
       toast.error(`Amount must be greater than 0 ${currency}`);
       return;
@@ -310,7 +310,17 @@ export default function EntrySheet({
     const targetTx = editingTx || latchedEditingTx;
     const isInc = txType === 'income';
     const finalLoc = locationRaw || (placeText.trim() ? util.fmtLoc({ place: placeText.trim() }) : '');
+    // a card expense bigger than what is left of the card's credit limit: warn, never block (only with a limit set)
+    const accNow = accounts.find((a) => a.name === (account || accounts[0]?.name));
+    if (!isInc && accNow && accNow.type !== 'cash' && Number(accNow.creditLimit) > 0 && accNow.creditAvail !== null && accNow.creditAvail !== undefined) {
+      const prev = targetTx && targetTx.account === accNow.name && targetTx.type === 'expense' && !targetTx.converted ? Number(targetTx.origAmount ?? targetTx.amount) || 0 : 0;
+      const extra = Math.round(evaluatedAmount * 100) / 100 - prev;
+      if (extra > 0 && extra > accNow.creditAvail) {
+        toast.warning(`Over the credit limit: ${accNow.name} has ${Math.max(0, accNow.creditAvail).toLocaleString('en-US')} ${currency} of credit left`, { duration: 6000 });
+      }
+    }
     onSaveTx({
+      convertAfter: Boolean(opts.convertAfter),
       id: targetTx?.id,
       type: isInc ? 'Income' : 'Expense',
       amount: Math.round(evaluatedAmount * 100) / 100,
@@ -325,6 +335,49 @@ export default function EntrySheet({
     });
     onClose();
   };
+
+  // "Convert to installments": a card Expense from the installment threshold up (new entries), or any card expense being
+  // edited (prominent from the threshold up). A new entry is saved first, then the convert sheet opens for it.
+  const activeEditTarget = editingTx || (isEditingLatched ? latchedEditingTx : null);
+  const convertOffer = (() => {
+    if (!installmentsOn || !onConvertInstallments || txType !== 'expense') return null;
+    const t = activeEditTarget;
+    if (t) {
+      const accObj = accounts.find((a) => a.name === t.account);
+      if (t.type !== 'expense' || t.instPlan || !accObj || accObj.type === 'cash') return null;
+      const amt = t.origAmount ?? t.amount;
+      return { edit: true, big: amt >= instThreshold || Boolean(t.converted), converted: Boolean(t.converted) };
+    }
+    const accObj = accounts.find((a) => a.name === (account || accounts[0]?.name));
+    if (!accObj || accObj.type === 'cash' || !(evaluatedAmount >= instThreshold)) return null;
+    return { edit: false, big: true, converted: false };
+  })();
+  const handleConvertTap = () => {
+    if (!convertOffer) return;
+    if (convertOffer.edit) { onConvertInstallments(activeEditTarget); return; }
+    if (!category || !subCategory) {
+      setMode('details');
+      toast('Pick a category, then tap Convert to installments');
+      return;
+    }
+    handleSave(null, { convertAfter: true });
+  };
+  const convertChip = (compact) => convertOffer && (
+    <button
+      type="button"
+      data-testid={convertOffer.edit ? 'convert-installments' : 'convert-installments-new'}
+      onClick={handleConvertTap}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-full border font-bold active:scale-95 transition-transform ${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-[12px]'} ${convertOffer.big ? '' : 'opacity-80'}`}
+      style={{
+        backgroundColor: convertOffer.big ? 'var(--accent-soft)' : 'var(--bg-pill)',
+        borderColor: convertOffer.big ? 'var(--accent)' : 'var(--border-subtle)',
+        color: convertOffer.big ? 'var(--accent)' : 'var(--text-secondary)',
+      }}
+    >
+      <Layers size={compact ? 12 : 13} />
+      <span>{convertOffer.converted ? 'Installment plan' : convertOffer.edit ? 'Installments' : 'Convert to installments'}</span>
+    </button>
+  );
 
   const handleAddCatSubmit = () => {
     const err = store.nameError(newCatName, catNames, ['Income', 'Categories']);
@@ -522,7 +575,6 @@ export default function EntrySheet({
     else if (mode === 'details' && !isEditingLatched) setMode('keypad');
   };
 
-  const activeEditTarget = editingTx || (isEditingLatched ? latchedEditingTx : null);
 
   return (
     <AnimatePresence>
@@ -697,6 +749,8 @@ export default function EntrySheet({
 
                   )}
 
+                  {convertOffer && <div className="flex justify-center -mt-1">{convertChip(false)}</div>}
+
                   {/* Tactile Calculator Keypad (touch devices only) */}
                   {!isDesktop && (
                   <div className="grid grid-cols-4 gap-2 pt-1">
@@ -731,7 +785,7 @@ export default function EntrySheet({
               {/* MODE 2: DETAILS */}
               {mode === 'details' && (
                 <form id="entry-details-form" onSubmit={handleSave} className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setMode('keypad')}
@@ -749,6 +803,8 @@ export default function EntrySheet({
                       </span>
                     </button>
 
+                    <div className="flex items-center gap-1.5 shrink-0">
+                    {convertChip(true)}
                     <button
                       type="button"
                       onClick={() =>
@@ -764,6 +820,7 @@ export default function EntrySheet({
                     >
                       {txType === 'income' ? 'Income' : 'Expense'}
                     </button>
+                    </div>
                   </div>
 
                   {/* Category & Sub-category (Expenses only) */}
@@ -1054,31 +1111,6 @@ export default function EntrySheet({
                       )}
                     </div>
                   </div>
-
-                  {/* Card purchase: convert to an installment plan (prominent from the threshold up), or open its plan */}
-                  {activeEditTarget && installmentsOn && onConvertInstallments && (() => {
-                    const t = activeEditTarget;
-                    const accObj = accounts.find((a) => a.name === t.account);
-                    if (t.type !== 'expense' || t.instPlan || !accObj || accObj.type === 'cash') return null;
-                    const amt = t.origAmount ?? t.amount;
-                    const big = amt >= instThreshold;
-                    return (
-                      <button
-                        type="button"
-                        data-testid="convert-installments"
-                        onClick={() => onConvertInstallments(t)}
-                        className={`w-full py-2.5 rounded-xl text-[12px] font-bold border inline-flex items-center justify-center gap-1.5 ${big || t.converted ? '' : 'opacity-80'}`}
-                        style={{
-                          backgroundColor: big || t.converted ? 'var(--accent-soft)' : 'var(--bg-pill)',
-                          borderColor: big || t.converted ? 'var(--accent)' : 'var(--border-subtle)',
-                          color: big || t.converted ? 'var(--accent)' : 'var(--text-primary)',
-                        }}
-                      >
-                        <Layers size={13} />
-                        <span>{t.converted ? 'Installment plan · manage' : 'Convert to installments'}</span>
-                      </button>
-                    );
-                  })()}
 
                   {/* Edit Mode: Duplicate & 2-Tap Delete */}
                   {activeEditTarget && (

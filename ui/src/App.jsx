@@ -142,6 +142,11 @@ export default function App() {
   const installmentsOn = !isViewer && instOnFor(state, view);
   const instThreshold = instThresholdFor(settings);
   const openPlan = (plan) => setInstTarget({ plan });
+  // a card expense: its plan when converted already, else the convert sheet (works on a queued, not yet synced entry)
+  const handleInstallmentsTx = (tx) => {
+    const plan = (view.plans || []).find((p) => p.entryId === tx.id);
+    setInstTarget(plan ? { plan } : { tx });
+  };
 
   useEffect(() => {
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -343,6 +348,13 @@ export default function App() {
       toast.success(`Updated "${payload.description || payload.sub}"`);
     } else {
       const newId = store.addEntry(data);
+      if (payload.convertAfter) {
+        // saved from "Convert to installments" on the new-entry sheet: open the convert sheet for it right away. The
+        // entry is only in the queue until the next sync, and view() already merges the queue, so it is found offline.
+        const v = store.view();
+        const hit = v.by[util.monthKeyOf(payload.date)]?.entries.find((x) => x.id === newId);
+        if (hit) setInstTarget({ tx: mapEntryToUi(hit, v.pending) });
+      }
       if (payload.shouldAutoLocate) {
         util.currentLoc(6000).then((fix) => {
           if (!fix) return;
@@ -357,7 +369,7 @@ export default function App() {
           }
         });
       }
-      toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
+      if (!payload.convertAfter) toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
     }
     setMonth(util.monthKeyOf(payload.date));
   };
@@ -664,6 +676,7 @@ export default function App() {
                   }}
                   onCopyTx={handleCopyTx}
                   onDeleteTx={handleDeleteTx}
+                  onInstallmentsTx={installmentsOn ? handleInstallmentsTx : undefined}
                   onNavigateActivity={navigateToActivity}
                   onNavigateSubscriptions={() => {
                     setActiveTab('settings');
@@ -705,6 +718,7 @@ export default function App() {
                   }}
                   onCopyTx={handleCopyTx}
                   onDeleteTx={handleDeleteTx}
+                  onInstallmentsTx={installmentsOn ? handleInstallmentsTx : undefined}
                   onBulkDelete={handleBulkDelete}
                   onBulkMoveAccount={handleBulkMoveAccount}
                   onBulkChangeCategory={handleBulkChangeCategory}
@@ -847,6 +861,11 @@ export default function App() {
             view={view}
             currency={currency}
             onClose={() => setInstTarget(null)}
+            onOpenWallets={() => {
+              setInstTarget(null);
+              setActiveTab('settings');
+              setSettingsPage('wallets');
+            }}
           />
         )}
 

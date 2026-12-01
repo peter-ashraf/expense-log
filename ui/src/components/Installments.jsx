@@ -39,7 +39,7 @@ function Label({ children }) {
 }
 
 // Convert a card purchase into a plan, or edit / pay off / delete an existing one.
-export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose }) {
+export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose, onOpenWallets }) {
   // target: { tx } (a UI entry to convert) or { plan } (an existing plan)
   const existing = target?.plan || (target?.tx && (view.plans || []).find((p) => p.entryId === target.tx.id)) || null;
   const raw = target?.tx ? target.tx.raw || target.tx : existing ? mapPlanUi(existing, view).orig : null;
@@ -128,6 +128,16 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
     onClose();
   };
 
+  // credit check (a warning, never a block): only when the card has a credit limit. The purchase already sits in the
+  // open statement (or in a plan's held principal), so converting does not change what is left: warn when it is over.
+  const hasLimit = Boolean(acc) && Number(acc.creditLimit) > 0;
+  let creditLeft = null;
+  if (hasLimit && !existing) {
+    const all = [];
+    for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
+    creditLeft = inst.cardCredit(acc, all, view.plans || [], today).available;
+  }
+
   const row = (k, v, strong) => (
     <div className="flex items-center justify-between text-[12px] py-0.5">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
@@ -171,6 +181,20 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                     ? `Paid off on ${util.dateLong(existing.closed)} after ${status.paid} of ${status.months}.`
                     : `${status.paid} of ${status.months} paid · ${formatAmt(status.remaining)} ${currency} principal left`}
                   {status.closed && status.settleFee > 0 ? ` Settlement fee ${formatAmt(status.settleFee)} ${currency}.` : ''}
+                </div>
+              )}
+
+              {creditLeft !== null && creditLeft < 0 && (
+                <div data-testid="credit-warning" role="alert" className="p-3 rounded-2xl border text-[12px]" style={{ borderColor: 'var(--negative)', color: 'var(--negative)', backgroundColor: 'transparent' }}>
+                  This purchase takes {accName} over its credit limit by {formatAmt(-creditLeft)} {currency}. You can still convert it.
+                </div>
+              )}
+              {!existing && acc && !hasLimit && (
+                <div data-testid="credit-limit-hint" className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  No credit limit set for {accName}, so available credit is not checked.{' '}
+                  {onOpenWallets ? (
+                    <button type="button" onClick={onOpenWallets} className="font-semibold underline" style={{ color: 'var(--accent)' }}>Set it in Wallets &amp; cards</button>
+                  ) : 'Set it in Settings › Wallets & cards.'}
                 </div>
               )}
 

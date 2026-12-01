@@ -223,3 +223,39 @@ export function cardCredit(account, entries, plans, today) {
   const held = unpaidPrincipal(account.name, plans, statement.key);
   return { statement, held, available: availableCredit(account.creditLimit, statement.total, held) };
 }
+
+// ---- running balance vs. budget. A converted purchase is money that left the card in its month, so the running
+// "Available" balance (carried month to month) takes the FULL original amount when it is bought. The plan's generated
+// entries then must not take that principal again: each counts only what goes beyond principal (interest inside an
+// installment, the admin fee, the early settlement fee). The budget ("spent") is the other way round: it counts the
+// installments billed that month and never the converted original.
+//   spent   = Σ expenses, converted originals excluded               (budget meter, "Spent")
+//   outflow = spent + converted originals − principal inside plan entries   (running balance / carry-forward)
+// Principal inside a plan entry: inst-<p>-k → schedule[k-1].principal, inst-<p>-payoff → its whole amount (it is the
+// principal still owed), -fee / -settle → 0. An entry whose plan is gone counts in full (its original counts in full
+// again too, so nothing is lost or doubled). Never more than the entry's own amount.
+export function principalOfEntry(e, plansById) {
+  const m = /^inst-(.+)-(\d+|fee|payoff|settle)$/.exec(String((e && e.id) || ''));
+  if (!m || e.type === 'Income') return 0;
+  const p = plansById.get(m[1]);
+  if (!p) return 0;
+  const amt = Number(e.amount) || 0;
+  if (m[2] === 'payoff') return amt;
+  if (m[2] === 'fee' || m[2] === 'settle') return 0;
+  const pm = planMath(p);
+  const x = pm.ok && pm.schedule[Number(m[2]) - 1];
+  return x ? Math.max(0, Math.min(amt, x.principal)) : 0;
+}
+export function monthTotals(entries, plans) {
+  const byId = plans instanceof Map ? plans : new Map((plans || []).map((p) => [String(p.id), p]));
+  const converted = new Set([...byId.values()].map((p) => String(p.entryId)));
+  let spent = 0, income = 0, outflow = 0;
+  for (const e of entries) {
+    const a = Number(e.amount) || 0;
+    if (e.type === 'Income') { if (!e.converted) income += a; continue; }
+    if (e.converted || converted.has(String(e.id))) { outflow += a; continue; }
+    spent += a;
+    outflow += a - principalOfEntry(e, byId);
+  }
+  return { spent: r2(spent), income: r2(income), outflow: r2(outflow) };
+}

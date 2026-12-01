@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, useMotionValue, animate } from 'motion/react';
-import { Copy, Trash2, MapPin, Check } from 'lucide-react';
+import { Copy, Trash2, MapPin, Check, Layers } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
 
@@ -13,6 +13,7 @@ export default function SwipeableTxRow({
   onEdit,
   onCopy,
   onDelete,
+  onInstallments,   // card expenses: swipe right → convert to installments (or open the plan)
   privacyBlur = false,
   selectMode = false,
   isSelected = false,
@@ -23,19 +24,21 @@ export default function SwipeableTxRow({
   isViewer = false,
 }) {
   const x = useMotionValue(0);
-  const [isOpen, setIsOpen] = useState(false);
+  const [openSide, setOpenSide] = useState(null);   // 'left' (Copy/Delete) | 'right' (Installments) | null
+  const isOpen = openSide !== null;
   const draggingRef = useRef(false);
 
   const acc = accounts.find((a) => a.name === tx.account);
   const isIncome = tx.type === 'income';
   const canSwipe = !isViewer && !selectMode;
+  const canInst = canSwipe && Boolean(onInstallments) && !isIncome && Boolean(acc) && acc.type !== 'cash' && !tx.instPlan;
   const sellerExtra =
     tx.seller && tx.title && tx.seller.trim().toLowerCase() !== tx.title.trim().toLowerCase()
       ? tx.seller
       : '';
 
   const closeRow = () => {
-    setIsOpen(false);
+    setOpenSide(null);
     animate(x, 0, { type: 'spring', stiffness: 480, damping: 36 });
   };
 
@@ -47,8 +50,11 @@ export default function SwipeableTxRow({
   const handleDragEnd = (_, info) => {
     const offset = x.get();
     if (offset < -52 || info.velocity.x < -300) {
-      setIsOpen(true);
+      setOpenSide('left');
       animate(x, -132, { type: 'spring', stiffness: 480, damping: 36 });
+    } else if (canInst && (offset > 40 || info.velocity.x > 300)) {
+      setOpenSide('right');
+      animate(x, 92, { type: 'spring', stiffness: 480, damping: 36 });
     } else {
       closeRow();
     }
@@ -73,6 +79,26 @@ export default function SwipeableTxRow({
   return (
     <div className="relative overflow-hidden rounded-2xl">
       {/* Revealed Swipe Actions */}
+      {canInst && (
+        <div className="absolute inset-y-0 left-0 flex items-center pl-1.5">
+          <button
+            type="button"
+            data-testid="swipe-installments"
+            tabIndex={openSide === 'right' ? 0 : -1}
+            aria-hidden={openSide === 'right' ? undefined : true}
+            aria-label={tx.converted ? `Open the installment plan of ${tx.title}` : `Convert ${tx.title} to installments`}
+            onClick={() => {
+              closeRow();
+              onInstallments?.(tx);
+            }}
+            className="h-[calc(100%-8px)] w-[82px] rounded-xl text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            <Layers size={14} />
+            <span>{tx.converted ? 'Plan' : 'Installments'}</span>
+          </button>
+        </div>
+      )}
       {canSwipe && (
         <div className="absolute inset-y-0 right-0 flex items-center gap-1.5 pr-1.5">
           <button
@@ -114,7 +140,7 @@ export default function SwipeableTxRow({
           borderColor: isSelected ? 'var(--accent)' : 'var(--border-subtle)',
         }}
         drag={canSwipe ? 'x' : false}
-        dragConstraints={{ left: -136, right: 0 }}
+        dragConstraints={{ left: -136, right: canInst ? 96 : 0 }}
         dragElastic={0.12}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
