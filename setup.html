@@ -169,7 +169,11 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     <p style="margin:6px 0 4px"><b>Replace the access key</b> (the old one stops working at once)</p>
     <ol>
       <li>On this page tap <b>↻</b> in step 2 to make a new key, and keep it.</li>
-      <li>In Apps Script: <b>Project Settings</b> (gear) → <b>Script Properties</b> → edit <code>API_KEY</code> and paste the new key. Or paste it on the <code>var API_KEY = '…'</code> line at the top of the code and save.</li>
+      <li>In Apps Script, open the code and look at the line near the top: <code>var API_KEY = '…'</code>.
+        <ul>
+          <li><b>If it holds your old key:</b> replace it with the new key and <b>Save</b>. The sheet copies it into its saved settings on the next request. Do not edit Script Properties instead: the old key in the code would put itself back.</li>
+          <li><b>If it says <code>PASTE-YOUR-SECRET-KEY-HERE</code></b> (this happens after the script updated itself): go to <b>Project Settings</b> (gear) → <b>Script Properties</b> → edit <code>API_KEY</code> and paste the new key. Or paste the new key on that code line and save; either works.</li>
+        </ul></li>
       <li>Paste the new key into the app (Settings → About → Disconnect, then connect again) and into the Shortcut.</li>
     </ol>
     <p style="margin:10px 0 4px"><b>Replace the web app URL</b> (the old address stops working)</p>
@@ -196,7 +200,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     <ul>
       <li><b>“Unauthorized”</b>: the access key in the app (or Shortcut) doesn’t match. Copy it again from <b>Script Properties → API_KEY</b>.</li>
       <li><b>“Sync issue”</b>: the web app URL is wrong, or the deployment isn’t set to <b>Who has access: Anyone</b>. Check <b>Deploy → Manage deployments</b>, and that the URL ends in <code>/exec</code>.</li>
-      <li><b>App shows old data</b>: pull down to sync, or tap the sync button.</li>
+      <li><b>App shows old data</b>: tap the sync button at the top right (it says Synced or Syncing).</li>
       <li><b>Nothing logs from SMS</b>: open the automation and check <b>Message Contains</b> (just the 4 digits) and that it is set to <b>Run Immediately</b>. Then look at the <b>SMS Inbox</b> tab: if the text is there, open the app and sync; if not, the Shortcut didn’t run or has a wrong URL or key.</li>
     </ul>
   </section>
