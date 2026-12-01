@@ -127,6 +127,7 @@ export function unlockApp() {
   $('#app').removeAttribute('inert');
   fails = 0;
   entry = '';
+  if (api && api.onUnlock) setTimeout(() => { try { api.onUnlock(); } catch (e) { /* ignore */ } }, 300);   // e.g. retry a bank-SMS check that waited for the unlock
 }
 
 /** Call from visibilitychange: hide the app in the app switcher, and lock after the chosen time away. */

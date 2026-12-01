@@ -109,3 +109,5 @@ v3.21.4: hiding balances no longer changes any card's height (the Home balance c
 v3.21.5: the setup guide (`/setup`) gains steps for finding the web-app URL and key, rotating or revoking them, the optional iPhone bank-SMS automation, time zones and troubleshooting.
 
 v3.21.6: new standalone page `/shortcuts` for the optional iPhone bank-SMS automation (linked from Settings and the setup guide).
+
+v3.21.7: a bank SMS waiting in the sheet's SMS Inbox is now logged after every sync (boot, Sync button, background sync) and right after unlocking the app, not only when you come back to it.
