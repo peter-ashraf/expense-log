@@ -76,7 +76,7 @@ ok(m.planOfEntryId('inst-p1-3') === 'p1' && m.planOfEntryId('inst-a-b-fee') === 
 const entries = [
   { id: 'e1', date: '2026-12-02', amount: 12000, type: 'Expense', category: 'Shopping', account: 'Credit Card', converted: 'p1' },
   { id: 'a', date: '2026-12-05', amount: 500, type: 'Expense', category: 'Food', account: 'Credit Card' },
-  { id: 'b', date: '2026-12-07', amount: 200, type: 'Income', category: 'Income', account: 'Credit Card' },
+  { id: 'b', date: '2026-12-07', amount: 200, type: 'Income', category: 'Income', account: 'Credit Card', description: 'Refund - Jumia' },
   { id: 'c', date: '2026-12-08', amount: 999, type: 'Expense', category: 'Food', account: 'Cash' },
   { id: 'd', date: '2026-11-30', amount: 70, type: 'Expense', category: 'Food', account: 'Credit Card' },
 ];
@@ -87,6 +87,22 @@ s = m.statementFor('Credit Card', 0, entries, [plan], '2026-12-10');
 ok(s.installments === 1000 && s.pending === 100 && s.total === 1400, 'a logged installment is not counted twice');
 s = m.statementFor('Credit Card', 4, entries, [plan], '2026-12-10');
 ok(s.key === '2027-01' && s.from === '2026-12-05' && s.to === '2027-01-04' && s.purchases === 500 && s.installments === 1000 && s.fees === 0 && s.total === 1300, 'closing day 4: Dec 5 .. Jan 4 cycle, January installment due in it');
+
+// Income on a card is a credit only when it is a refund / card payment; salary logged to the default card is not
+{
+  const es = [
+    { id: 's', date: '2026-12-01', amount: 24000, type: 'Income', category: 'Salary', account: 'Credit Card', description: 'Salary' },
+    { id: 'p1', date: '2026-12-03', amount: 300, type: 'Expense', category: 'Food', account: 'Credit Card' },
+    { id: 'p2', date: '2026-12-04', amount: 700, type: 'Expense', category: 'Shopping', account: 'Credit Card' },
+  ];
+  let t = m.statementFor('Credit Card', 0, es, [], '2026-12-10');
+  ok(t.credits === 0 && t.purchases === 1000 && t.total === 1000, `salary income on a card: credits 0, total = purchases (${t.total})`);
+  t = m.statementFor('Credit Card', 0, [...es, { id: 'r', date: '2026-12-05', amount: 150, type: 'Income', category: 'Refund', account: 'Credit Card' }, { id: 'cp', date: '2026-12-06', amount: 400, type: 'Income', category: 'Income', sub: 'Income', description: 'Card payment', account: 'Credit Card' }], [], '2026-12-10');
+  ok(t.credits === 550 && t.total === 450, `a refund (category) and a card payment (description) still credit: ${t.credits}, total ${t.total}`);
+  const conv = [...es, { id: 'tv', date: '2026-12-02', amount: 9000, type: 'Expense', category: 'Shopping', account: 'Credit Card' }];
+  t = m.statementFor('Credit Card', 0, conv, [{ id: 'pz', entryId: 'tv', account: 'Other', principal: 9000, months: 6, start: '2027-01' }], '2026-12-10');
+  ok(t.purchases === 1000 && t.total === 1000, `an original converted by a plan's entryId (no converted flag) is excluded (${t.purchases})`);
+}
 
 // available credit (bank credit limit, apart from the monthly budget)
 ok(m.availableCredit(0, 1400, 9000) === null && m.availableCredit('', 1400, 9000) === null, 'no credit limit: nothing to show');
