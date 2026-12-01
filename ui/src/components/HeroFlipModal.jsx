@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Priv from './Priv';
 import { motion, AnimatePresence, useMotionValue, useSpring } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import { X, TrendingUp, TrendingDown, RotateCw } from 'lucide-react';
@@ -247,19 +248,15 @@ function BreakdownContent({
               {isIncome ? 'Total In' : 'Total Out'}
             </span>
             <span
-              className={`font-display text-[17px] font-extrabold leading-tight tabular-nums ${
-                privacyBlur ? 'privacy-mask' : ''
-              }`}
+              className={`font-display text-[17px] font-extrabold leading-tight tabular-nums`}
               style={{ color: isIncome ? 'var(--positive)' : 'var(--text-primary)' }}
             >
-              {privacyBlur ? (
-                '••••'
-              ) : (
+              <Priv on={privacyBlur} mask="••••">
                 <>
                   {isIncome ? '+' : '-'}
                   <NumberFlow value={data.total} format={{ maximumFractionDigits: 0 }} />
                 </>
-              )}
+              </Priv>
             </span>
             <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
               {currency} · {data.count} {data.count === 1 ? 'entry' : 'entries'}
@@ -293,14 +290,14 @@ function BreakdownContent({
                     {item.cat}
                   </span>
                   <span className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    {privacyBlur ? '••' : `${item.pct}%`}
+                    <Priv on={privacyBlur} mask="••">{`${item.pct}%`}</Priv>
                   </span>
                 </div>
                 <span
-                  className={`font-bold tabular-nums shrink-0 ${privacyBlur ? 'privacy-mask' : ''}`}
+                  className={`font-bold tabular-nums shrink-0`}
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {privacyBlur ? '••••' : `${formatAmt(item.amount)} ${currency}`}
+                  <Priv on={privacyBlur} mask="••••">{`${formatAmt(item.amount)} ${currency}`}</Priv>
                 </span>
               </div>
               <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>

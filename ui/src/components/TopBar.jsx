@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Priv from './Priv';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChevronDown, ChevronLeft, RefreshCw, Check, Eye } from 'lucide-react';
 import { formatEGP } from '../lib/helpers';
@@ -365,10 +366,10 @@ export default function TopBar({
                           </div>
                         </div>
                         <div
-                          className={`text-[12px] font-bold tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}
+                          className={`text-[12px] font-bold tabular-nums`}
                           style={{ color: m.available >= 0 ? 'var(--positive)' : 'var(--negative)' }}
                         >
-                          {privacyBlur ? '••••' : `${formatEGP(m.available)} ${currency}`}
+                          <Priv on={privacyBlur} mask="••••">{`${formatEGP(m.available)} ${currency}`}</Priv>
                         </div>
                       </motion.button>
                     );
