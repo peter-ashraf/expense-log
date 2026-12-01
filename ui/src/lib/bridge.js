@@ -14,6 +14,10 @@ import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf
 
 export const APP_VERSION = '3.22.0';
 export const SCRIPT_LATEST = 13;
+let smsCheckRef = null;
+export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
+/** Sync button: sync, then force an SMS inbox check. */
+export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
 export { inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
@@ -347,6 +351,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
   const SMS_SEEN = 'el_sms_seen';
   let smsBusy = false;
   let smsLast = 0;
+  let smsWaitUnlock = false;
   const smsSeen = () => {
     try { return new Set(JSON.parse(localStorage.getItem(SMS_SEEN) || '[]')); } catch { return new Set(); }
   };
@@ -360,6 +365,10 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
   const checkSmsInbox = async (force = false) => {
     const st = store.getState();
     if (!st.cfg || st.cfg.demo || st.cfg.viewer || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
+    if (lk.isLocked()) {
+      smsWaitUnlock = true; // not now, and the throttle stays unused: re-run right after unlock
+      return;
+    }
     if (!force && Date.now() - smsLast < 20000) return;
     smsBusy = true;
     smsLast = Date.now();
@@ -427,6 +436,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
     }
   };
 
+  smsCheckRef = checkSmsInbox;
   window.addEventListener('online', autoSync);
   const onVis = () => {
     lk.onVisibility();
@@ -503,12 +513,24 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
         getLock: lockCfg,
         setLock: (p) => store.saveSettings({ lock: { ...lockCfg(), ...p } }),
         haptic: util.haptic,
+        onUnlock: () => {
+          if (smsWaitUnlock) {
+            smsWaitUnlock = false;
+            checkSmsInbox(true);
+          }
+        },
         onReset: async () => {
           try { localStorage.removeItem('el_lock'); } catch { /* ignore */ }
           await store.disconnect();
           location.reload();
         },
       });
+
+      // check the inbox after every successful sync (boot's first sync, manual Sync, autoSync), like the classic UI
+      store.onChange(() => {
+        if (store.getState().status === 'synced') setTimeout(() => checkSmsInbox(), 0);
+      });
+      if (store.getState().status === 'synced') setTimeout(() => checkSmsInbox(), 0);
 
       if (/[?&]r=\d+/.test(location.search)) {
         history.replaceState(null, '', location.pathname + location.hash);

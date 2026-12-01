@@ -1371,7 +1371,7 @@ function editQuickRow(i) {
 // The Shortcut posts each bank SMS to the sheet's "SMS Inbox" in the background. The app reads the new ones when it
 // opens, comes back, or syncs: what the parser is sure about is logged straight away; a new place opens Quick add.
 const SMS_SEEN = 'el_sms_seen';
-let smsBusy = false, smsLast = 0;
+let smsBusy = false, smsLast = 0, smsWaitUnlock = false;
 function smsSeen() { try { return new Set(JSON.parse(localStorage.getItem(SMS_SEEN) || '[]')); } catch (e) { return new Set(); } }
 function smsRemember(ids) {
   const all = [...smsSeen(), ...ids].slice(-300);
@@ -1381,6 +1381,7 @@ function smsRemember(ids) {
 async function checkSmsInbox(force = false) {
   const st = store.getState();
   if (!st.cfg || st.cfg.demo || st.cfg.viewer || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
+  if (lk.isLocked()) { smsWaitUnlock = true; return; }   // not now, and the throttle stays unused: re-run right after unlock
   if (!force && Date.now() - smsLast < 20000) return;
   smsBusy = true; smsLast = Date.now();
   try {
@@ -2498,7 +2499,7 @@ document.addEventListener('click', async (ev) => {
     case 'sync':
       store.sync().then(() => {
         const st = store.getState();
-        if (st.status === 'synced') toast('Up to date', 'ok');
+        if (st.status === 'synced') { toast('Up to date', 'ok'); checkSmsInbox(true); }
         else if (st.status === 'offline' || st.status === 'retrying') toast('Can’t reach the server right now — changes are saved on this device');
         else if (st.status === 'error') toast(st.error || 'Sync failed', 'err');
       });
@@ -2967,6 +2968,7 @@ async function bootSteps() {
     getLock: lockCfg,
     setLock: (p) => store.saveSettings({ lock: { ...lockCfg(), ...p } }),
     haptic,
+    onUnlock: () => { if (smsWaitUnlock) { smsWaitUnlock = false; checkSmsInbox(true); } },
     onReset: async () => { try { localStorage.removeItem('el_lock'); } catch (e) { /* ignore */ } await store.disconnect(); location.reload(); },
   });
   booted = true;   // the screen is live from here on (a first connection may still take a while, that's fine)

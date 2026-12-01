@@ -111,6 +111,8 @@ v3.21.5: the setup guide (`/setup`) gains steps for finding the web-app URL and 
 
 v3.21.6: new standalone page `/shortcuts` for the optional iPhone bank-SMS automation (linked from Settings and the setup guide).
 
+v3.21.7: a bank SMS waiting in the sheet's SMS Inbox is now logged after every sync (boot, Sync button, background sync) and right after unlocking the app, not only when you come back to it.
+
 ## Credit-card installment plans (v3.22, script v13)
 
 v3.22.0: convert a card purchase into an installment plan, with statement closing days and a "Settle this statement" figure.
