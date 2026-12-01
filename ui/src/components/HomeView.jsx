@@ -106,7 +106,7 @@ export default function HomeView({
   let heroSub = `Opened the month with ${formatAmt(monthStart)} ${currency}`;
   let meterShown = effectiveBudget > 0 || !activeAccountObj;
   let budgetPct = 0;
-  let meterUsed = monthSpent;   // a card's meter also counts installment principal still held on it
+  let heroHeld = 0;   // a card's installment principal not billed yet: shown on its own line, never counted in the monthly budget
 
   if (activeAccountObj) {
     if (isCash) {
@@ -119,22 +119,18 @@ export default function HomeView({
       meterShown = false;
     } else {
       const lim = Number(activeAccountObj.limit) || 0;
-      // installment principal not billed yet still holds part of the card's limit (only for the current month)
-      const held = isCurrentMonth ? Number(activeAccountObj.planHeld) || 0 : 0;
-      const used = monthSpent + held;
-      meterUsed = used;
+      // the monthly budget counts what is billed this month (installment entries included), not the principal still held
+      heroHeld = isCurrentMonth ? Number(activeAccountObj.planHeld) || 0 : 0;
       heroLabel = `${activeAccountObj.name} · ${lim > 0 ? 'left this month' : 'spent this month'}`;
-      heroAmount = lim > 0 ? Math.max(0, lim - used) : monthSpent;
+      heroAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
       heroSub =
         lim > 0
-          ? used > lim
-            ? `Over ${formatAmt(lim)} limit by ${formatAmt(used - lim)} ${currency}${held ? ' incl. plans' : ''}`
-            : held
-              ? `Limit ${formatAmt(lim)} · ${formatAmt(held)} held by installment plans`
-              : `Monthly limit ${formatAmt(lim)} ${currency}`
+          ? monthSpent > lim
+            ? `Over ${formatAmt(lim)} limit by ${formatAmt(monthSpent - lim)} ${currency}`
+            : `Monthly limit ${formatAmt(lim)} ${currency}`
           : 'No limit set · Add one in Accounts & Budget';
       meterShown = lim > 0;
-      budgetPct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 0;
+      budgetPct = lim > 0 ? Math.min(100, Math.round((monthSpent / lim) * 100)) : 0;
     }
   } else {
     const funds = effectiveBudget > 0 ? effectiveBudget : monthStart + monthIncome;
@@ -413,6 +409,15 @@ export default function HomeView({
           >
             <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
+          {heroHeld > 0 && (
+            <div
+              className="mt-0.5 text-[11px]"
+              data-testid="hero-plans-left"
+              style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : 'var(--text-secondary)' }}
+            >
+              Installment plans: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heroHeld)} ${currency}`}</Priv> left
+            </div>
+          )}
 
           {/* Budget Meter + Daily Safe Spend */}
           {meterShown && (
@@ -424,7 +429,7 @@ export default function HomeView({
                 >
                   {effectiveBudget > 0 ? 'Budget: ' : 'Spent: '}
                   <strong>
-                    <Priv on={privacyBlur} mask="••••"><NumberFlow value={meterUsed} format={{ maximumFractionDigits: 0 }} /></Priv>
+                    <Priv on={privacyBlur} mask="••••"><NumberFlow value={monthSpent} format={{ maximumFractionDigits: 0 }} /></Priv>
                   </strong>
                   {effectiveBudget > 0 ? (
                     <>
@@ -864,12 +869,12 @@ export default function HomeView({
                 .filter((e) => e.type === 'expense' && e.date.slice(0, 7) === month && e.account === acc.name)
                 .reduce((s, e) => s + e.amount, 0);
               const limit = isAccCash ? 0 : Number(acc.limit) || 0;
-              // like the card hero: against a limit, principal still held by installment plans counts as used
-              const heldNow = !isAccCash && limit > 0 && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
-              const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc + heldNow;
+              // installment principal still held: shown on its own line, not counted against the monthly budget
+              const heldNow = !isAccCash && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
+              const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc;
               const share =
                 limit > 0
-                  ? Math.max(4, Math.min(100, Math.round(((spentInAcc + heldNow) / limit) * 100)))
+                  ? Math.max(4, Math.min(100, Math.round((spentInAcc / limit) * 100)))
                   : 18;
               const isActive = account === acc.id;
 
@@ -891,7 +896,7 @@ export default function HomeView({
                         {acc.name}
                       </span>
                       <span className="text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
-                        {isAccCash ? 'Cash' : heldNow ? 'Card · incl. plans' : 'Card'}
+                        {isAccCash ? 'Cash' : 'Card'}
                       </span>
                     </div>
                     <span
@@ -916,6 +921,11 @@ export default function HomeView({
                       style={{ width: `${share}%`, backgroundColor: acc.color }}
                     />
                   </div>
+                  {heldNow > 0 && (
+                    <div className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      Installment plans: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heldNow)} ${currency}`}</Priv> left
+                    </div>
+                  )}
                 </button>
               );
             })}

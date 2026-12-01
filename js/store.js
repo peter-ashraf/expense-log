@@ -283,13 +283,13 @@ export function addSub(category, name) {
 // ---- accounts ------------------------------------------------------------------
 // Server list (the first one is the default) + accounts added or changed on this device that have not synced yet.
 // An older server that knows nothing about accounts just gives us the single default one.
-const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0 };
+const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0, creditLimit: 0 };
 
 function mergedAccounts() {
-  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay) }));
+  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0 }));
   for (const o of S.queue) {
     if (o.type === 'addAccount') {
-      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0 });
+      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0 });
     } else if (o.type === 'updateAccount') {
       const a = list.find((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (!a) continue;
@@ -297,6 +297,7 @@ function mergedAccounts() {
       if (o.archived !== undefined) a.archived = !!o.archived;
       if (o.accType !== undefined) a.type = o.accType === 'cash' ? 'cash' : 'card';
       if (o.closingDay !== undefined) a.closingDay = cleanDay(o.closingDay);
+      if (o.creditLimit !== undefined) a.creditLimit = Number(o.creditLimit) > 0 ? round2(o.creditLimit) : 0;
     } else if (o.type === 'deleteAccount') {
       const i = list.findIndex((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (i > 0) list.splice(i, 1);

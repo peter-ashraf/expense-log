@@ -88,5 +88,11 @@ ok(s.installments === 1000 && s.pending === 100 && s.total === 1400, 'a logged i
 s = m.statementFor('Credit Card', 4, entries, [plan], '2026-12-10');
 ok(s.key === '2027-01' && s.from === '2026-12-05' && s.to === '2027-01-04' && s.purchases === 500 && s.installments === 1000 && s.fees === 0 && s.total === 1300, 'closing day 4: Dec 5 .. Jan 4 cycle, January installment due in it');
 
+// available credit (bank credit limit, apart from the monthly budget)
+ok(m.availableCredit(0, 1400, 9000) === null && m.availableCredit('', 1400, 9000) === null, 'no credit limit: nothing to show');
+ok(m.availableCredit(150000, 1400, 11000) === 137600, 'available credit = 150,000 − 1,400 statement − 11,000 held');
+ok(m.availableCredit(150000, -8333.62, 11000) === 139000, 'a card in credit does not add to it');
+ok(m.availableCredit(10000, 2000, 11000) === -3000, 'over the limit goes negative');
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

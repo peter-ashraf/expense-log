@@ -351,6 +351,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
   const s = inst.statementFor(account.name, account.closingDay || 0, all, view.plans || [], util.todayStr());
+  const held = inst.unpaidPrincipal(account.name, view.plans || [], s.key);
+  const avail = inst.availableCredit(account.creditLimit, s.total, held);
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
@@ -378,6 +380,20 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
         {s.fees > 0 && line('Fees', formatAmt(s.fees))}
         {s.credits > 0 && line('Refunds & payments', `−${formatAmt(s.credits)}`)}
       </div>
+      {avail !== null && (
+        <div className="mt-2 pt-2 border-t" data-testid="available-credit" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex items-center justify-between text-[12px]">
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Available credit</span>
+            <span className="font-bold tabular-nums" style={{ color: avail < 0 ? 'var(--negative)' : 'var(--text-primary)' }}>
+              <Priv on={privacyBlur}>{`${formatAmt(avail)} ${currency}`}</Priv>
+            </span>
+          </div>
+          <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv> − this statement <Priv on={privacyBlur}>{formatAmt(Math.max(0, s.total))}</Priv>
+            {held > 0 ? <> − plans left <Priv on={privacyBlur}>{formatAmt(held)}</Priv></> : null}
+          </div>
+        </div>
+      )}
       {s.total < 0 && (
         <div className="text-[10px] mt-1.5" style={{ color: 'var(--positive)' }}>Nothing to pay · the card is in credit</div>
       )}

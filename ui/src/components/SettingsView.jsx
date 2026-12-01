@@ -1122,6 +1122,33 @@ export default function SettingsView({
                         </div>
                       )}
 
+                      {!isCashAcc && installmentsOn && (
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor={`cl-${i}`} className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            Credit limit (bank)
+                            <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>Optional · not the monthly budget</span>
+                          </label>
+                          <input
+                            id={`cl-${i}`}
+                            key={`cl-${acc.name}-${acc.creditLimit || ''}`}
+                            type="number"
+                            inputMode="decimal"
+                            defaultValue={acc.creditLimit || ''}
+                            placeholder="Credit limit"
+                            disabled={isViewer}
+                            onBlur={(e) => {
+                              const n = Math.round(Number(String(e.target.value).replace(/,/g, '')) * 100) / 100;
+                              const next = Number.isFinite(n) && n > 0 ? n : 0;
+                              if (next === (acc.creditLimit || 0)) return;
+                              store.updateAccount(acc.name, { creditLimit: next });
+                              toast.success(next ? 'Credit limit saved' : 'Credit limit removed');
+                            }}
+                            className="w-32 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
+                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                          />
+                        </div>
+                      )}
+
                       {!isCashAcc && installmentsOn && !acc.archived && (
                         <StatementCard view={viewData} account={acc} currency={currency} privacyBlur={privacyBlur} />
                       )}

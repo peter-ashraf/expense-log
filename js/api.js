@@ -163,6 +163,11 @@ function demoTransport(cfg = {}) {
                 if (op.closingDay !== '' && op.closingDay !== 0 && op.closingDay !== null && !(cd >= 1 && cd <= 31)) throw new Error('Closing day must be 1 to 31.');
                 a.closingDay = cd >= 1 && cd <= 31 ? cd : 0;
               }
+              if (op.creditLimit !== undefined) {
+                const cl = Number(op.creditLimit) || 0;
+                if (cl < 0) throw new Error('Credit limit cannot be negative.');
+                a.creditLimit = cl > 0 ? Math.round(cl * 100) / 100 : 0;
+              }
             } else if (op.type === 'saveInstallment') {
               const d = op.data || {};
               if (!(Number(d.principal) > 0)) throw new Error('Amount must be greater than zero.');

@@ -472,6 +472,13 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   ok(r.accounts[0].closingDay === 0 && accSh.get(2, 5) === '', 'clearing the closing day goes back to the calendar month');
   r = call('push', { ops: [{ opId: 'cd4', type: 'updateAccount', id: 'u-cd4', name: 'Credit Card', limit: 9000 }] });
   ok(r.applied.join() === 'cd4' && r.accounts[0].closingDay === 0, 'an older app sending no closingDay leaves it alone');
+  ok(r.accounts.every((a) => a.creditLimit === 0) && accSh.get(1, 6) === '', 'no credit limit by default, no column F header yet');
+  r = call('push', { ops: [{ opId: 'cl1', type: 'updateAccount', id: 'u-cl1', name: 'Credit Card', creditLimit: 150000.555 }] });
+  ok(r.applied.join() === 'cl1' && r.accounts[0].creditLimit === 150000.56 && accSh.get(1, 6) === 'Credit Limit' && r.accounts[0].limit === 9000, 'credit limit saved in column F, apart from the monthly limit');
+  r = call('push', { ops: [{ opId: 'cl2', type: 'updateAccount', id: 'u-cl2', name: 'Credit Card', creditLimit: -5 }, { opId: 'cl3', type: 'updateAccount', id: 'u-cl3', name: 'Credit Card', limit: 8000 }] });
+  ok(r.rejected.length === 1 && /Credit limit/.test(r.rejected[0].error) && r.accounts[0].creditLimit === 150000.56 && r.accounts[0].limit === 8000, 'a negative credit limit is refused; an older app changing the monthly limit keeps it');
+  r = call('push', { ops: [{ opId: 'cl4', type: 'updateAccount', id: 'u-cl4', name: 'Credit Card', creditLimit: 0, limit: 9000 }] });
+  ok(r.accounts[0].creditLimit === 0 && accSh.get(2, 6) === '', 'clearing the credit limit empties the cell');
 
   r = call('push', { ops: [{ opId: 'ip0', type: 'add', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
   const sept = ss.getSheetByName('Sept-26');

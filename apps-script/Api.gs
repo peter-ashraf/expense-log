@@ -769,9 +769,10 @@ function validate_(t) {
 }
 
 // ------------------------------------------------------------------ accounts (credit card, cash, ...)
-// "Accounts" tab: Account | Type | Monthly Limit | Archived | Closing Day.  The first row is the default account, which
+// "Accounts" tab: Account | Type | Monthly Limit | Archived | Closing Day | Credit Limit.  The first row is the default account, which
 // is what every older row (blank Account cell) belongs to. "Closing Day" (script v13, 1-31, blank = calendar month) is the
-// card's statement closing day; an older tab gets the header cell the first time one is set.
+// card's statement closing day; "Credit Limit" (script v13, blank = not set) is the bank's credit limit, apart from the
+// monthly budget in "Monthly Limit". An older tab gets each header cell the first time a value is set.
 
 var _accCache = null;
 
@@ -780,13 +781,13 @@ function readAccounts_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(ACCOUNTS_SHEET);
   var out = [];
   if (sh && sh.getLastRow() >= 2) {
-    sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(5, sh.getMaxColumns())).getValues().forEach(function (r) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(6, sh.getMaxColumns())).getValues().forEach(function (r) {
       var name = String(r[0]).trim();
       if (!name) return;
       var cd = Math.round(Number(r[4]) || 0);
       out.push({ name: name, type: String(r[1]).trim().toLowerCase() === 'cash' ? 'cash' : 'card',
                  limit: Number(r[2]) > 0 ? Number(r[2]) : 0, archived: String(r[3]).trim().toLowerCase() === 'yes',
-                 closingDay: cd >= 1 && cd <= 31 ? cd : 0 });
+                 closingDay: cd >= 1 && cd <= 31 ? cd : 0, creditLimit: Number(r[5]) > 0 ? Number(r[5]) : 0 });
     });
   }
   if (!out.length) out.push({ name: DEFAULT_ACCOUNT, type: 'card', limit: 0, archived: false });
@@ -845,6 +846,13 @@ function updateAccount_(op) {
       if (op.closingDay !== '' && op.closingDay !== 0 && op.closingDay !== null && !(cd >= 1 && cd <= 31)) throw new Error('Closing day must be 1 to 31.');
       if (!String(sh.getRange(1, 5).getValue() || '').trim()) sh.getRange(1, 5).setValue('Closing Day').setFontWeight('bold');
       sh.getRange(row, 5).setValue(cd >= 1 && cd <= 31 ? cd : '');
+    }
+    if (op.creditLimit !== undefined) {
+      var cl = Number(op.creditLimit) || 0;
+      if (cl < 0) throw new Error('Credit limit cannot be negative.');
+      if (!String(sh.getRange(1, 5).getValue() || '').trim()) sh.getRange(1, 5).setValue('Closing Day').setFontWeight('bold');
+      if (!String(sh.getRange(1, 6).getValue() || '').trim()) sh.getRange(1, 6).setValue('Credit Limit').setFontWeight('bold');
+      sh.getRange(row, 6).setValue(cl > 0 ? Math.round(cl * 100) / 100 : '');
     }
     _accCache = null;
     return;

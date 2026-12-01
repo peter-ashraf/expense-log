@@ -131,13 +131,18 @@ v3.22.0: convert a card purchase into an installment plan, with statement closin
   sub Fees & interest, of the plan's **Early settlement fee %** of that principal: default 5% as in CIB's fee schedule,
   editable per plan, 0 = none; the plan closes) or **Delete plan** (removes its entries; the purchase counts in full
   again).
-- **Card limit**: principal not billed yet is held on the card: the card's "left this month" and its meter count it.
+- **Monthly budget vs credit limit**: a card's monthly budget ("Monthly Limit") counts only what is billed this month,
+  i.e. the generated installment entries, never the principal still owed; that shows on its own line ("Installment
+  plans: 11,000 left") on the card's Home view and its Accounts Overview row. Each card can also have an optional
+  **Credit limit** (the bank's), set in Accounts & Budget: the statement card then shows **Available credit** = credit
+  limit − what is unpaid in the open statement (0 if the card is in credit) − installment principal not billed yet.
 - **Statement**: each card can have a closing day (1-31, empty = calendar month). "Settle this statement" on the card's
   Home view and in Accounts & Budget = card charges in the open cycle + installments / fees due in it − refunds and
   payments credited in it ("CR" when the card is in credit).
 - **Sheet**: a new `Installments` tab, made on the first save (`ID | Entry ID | Label | Account | Principal | Months |
   Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off | Settle Fee %`; blank Settle Fee % = 5), written with queued `saveInstallment` /
-  `deleteInstallment` ops; `Accounts` gains column E `Closing Day`. The installment entries are ordinary month-tab
+  `deleteInstallment` ops; `Accounts` gains column E `Closing Day` and F `Credit Limit` (header cells added the first
+  time a value is set; older apps leave them alone). The installment entries are ordinary month-tab
   rows. So the sheet's Total Spent agrees with the app, the B2 formula of a tab holding a converted purchase becomes
   `=(<its formula>)-SUMPRODUCT(...)`, leaving out Expense rows whose ID is on the Installments tab (a typed number in
   B2 is left alone). Against an older script the feature is hidden (Settings shows a hint to update it).
