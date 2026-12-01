@@ -604,7 +604,7 @@ export default function App() {
               <TopBar
                 activeTab={activeTab}
                 settingsPage={settingsPage}
-                onBackSettings={() => setSettingsPage('home')}
+                onBackSettings={() => setSettingsPage((p) => (p.startsWith('card:') ? 'wallets' : 'home'))}
                 month={activeMonthKey}
                 setMonth={setMonth}
                 months={monthsList}

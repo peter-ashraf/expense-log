@@ -229,7 +229,7 @@ export default function TopBar({
           }}
         >
           <ChevronLeft size={15} />
-          <span>Settings</span>
+          <span>{settingsPage?.startsWith('card:') ? 'Wallets' : 'Settings'}</span>
         </button>
       ) : isSettings ? (
         <h1

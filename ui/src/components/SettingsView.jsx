@@ -23,6 +23,13 @@ import {
   Info,
   ExternalLink,
   X,
+  Wallet,
+  Banknote,
+  Cloud,
+  Gauge,
+  Repeat,
+  Pencil,
+  CalendarDays,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAmt, formatEGP } from '../lib/helpers';
@@ -38,6 +45,7 @@ import {
   lk,
   parseWorkbook,
   readCsvEntries,
+  scopedMonth,
   SCRIPT_LATEST,
   spotCandidates,
   store,
@@ -46,7 +54,9 @@ import {
   vault,
   viewLinkUrl,
 } from '../lib/bridge';
-import SlidingHighlight from './SlidingHighlight';
+import Priv from './Priv';
+import AccountSheet from './AccountSheet';
+import { PageHeader, HeaderAction, Section, Row, Toggle, Segmented, FieldRow, Block, TextButton, PrimaryButton } from './SettingsKit';
 import WalletStack3D from './WalletStack3D';
 import ArcWalletStack from './ArcWalletStack';
 import { SubForm, SubLogo, CancelSheet, fmtDate } from './SubParts';
@@ -107,10 +117,9 @@ export default function SettingsView({
   const [showHiddenSugg, setShowHiddenSugg] = useState(false);
 
   // Accounts & budget states
-  const [newAccType, setNewAccType] = useState('card');
-  const [newAccName, setNewAccName] = useState('');
-  const [newAccLimit, setNewAccLimit] = useState('');
-  const [deleteAccState, setDeleteAccState] = useState(null); // { name, mode, to, keep: Set }
+  const [accSheet, setAccSheet] = useState(null); // add/edit sheet draft
+  const [deleteAccState, setDeleteAccState] = useState(null); // { name, mode, to }
+  const lastBudgetRef = useRef(monthlyBudget || 0);
 
   // Share viewer states
   const [shareName, setShareName] = useState('');
@@ -207,31 +216,64 @@ export default function SettingsView({
         onUndoCancel: (sub) => patchSub(sub, { ends: '' }, `${sub.name} will keep renewing`),
       };
 
-  // Account helpers
-  const handleAddAccount = (e) => {
-    e.preventDefault();
-    const err = store.nameError(newAccName, allAccounts.map((a) => a.name));
-    if (err) {
-      toast.error(err);
+  // Account helpers: the sheet keeps a draft; Save sends one store.updateAccount (or addAccount) with what changed.
+  const numOrZero = (raw) => {
+    const n = parseFloat(String(raw ?? '').replace(/,/g, '').trim());
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+  };
+  const saveAccountSheet = () => {
+    const d = accSheet;
+    if (!d) return;
+    const isCash = d.type === 'cash';
+    const closeRaw = String(d.closing || '').trim();
+    const closeN = Math.round(Number(closeRaw));
+    if (!isCash && installmentsOn && closeRaw && !(closeN >= 1 && closeN <= 31)) {
+      toast.error('Closing day must be 1 to 31');
       return;
     }
-    const lim = parseFloat(String(newAccLimit || '').replace(/,/g, ''));
-    store.addAccount(newAccName.trim(), newAccType, Number.isFinite(lim) && lim > 0 ? lim : 0);
-    setNewAccName('');
-    setNewAccLimit('');
-    toast.success('Account added');
-  };
-
-  const handleLimitBlur = (acc, rawVal) => {
-    const n = parseFloat(String(rawVal || '').replace(/,/g, '').trim());
-    const val = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
-    if (acc.type === 'cash') {
-      store.updateAccount(acc.name, { limit: val ? cashStartFor(viewData, acc, val) : 0 });
-      toast.success(val ? 'Cash on hand updated' : 'Cash balance tracking removed');
-    } else {
-      store.updateAccount(acc.name, { limit: val });
-      toast.success(val ? 'Monthly limit saved' : 'Monthly limit removed');
+    const closing = closeRaw ? closeN : 0;
+    if (d.mode === 'add') {
+      const err = store.nameError(d.name, allAccounts.map((a) => a.name));
+      if (err) {
+        toast.error(err);
+        return;
+      }
+      const name = store.addAccount(d.name.trim(), d.type, numOrZero(isCash ? d.cash : d.limit));
+      if (!isCash && installmentsOn) {
+        const patch = {};
+        if (numOrZero(d.credit)) patch.creditLimit = numOrZero(d.credit);
+        if (closing) patch.closingDay = closing;
+        if (Object.keys(patch).length) store.updateAccount(name, patch);
+      }
+      toast.success('Account added');
+      setAccSheet(null);
+      return;
     }
+    const acc = allAccounts.find((a) => a.name === d.origName);
+    if (!acc) {
+      setAccSheet(null);
+      return;
+    }
+    const patch = {};
+    if (isCash) {
+      if (String(d.cash).trim() !== String(d.cashInit).trim()) {
+        const val = numOrZero(d.cash);
+        patch.limit = val ? cashStartFor(viewData, acc, val) : 0;
+      }
+    } else {
+      const lim = numOrZero(d.limit);
+      if (lim !== (acc.limit > 0 ? acc.limit : 0)) patch.limit = lim;
+      if (installmentsOn) {
+        const cl = numOrZero(d.credit);
+        if (cl !== (acc.creditLimit || 0)) patch.creditLimit = cl;
+        if (closing !== (acc.closingDay || 0)) patch.closingDay = closing;
+      }
+    }
+    if (Object.keys(patch).length) {
+      store.updateAccount(acc.name, patch);
+      toast.success(`${acc.name} saved`);
+    }
+    setAccSheet(null);
   };
 
   // Real Lock methods
@@ -538,6 +580,7 @@ export default function SettingsView({
     window.location.replace('classic.html' + window.location.hash);
   };
 
+
   const isHome = settingsPage === 'home';
   const trash = state.trash || [];
   const scriptVersion = state.scriptVersion;
@@ -549,91 +592,111 @@ export default function SettingsView({
           try { return new URL(state.cfg?.url || '').host; } catch { return 'Connected'; }
         })();
 
-  const menuRows = isViewer
-    ? [
-        {
-          id: 'appearance',
-          label: 'Appearance & Nav',
-          sub: `${concept} · ${themeMode} · ${navStyle === 'orb' ? 'Side Orb' : 'Center +'} · ${subsStyle === 'arc' ? 'Pass Deck' : '3D Flip'}`,
-          Icon: Palette,
-          color: '#EC4899',
-        },
-        {
-          id: 'privacy',
-          label: 'App Lock',
-          sub: lockMethod === 'bio' ? 'Face ID' : lockMethod === 'pin' ? 'PIN' : 'No lock',
-          Icon: ShieldCheck,
-          color: '#10B981',
-        },
-        {
-          id: 'about',
-          label: 'About & Updates',
-          sub: `v${APP_VERSION}`,
-          Icon: Smartphone,
-          color: '#6366F1',
-        },
-      ]
-    : [
-        {
-          id: 'subscriptions',
-          label: 'Subscriptions',
-          sub: `${subscriptions.filter((s) => !s.paused && !s.ended).length} active · ${subsStyle === 'arc' ? 'Pass Deck' : '3D Flip Stack'}`,
-          badge: subscriptions.length ? `${subscriptions.length}` : null,
-          Icon: CreditCard,
-          color: '#8B5CF6',
-        },
-        {
-          id: 'budget',
-          label: 'Accounts & Budget',
-          sub: `${accounts.length} account${accounts.length === 1 ? '' : 's'}${monthlyBudget > 0 ? ` · ${formatEGP(monthlyBudget)} ${currency}/mo` : ''}`,
-          Icon: Sliders,
-          color: '#3B82F6',
-        },
-        {
-          id: 'appearance',
-          label: 'Appearance & Nav',
-          sub: `${concept} · ${themeMode} · ${navStyle === 'orb' ? 'Side Orb' : 'Center +'}`,
-          Icon: Palette,
-          color: '#EC4899',
-        },
-        {
-          id: 'privacy',
-          label: 'Privacy & Security',
-          sub: `${lockMethod === 'bio' ? 'Face ID' : lockMethod === 'pin' ? 'PIN' : 'No lock'} · ${vaultMode ? 'Encrypted' : 'Not encrypted'}`,
-          Icon: ShieldCheck,
-          color: '#10B981',
-        },
-        ...(isDemo || scriptVersion === undefined || scriptVersion >= 10
-          ? [
-              {
-                id: 'share',
-                label: 'Share View-Only',
-                sub: 'Read-only link for family or accountant',
-                Icon: Share2,
-                color: '#06B6D4',
-              },
-            ]
-          : []),
-        {
-          id: 'trash',
-          label: 'Data, Export & Trash',
-          sub: `Excel (.xlsx), CSV · ${trash.length} deleted`,
-          badge: trash.length > 0 ? `${trash.length}` : null,
-          Icon: Trash2,
-          color: '#F43F5E',
-        },
-        {
-          id: 'about',
-          label: 'About & Updates',
-          sub: `v${APP_VERSION}${!isDemo && scriptVersion ? ` · Script v${scriptVersion}` : ''}`,
-          badge: !isDemo && scriptVersion && scriptVersion < SCRIPT_LATEST ? 'Update' : null,
-          Icon: Smartphone,
-          color: '#6366F1',
-        },
-      ];
+  const relTime = (ts) => {
+    if (!ts) return 'never synced';
+    const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  };
+  const compact = (n) => {
+    const v = Number(n) || 0;
+    if (Math.abs(v) >= 1e6) return `${Math.round(v / 1e5) / 10}m`;
+    if (Math.abs(v) >= 1e4) return `${Math.round(v / 1e3)}k`;
+    if (Math.abs(v) >= 1e3) return `${Math.round(v / 100) / 10}k`;
+    return formatEGP(v);
+  };
+
+  const syncStatus = state.status || 'ready';
+  const syncTone =
+    syncStatus === 'error' ? 'var(--negative)' : syncStatus === 'offline' || syncStatus === 'retrying' || state.queue?.length ? 'var(--warning)' : syncStatus === 'syncing' ? 'var(--accent)' : 'var(--positive)';
+  const syncWord = syncStatus === 'syncing' ? 'Syncing' : state.queue?.length ? `${state.queue.length} pending` : syncStatus === 'synced' ? 'Synced' : syncStatus.charAt(0).toUpperCase() + syncStatus.slice(1);
+
+  const lockLabel = lockMethod === 'bio' ? 'Face ID' : lockMethod === 'pin' ? 'PIN' : 'No lock';
+  const liveAccs = allAccounts.filter((a) => !a.archived);
+  const archivedAccs = allAccounts.filter((a) => a.archived);
+  const cardCount = liveAccs.filter((a) => a.type !== 'cash').length;
+  const cashCount = liveAccs.length - cardCount;
+  const nextSub = stackSubs.filter((s) => !s.paused && !s.noMoreRenewals).sort((a, b) => a.daysLeft - b.daysLeft)[0];
+  const activeSubs = subscriptions.filter((s) => !s.paused && !s.ended).length;
+  const canShare = isDemo || scriptVersion === undefined || scriptVersion >= 10;
+  const scriptOutdated = !isDemo && scriptVersion && scriptVersion < SCRIPT_LATEST;
+  const conceptName = { obsidian: 'Obsidian', kinetic: 'Kinetic', editorial: 'Editorial' }[concept] || concept;
+  const themeName = { light: 'Light', dark: 'Dark', system: 'System' }[themeMode] || themeMode;
+
+  const cardAccName = settingsPage.startsWith('card:') ? settingsPage.slice(5) : null;
+  const cardAcc = cardAccName ? allAccounts.find((a) => a.name === cardAccName) : null;
+  const accColor = (acc) => {
+    const hit = accounts.find((a) => a.name === acc.name);
+    if (hit?.color) return hit.color;
+    return acc.type === 'cash' ? '#10B981' : '#64748B';
+  };
+  const tileBg = (acc) => {
+    const c = accColor(acc);
+    return `linear-gradient(140deg, ${c} 0%, color-mix(in srgb, ${c} 58%, #0B1020) 100%)`;
+  };
+
+  const syncRow = (
+    <Section>
+      <Row
+        icon={isViewer ? Share2 : Cloud}
+        color={isDemo ? '#64748B' : '#0EA5E9'}
+        label={isDemo ? 'Demo data' : isViewer ? 'View-only link' : 'Google Sheet sync'}
+        sub={`${state.error && (syncStatus === 'error' || syncStatus === 'retrying') ? state.error : `${hostLabel} · ${relTime(state.lastSync)}`}`}
+        onClick={() => setSettingsPage('about')}
+        chevron={false}
+        testId="sync-row"
+        right={
+          <span className="flex items-center gap-2 shrink-0">
+            <span
+              className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[12px] font-semibold"
+              style={{ backgroundColor: `color-mix(in srgb, ${syncTone} 14%, transparent)`, color: syncTone }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: syncTone }} />
+              {syncWord}
+            </span>
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label={isViewer ? 'Refresh' : 'Sync now'}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (syncStatus !== 'syncing') onSyncNow?.();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.stopPropagation(); onSyncNow?.(); }
+              }}
+              className="w-8 h-8 rounded-full inline-flex items-center justify-center active:scale-90 transition-transform"
+              style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
+            >
+              <RefreshCw size={15} className={syncStatus === 'syncing' ? 'animate-spin' : ''} />
+            </span>
+          </span>
+        }
+      />
+    </Section>
+  );
+
+  const openAddSheet = () =>
+    setAccSheet({ mode: 'add', type: 'card', name: '', limit: '', credit: '', closing: '', cash: '' });
+  const openEditSheet = (acc) => {
+    const cashNow = acc.type === 'cash' ? cashLeft(viewData, acc) : null;
+    setAccSheet({
+      mode: 'edit',
+      origName: acc.name,
+      type: acc.type === 'cash' ? 'cash' : 'card',
+      name: acc.name,
+      limit: acc.limit > 0 && acc.type !== 'cash' ? String(acc.limit) : '',
+      credit: acc.creditLimit > 0 ? String(acc.creditLimit) : '',
+      closing: acc.closingDay ? String(acc.closingDay) : '',
+      cash: cashNow !== null ? String(cashNow) : '',
+      cashInit: cashNow !== null ? String(cashNow) : '',
+    });
+  };
 
   return (
-    <div className="px-4 pt-1 pb-28">
+    <div className="px-4 pt-1" style={{ paddingBottom: 'calc(140px + var(--safe-b))' }}>
       <input
         ref={fileInputRef}
         type="file"
@@ -656,157 +719,415 @@ export default function SettingsView({
         >
           {/* SETTINGS HOME */}
           {settingsPage === 'home' && (
-            <div className="space-y-3.5">
-              {/* Sync Card */}
-              <div className="surface-card p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Sync
-                  </div>
-                  <span
-                    className="px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5"
-                    style={{
-                      backgroundColor: state.status === 'syncing' ? 'var(--accent-soft)' : 'rgba(16, 185, 129, 0.14)',
-                      color: state.status === 'syncing' ? 'var(--accent)' : '#10B981',
-                    }}
-                  >
-                    {state.status || 'ready'}
-                  </span>
-                </div>
+            <div className="space-y-6" data-testid="settings-home">
+              {syncRow}
 
-                <div className="space-y-1 text-[12px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: 'var(--text-secondary)' }}>Source</span>
-                    <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                      {hostLabel}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: 'var(--text-secondary)' }}>Last synced</span>
-                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {state.lastSync
-                        ? new Date(state.lastSync).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-                        : 'Never'}
-                    </span>
-                  </div>
-                  {state.queue?.length > 0 && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--text-secondary)' }}>Waiting to upload</span>
-                      <span className="font-bold" style={{ color: 'var(--warning)' }}>
-                        {state.queue.length}
-                      </span>
-                    </div>
-                  )}
-                </div>
+              {isViewer ? (
+                <>
+                  <Section title="App">
+                    <Row icon={Palette} color="#EC4899" label="Appearance" sub={`${conceptName} · ${themeName} · ${navStyle === 'orb' ? 'Side Orb' : 'Center +'} · ${subsStyle === 'arc' ? 'Pass Deck' : '3D Flip'}`} onClick={() => setSettingsPage('appearance')} />
+                    <Row icon={ShieldCheck} color="#10B981" label="App lock" sub={lockLabel} onClick={() => setSettingsPage('privacy')} />
+                  </Section>
+                  <Section title="About">
+                    <Row icon={Smartphone} color="#6366F1" label="About & updates" sub={`v${APP_VERSION}`} onClick={() => setSettingsPage('about')} />
+                  </Section>
+                </>
+              ) : (
+                <>
+                  <Section title="Money">
+                    <Row
+                      icon={Wallet}
+                      color="#6366F1"
+                      label="Wallets & cards"
+                      sub={`${cardCount} card${cardCount === 1 ? '' : 's'} · ${cashCount} cash${archivedAccs.length ? ` · ${archivedAccs.length} archived` : ''}`}
+                      onClick={() => setSettingsPage('wallets')}
+                      testId="row-wallets"
+                    />
+                    <Row
+                      icon={Gauge}
+                      color="#0EA5E9"
+                      label="Budget & rules"
+                      sub={`${monthlyBudget > 0 ? `${formatEGP(monthlyBudget)} ${currency}/mo` : 'No monthly cap'}${installmentsOn ? ` · installments ≥ ${formatEGP(instThreshold)}` : ''}`}
+                      onClick={() => setSettingsPage('budget')}
+                    />
+                    <Row
+                      icon={Repeat}
+                      color="#8B5CF6"
+                      label="Subscriptions"
+                      sub={`${activeSubs} active${nextSub ? ` · next: ${nextSub.name}` : ''}`}
+                      value={subscriptions.length ? String(subscriptions.length) : null}
+                      onClick={() => setSettingsPage('subscriptions')}
+                    />
+                  </Section>
 
-                {state.error && (state.status === 'error' || state.status === 'retrying') && (
-                  <div className="text-[11px] text-rose-500">{state.error}</div>
-                )}
+                  <Section title="App">
+                    <Row icon={Palette} color="#EC4899" label="Appearance" sub={`${conceptName} · ${themeName} · ${navStyle === 'orb' ? 'Side Orb' : 'Center +'}`} onClick={() => setSettingsPage('appearance')} />
+                    <Row icon={ShieldCheck} color="#10B981" label="Privacy & security" sub={`${lockLabel} · ${vaultMode ? 'Encrypted' : 'Not encrypted'}`} onClick={() => setSettingsPage('privacy')} />
+                  </Section>
 
-                <button
-                  type="button"
-                  onClick={onSyncNow}
-                  disabled={state.status === 'syncing'}
-                  className="w-full py-2 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-70"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <RefreshCw size={13} className={state.status === 'syncing' ? 'animate-spin' : ''} />
-                  <span>{state.status === 'syncing' ? 'Syncing…' : isViewer ? 'Refresh' : 'Sync now'}</span>
-                </button>
-              </div>
+                  <Section title="Data & sharing">
+                    {canShare && (
+                      <Row
+                        icon={Share2}
+                        color="#06B6D4"
+                        label="Share view-only"
+                        sub={viewersList?.length ? `${viewersList.length} ${viewersList.length === 1 ? 'person has' : 'people have'} a link` : 'Read-only link for family or accountant'}
+                        onClick={() => setSettingsPage('share')}
+                      />
+                    )}
+                    <Row icon={FileSpreadsheet} color="#22A06B" label="Export & import" sub="Excel (.xlsx) and CSV" onClick={() => setSettingsPage('data')} />
+                    <Row
+                      icon={Trash2}
+                      color="#F43F5E"
+                      label="Recently deleted"
+                      sub={trash.length ? `${trash.length} item${trash.length === 1 ? '' : 's'} · kept for 60 days` : 'Empty · items are kept for 60 days'}
+                      badge={trash.length ? String(trash.length) : null}
+                      onClick={() => setSettingsPage('trash')}
+                    />
+                  </Section>
 
-              <div className="surface-card overflow-hidden divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {menuRows.map((row) => {
-                  const Icon = row.Icon;
-                  return (
-                    <button
-                      key={row.id}
-                      type="button"
-                      onClick={() => setSettingsPage(row.id)}
-                      className="w-full px-3.5 py-3 flex items-center gap-3 text-left active:opacity-80 transition-opacity"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: `${row.color}20`, color: row.color }}
-                      >
-                        <Icon size={17} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                          {row.label}
-                        </div>
-                        <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                          {row.sub}
-                        </div>
-                      </div>
-                      {row.badge && (
-                        <span
-                          className="px-2 py-0.5 rounded-full text-[11px] font-bold"
-                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                        >
-                          {row.badge}
-                        </span>
-                      )}
-                      <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} />
-                    </button>
-                  );
-                })}
-              </div>
+                  <Section title="About">
+                    <Row
+                      icon={Smartphone}
+                      color="#64748B"
+                      label="About & updates"
+                      sub={`App v${APP_VERSION}${!isDemo && scriptVersion ? ` · Script v${scriptVersion}` : ''}`}
+                      badge={scriptOutdated ? 'Update' : null}
+                      onClick={() => setSettingsPage('about')}
+                    />
+                  </Section>
+                </>
+              )}
             </div>
           )}
 
-          {/* SUB-PAGE 1: SUBSCRIPTIONS */}
-          {settingsPage === 'subscriptions' && (
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-[18px] font-bold">Subscriptions Wallet</h2>
-                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    {subsStyle === 'arc' ? 'Tap a pass to inspect · Pull stack to fan' : 'Tap any card to flip 3D'}
-                  </p>
-                </div>
-                {!isViewer && (
-                  <button
-                    type="button"
-                    onClick={() => (showSubForm ? closeSubForm() : openNewSubForm())}
-                    aria-expanded={showSubForm}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[12px] font-bold shrink-0"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    <Plus size={14} />
-                    <span>Add Sub</span>
-                  </button>
-                )}
-              </div>
+          {/* WALLETS & CARDS */}
+          {settingsPage === 'wallets' && (
+            <div className="space-y-4" data-testid="wallets-page">
+              <PageHeader
+                title="Wallets & cards"
+                subtitle={isViewer ? null : 'Tap a card for its statement and plans.'}
+                action={!isViewer && <HeaderAction icon={Plus} onClick={openAddSheet}>Add</HeaderAction>}
+              />
 
-              <SlidingHighlight
-                activeKey={subsStyle}
-                onSelect={setSubsStyle}
-                className="grid grid-cols-2 p-1 rounded-xl border"
-                style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                pillClassName="rounded-[7px]"
-                pillStyle={{ backgroundColor: 'var(--accent)' }}
-              >
-                {[
+              {liveAccs.map((acc) => {
+                const isCash = acc.type === 'cash';
+                const isMain = allAccounts[0]?.name === acc.name;
+                const spent = scopedMonth(viewData, util.currentKey(), acc.name).spent;
+                const cashNow = isCash ? cashLeft(viewData, acc) : null;
+                const pct = acc.limit > 0 ? Math.min(100, Math.round((spent / acc.limit) * 100)) : 0;
+                const toDetail = !isCash && installmentsOn;
+                const onTile = toDetail ? () => setSettingsPage(`card:${acc.name}`) : !isViewer ? () => openEditSheet(acc) : undefined;
+                const stats = isCash
+                  ? []
+                  : [
+                      { k: 'Budget', v: acc.limit > 0 ? compact(acc.limit) : '—' },
+                      ...(installmentsOn
+                        ? [
+                            { k: 'Credit', v: acc.creditLimit > 0 ? compact(acc.creditLimit) : '—' },
+                            { k: 'Closes', v: acc.closingDay ? ordinal(acc.closingDay) : 'Month end' },
+                          ]
+                        : [{ k: 'This month', v: compact(spent) }]),
+                    ];
+                return (
+                  <div
+                    key={acc.name}
+                    role={onTile ? 'button' : undefined}
+                    tabIndex={onTile ? 0 : undefined}
+                    onClick={onTile}
+                    onKeyDown={(e) => { if (onTile && e.key === 'Enter') onTile(); }}
+                    className={`wallet-tile ${onTile ? 'cursor-pointer active:scale-[0.99] transition-transform' : ''}`}
+                    style={{ background: tileBg(acc) }}
+                    data-testid="wallet-tile"
+                  >
+                    <div className="relative z-[1]">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] opacity-75 inline-flex items-center gap-1.5">
+                            {isCash ? <Banknote size={12} /> : <CreditCard size={12} />}
+                            {isCash ? 'Cash' : 'Credit card'}
+                            {isMain ? ' · Main' : ''}
+                          </div>
+                          <div className="text-[20px] font-bold leading-tight mt-0.5 truncate">{acc.name}</div>
+                        </div>
+                        {!isViewer && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); openEditSheet(acc); }}
+                            className="shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[12px] font-semibold active:scale-95 transition-transform"
+                            style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
+                            aria-label={`Edit ${acc.name}`}
+                          >
+                            <Pencil size={12} /> Edit
+                          </button>
+                        )}
+                      </div>
+
+                      {isCash ? (
+                        <div className="mt-4">
+                          <div className="text-[12px] opacity-75">On hand</div>
+                          {cashNow !== null ? (
+                            <div className="text-[28px] font-bold tabular-nums leading-tight">
+                              <Priv on={privacyBlur}>{formatAmt(cashNow)}</Priv> <span className="text-[14px] font-semibold opacity-80">{currency}</span>
+                            </div>
+                          ) : (
+                            <div className="text-[13px] mt-0.5 opacity-90">Not tracked · {isViewer ? 'no balance set' : 'tap Edit to set the cash you hold'}</div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="mt-4 flex items-baseline justify-between text-[12.5px] tabular-nums">
+                            <span className="opacity-90">
+                              <Priv on={privacyBlur}>{formatAmt(spent)}</Priv>
+                              {acc.limit > 0 ? <> of <Priv on={privacyBlur}>{formatEGP(acc.limit)}</Priv></> : ''} this month
+                            </span>
+                            {acc.limit > 0 && (
+                              <span className="font-semibold">
+                                <Priv on={privacyBlur}>{formatEGP(Math.max(0, acc.limit - spent))}</Priv> left
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'rgba(255,255,255,0.22)' }}>
+                            <div className="h-full rounded-full" style={{ width: `${acc.limit > 0 ? pct : 0}%`, backgroundColor: pct >= 100 ? '#FDA4AF' : '#fff' }} />
+                          </div>
+                          <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
+                            {stats.map((s) => (
+                              <div key={s.k} className="wallet-stat">
+                                <div className="text-[10.5px] uppercase tracking-[0.06em] opacity-75">{s.k}</div>
+                                <div className="text-[14px] font-bold tabular-nums truncate">
+                                  {s.k === 'Closes' ? s.v : <Priv on={privacyBlur}>{s.v}</Priv>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {toDetail && (
+                            <div className="mt-3 flex items-center justify-end gap-0.5 text-[12px] font-semibold opacity-85">
+                              Statement & plans <ChevronRight size={14} />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {archivedAccs.length > 0 && (
+                <Section title="Archived" footer="Archived accounts are hidden from Home and the entry sheet. Their entries stay.">
+                  {archivedAccs.map((acc) => (
+                    <Row
+                      key={acc.name}
+                      icon={acc.type === 'cash' ? Banknote : CreditCard}
+                      color="#94A3B8"
+                      label={acc.name}
+                      sub={acc.type === 'cash' ? 'Cash · archived' : 'Card · archived'}
+                      onClick={!isViewer ? () => openEditSheet(acc) : undefined}
+                      right={
+                        !isViewer && (
+                          <TextButton
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              store.updateAccount(acc.name, { archived: false });
+                              toast.success(`${acc.name} restored`);
+                            }}
+                          >
+                            Restore
+                          </TextButton>
+                        )
+                      }
+                      chevron={false}
+                    />
+                  ))}
+                </Section>
+              )}
+
+              {!installmentsOn && !isViewer && (
+                <p className="px-4 text-[12px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                  Statement closing days, credit limits and installment plans need the sheet script v13. Update it from About, then sync.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* CARD DETAIL */}
+          {cardAccName && (
+            <div className="space-y-4" data-testid="card-detail">
+              <PageHeader
+                title={cardAccName}
+                subtitle={
+                  cardAcc
+                    ? `Credit card · ${cardAcc.closingDay ? `statement closes on the ${ordinal(cardAcc.closingDay)}` : 'calendar-month statement'}${cardAcc.archived ? ' · archived' : ''}`
+                    : 'This account no longer exists.'
+                }
+                action={cardAcc && !isViewer && <HeaderAction icon={Pencil} onClick={() => openEditSheet(cardAcc)}>Edit</HeaderAction>}
+              />
+              {cardAcc && installmentsOn && (
+                <>
+                  <StatementCard view={viewData} account={cardAcc} currency={currency} privacyBlur={privacyBlur} />
+                  {(viewData.plans || []).some((p) => p.account === cardAcc.name) ? (
+                    <PlansCard view={viewData} account={cardAcc.name} currency={currency} privacyBlur={privacyBlur} onOpen={onOpenPlan} />
+                  ) : (
+                    <Section title="Installment plans" footer={`Card purchases of ${formatEGP(instThreshold)} ${currency} or more show “Convert to installments” in Activity.`}>
+                      <Row icon={CalendarDays} color="#94A3B8" label="No plans on this card" sub="Converted purchases appear here" />
+                    </Section>
+                  )}
+                </>
+              )}
+              {cardAcc && !installmentsOn && (
+                <p className="px-4 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                  Statements and installment plans need the sheet script v13. Update it from About, then sync.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* BUDGET & RULES */}
+          {settingsPage === 'budget' && (
+            <div className="space-y-6">
+              <PageHeader title="Budget & rules" />
+
+              <Section title="Monthly budget" footer="An overall cap across all wallets. Each card's own budget is set in Wallets & cards.">
+                <Row
+                  label="Monthly budget"
+                  sub={monthlyBudget > 0 ? 'Shown on Home and in Insights' : 'Off · Home uses the card budgets'}
+                  right={
+                    <Toggle
+                      label="Monthly budget"
+                      checked={monthlyBudget > 0}
+                      onChange={(on) => {
+                        if (on) setMonthlyBudget(lastBudgetRef.current || 20000);
+                        else {
+                          lastBudgetRef.current = monthlyBudget;
+                          setMonthlyBudget(0);
+                        }
+                      }}
+                    />
+                  }
+                />
+                {monthlyBudget > 0 && (
+                  <Block>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[26px] font-bold tabular-nums tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                        <NumberFlow value={monthlyBudget} format={{ maximumFractionDigits: 0 }} />{' '}
+                        <span className="text-[14px] font-semibold" style={{ color: 'var(--text-muted)' }}>{currency}</span>
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        aria-label="Monthly budget amount"
+                        value={monthlyBudget || ''}
+                        onChange={(e) => setMonthlyBudget(Math.max(0, Number(e.target.value) || 0))}
+                        className="set-input"
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="60000"
+                      step="500"
+                      aria-label="Monthly budget slider"
+                      value={Math.min(60000, monthlyBudget)}
+                      onChange={(e) => setMonthlyBudget(Number(e.target.value))}
+                      className="set-range"
+                    />
+                    <div className="flex justify-between text-[11px] tabular-nums -mt-1" style={{ color: 'var(--text-muted)' }}>
+                      <span>0</span>
+                      <span>60,000</span>
+                    </div>
+                  </Block>
+                )}
+              </Section>
+
+              <Section title="Format">
+                <FieldRow label="Currency symbol" sub="Shown after every amount" htmlFor="set-currency">
+                  <input
+                    id="set-currency"
+                    type="text"
+                    maxLength={4}
+                    placeholder="EGP"
+                    value={state.settings?.currency ?? ''}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="set-input"
+                    style={{ width: 88 }}
+                  />
+                </FieldRow>
+              </Section>
+
+              <Section title="Smart rules">
+                {installmentsOn && (
+                  <FieldRow label="Suggest installments from" sub="Card purchases at or above this show “Convert”" htmlFor="inst-threshold">
+                    <input
+                      id="inst-threshold"
+                      key={`thr-${instThreshold}`}
+                      type="number"
+                      inputMode="decimal"
+                      defaultValue={instThreshold}
+                      onBlur={(e) => {
+                        const n = Math.round(Number(e.target.value) * 100) / 100;
+                        if (n > 0 && n !== instThreshold) {
+                          setInstThreshold?.(n);
+                          toast.success('Saved');
+                        }
+                      }}
+                      className="set-input"
+                      style={{ width: 104 }}
+                    />
+                  </FieldRow>
+                )}
+                <Block
+                  label="Fuel cutoff"
+                  sub={<>Fuel of <NumberFlow value={fuelCutoff} format={{ maximumFractionDigits: 0 }} /> {currency} or more is noted as Haval, less as Verna</>}
+                >
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min="200"
+                      max="1500"
+                      step="25"
+                      aria-label="Fuel cutoff"
+                      value={fuelCutoff}
+                      onChange={(e) => setFuelCutoff(Number(e.target.value))}
+                      className="set-range flex-1"
+                    />
+                    <span className="text-[14px] font-semibold tabular-nums w-[72px] text-right" style={{ color: 'var(--text-primary)' }}>
+                      <NumberFlow value={fuelCutoff} format={{ maximumFractionDigits: 0 }} /> <span className="text-[12px] font-medium" style={{ color: 'var(--text-muted)' }}>{currency}</span>
+                    </span>
+                  </div>
+                </Block>
+                {!isViewer && (
+                  <Row
+                    label="Save purchase location"
+                    sub="Attach GPS to new manual entries"
+                    right={<Toggle label="Toggle Location Capture" checked={locCapture} onChange={setLocCapture} />}
+                  />
+                )}
+              </Section>
+            </div>
+          )}
+
+          {/* SUBSCRIPTIONS */}
+          {settingsPage === 'subscriptions' && (
+            <div className="space-y-4">
+              <PageHeader
+                title="Subscriptions"
+                subtitle={subsStyle === 'arc' ? 'Tap a pass to inspect · pull the stack to fan' : 'Tap any card to flip it'}
+                action={
+                  !isViewer && (
+                    <HeaderAction icon={showSubForm ? X : Plus} onClick={() => (showSubForm ? closeSubForm() : openNewSubForm())} aria-expanded={showSubForm}>
+                      {showSubForm ? 'Close' : 'Add'}
+                    </HeaderAction>
+                  )
+                }
+              />
+
+              <Segmented
+                value={subsStyle}
+                onChange={setSubsStyle}
+                options={[
                   { id: 'flip', label: '3D Flip' },
                   { id: 'arc', label: 'Pass Deck' },
-                ].map((mode) => {
-                  const active = subsStyle === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      data-hl={mode.id}
-                      onClick={() => setSubsStyle(mode.id)}
-                      className="relative py-1.5 text-[11px] font-semibold rounded-[7px] z-10 transition-colors"
-                      style={{ color: active ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                    >
-                      {mode.label}
-                    </button>
-                  );
-                })}
-              </SlidingHighlight>
+                ]}
+              />
 
               <AnimatePresence>
                 {showSubForm && !isViewer && (
@@ -815,7 +1136,7 @@ export default function SettingsView({
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    className="surface-card p-3.5 overflow-hidden"
+                    className="surface-card p-4 overflow-hidden"
                   >
                     <SubForm
                       key={subPreset?.name || 'new'}
@@ -834,21 +1155,19 @@ export default function SettingsView({
               </AnimatePresence>
 
               {upcoming14.length > 0 && (
-                <div className="surface-card p-3">
-                  <div className="text-[11px] font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--text-secondary)' }}>
-                    Next 14 Days ({upcoming14.length})
-                  </div>
-                  <div className="flex gap-2 overflow-x-auto no-scrollbar">
+                <div>
+                  <div className="set-label px-4 mb-1.5">Next 14 days · {upcoming14.length}</div>
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4">
                     {upcoming14.map((s) => (
                       <button
                         key={s.id}
                         type="button"
                         onClick={() => setFocusedSubId(s.id)}
-                        className="px-3 py-2 rounded-xl border shrink-0 text-left"
-                        style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
+                        className="surface-card px-3.5 py-2.5 shrink-0 text-left"
+                        style={{ borderRadius: 14 }}
                       >
-                        <div className="text-[12px] font-bold">{s.name}</div>
-                        <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>{s.name}</div>
+                        <div className="text-[12px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                           {s.daysLeft < 0 ? `${-s.daysLeft} day${s.daysLeft === -1 ? '' : 's'} late` : s.daysLeft === 0 ? 'Today' : s.daysLeft === 1 ? 'Tomorrow' : `in ${s.daysLeft} days`} · {formatAmt(s.amount)} {currency}
                         </div>
                       </button>
@@ -859,18 +1178,15 @@ export default function SettingsView({
 
               {sleepyAnnualSavings > 0 && (
                 <div
-                  className="p-3 rounded-2xl border flex items-center gap-2.5"
-                  style={{
-                    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                    borderColor: 'rgba(245, 158, 11, 0.35)',
-                  }}
+                  className="px-4 py-3 rounded-2xl border flex items-center gap-3"
+                  style={{ backgroundColor: 'rgba(245, 158, 11, 0.1)', borderColor: 'rgba(245, 158, 11, 0.3)' }}
                 >
-                  <span className="text-[18px]">💤</span>
-                  <div className="text-[12px]">
+                  <span className="text-[20px]">💤</span>
+                  <div className="text-[13px]">
                     <strong style={{ color: 'var(--text-primary)' }}>
                       Save <NumberFlow value={sleepyAnnualSavings} format={{ maximumFractionDigits: 0 }} /> {currency}/year
                     </strong>
-                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                       from subscriptions rated Sleepy — tap a card to review
                     </div>
                   </div>
@@ -878,10 +1194,10 @@ export default function SettingsView({
               )}
 
               {stackSubs.length === 0 ? (
-                <div className="surface-card p-8 text-center">
-                  <div className="text-[14px] font-bold">No subscriptions yet</div>
-                  <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
-                    Tap + Add Sub above to add Netflix, Spotify, iCloud, or gym plans.
+                <div className="surface-card px-6 py-8 text-center">
+                  <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>No subscriptions yet</div>
+                  <div className="text-[13px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                    Tap Add to track Netflix, Spotify, iCloud or a gym plan.
                   </div>
                 </div>
               ) : subsStyle === 'arc' ? (
@@ -919,34 +1235,30 @@ export default function SettingsView({
                 />
               )}
 
-              {/* Spotted recurring charges */}
               {(spottedSubs.length > 0 || spotted.hidden.length > 0) && !isViewer && (
-                <div className="surface-card p-3.5 space-y-2">
-                  {spottedSubs.length > 0 && (
-                    <div className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                      Spotted in your entries
-                    </div>
-                  )}
+                <Section
+                  title="Spotted in your entries"
+                  footer={
+                    spotted.hidden.length > 0 && (
+                      <>
+                        {spotted.hidden.length} hidden suggestion{spotted.hidden.length === 1 ? '' : 's'} ·{' '}
+                        <button type="button" className="font-semibold" style={{ color: 'var(--accent)' }} aria-expanded={showHiddenSugg} onClick={() => setShowHiddenSugg((v) => !v)}>
+                          {showHiddenSugg ? 'Hide' : 'Show'}
+                        </button>
+                      </>
+                    )
+                  }
+                >
                   {spottedSubs.map((sp) => (
-                    <div key={sp.key} className="flex items-center justify-between gap-2 text-[12px]">
-                      <SubLogo sub={{ name: sp.name }} size={28} inner={15} radius={8} />
+                    <div key={sp.key} className="set-row">
+                      <SubLogo sub={{ name: sp.name }} size={30} inner={16} radius={8} />
                       <div className="min-w-0 flex-1">
-                        <div className="font-semibold truncate">{sp.name}</div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        <div className="text-[15px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>{sp.name}</div>
+                        <div className="text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
                           {formatAmt(sp.last.amount)} {currency} · {sp.months.size} month{sp.months.size === 1 ? '' : 's'}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => ignoreSuggestion(sp.key)}
-                        className="px-2 py-1 rounded-full text-[11px] font-semibold"
-                        style={{ color: 'var(--text-muted)' }}
-                        aria-label={`Don't suggest ${sp.name} again`}
-                      >
-                        Don’t suggest
-                      </button>
-                      <button
-                        type="button"
+                      <TextButton
                         onClick={() =>
                           openNewSubForm({
                             name: sp.name,
@@ -956,80 +1268,53 @@ export default function SettingsView({
                             account: sp.last.account,
                           })
                         }
-                        aria-label={`Add ${sp.name} as a subscription`}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-bold border"
-                        style={{
-                          backgroundColor: 'var(--accent-soft)',
-                          borderColor: 'var(--accent)',
-                          color: 'var(--accent)',
-                        }}
                       >
                         Add
+                      </TextButton>
+                      <button
+                        type="button"
+                        onClick={() => ignoreSuggestion(sp.key)}
+                        className="w-8 h-8 -mr-1.5 rounded-full inline-flex items-center justify-center shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label={`Don't suggest ${sp.name} again`}
+                      >
+                        <X size={16} />
                       </button>
                     </div>
                   ))}
-                  {spotted.hidden.length > 0 && (
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Hidden suggestions ({spotted.hidden.length}) ·{' '}
-                      <button type="button" className="underline font-semibold" aria-expanded={showHiddenSugg} onClick={() => setShowHiddenSugg((v) => !v)}>
-                        {showHiddenSugg ? 'Hide' : 'Show'}
-                      </button>
-                      {showHiddenSugg && (
-                        <div className="mt-1.5 space-y-1">
-                          {spotted.hidden.map((sp) => (
-                            <div key={sp.key} className="flex items-center justify-between gap-2">
-                              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>{sp.name}</span>
-                              <button type="button" className="font-bold" style={{ color: 'var(--accent)' }} onClick={() => unignoreSuggestion(sp.key)}>
-                                Suggest again
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                  {showHiddenSugg &&
+                    spotted.hidden.map((sp) => (
+                      <Row
+                        key={sp.key}
+                        label={sp.name}
+                        sub="Hidden"
+                        right={<TextButton onClick={() => unignoreSuggestion(sp.key)}>Suggest again</TextButton>}
+                      />
+                    ))}
+                  {spottedSubs.length === 0 && !showHiddenSugg && <Row label="Nothing new spotted" sub="Recurring purchases show up here" />}
+                </Section>
               )}
 
-              {/* Ended: cancelled at the end of their period, and that day has passed */}
               {endedSubs.length > 0 && (
-                <details className="surface-card p-3.5">
-                  <summary className="text-[12px] font-bold cursor-pointer" style={{ color: 'var(--text-primary)' }}>
-                    Ended ({endedSubs.length})
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {endedSubs.map((s) => (
-                      <div key={s.id} className="flex items-center gap-2 text-[12px]">
-                        <SubLogo sub={s} size={28} inner={15} radius={8} />
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold truncate">{s.name}</div>
-                          <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                            Ended {fmtDate(s.ends)} · {formatAmt(s.amount)} {currency}{s.yearly ? '/yr' : '/mo'}
-                          </div>
+                <Section title={`Ended & cancelled · ${endedSubs.length}`}>
+                  {endedSubs.map((s) => (
+                    <div key={s.id} className="set-row">
+                      <SubLogo sub={s} size={30} inner={16} radius={8} />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[15px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>{s.name}</div>
+                        <div className="text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+                          Ended {fmtDate(s.ends)} · {formatAmt(s.amount)} {currency}{s.yearly ? '/yr' : '/mo'}
                         </div>
-                        {!isViewer && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => patchSub(s, { ends: '' }, `${s.name} restored`)}
-                              className="px-2.5 py-1 rounded-full text-[11px] font-bold border"
-                              style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
-                            >
-                              Restore
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteSubscription?.(s.id)}
-                              className="px-2.5 py-1 rounded-full text-[11px] font-bold text-rose-500"
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
                       </div>
-                    ))}
-                  </div>
-                </details>
+                      {!isViewer && (
+                        <>
+                          <TextButton onClick={() => patchSub(s, { ends: '' }, `${s.name} restored`)}>Restore</TextButton>
+                          <TextButton danger onClick={() => onDeleteSubscription?.(s.id)}>Delete</TextButton>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </Section>
               )}
 
               <CancelSheet
@@ -1050,705 +1335,168 @@ export default function SettingsView({
             </div>
           )}
 
-          {/* SUB-PAGE 2: ACCOUNTS & BUDGET */}
-          {settingsPage === 'budget' && (
-            <div className="space-y-3.5">
-              <h2 className="font-display text-[18px] font-bold">Accounts & Budget</h2>
-
-              {installmentsOn ? (
-                <PlansCard view={viewData} currency={currency} privacyBlur={privacyBlur} onOpen={onOpenPlan} />
-              ) : (
-                !isViewer && (
-                  <p className="text-[11px] px-1" style={{ color: 'var(--text-muted)' }}>
-                    Credit-card installment plans and statement closing days need the sheet script v13. Update it from About, then sync.
-                  </p>
-                )
-              )}
-
-              {/* Real Accounts Management */}
-              <div className="surface-card p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-bold">Accounts ({allAccounts.length})</span>
-                </div>
-
-                {allAccounts.map((acc, i) => {
-                  const isCashAcc = acc.type === 'cash';
-                  const cashNow = isCashAcc ? cashLeft(viewData, acc) : null;
-                  const initVal = isCashAcc ? (cashNow !== null ? String(cashNow) : '') : acc.limit > 0 ? String(acc.limit) : '';
-                  return (
-                    <div
-                      key={acc.name}
-                      className={`p-2.5 rounded-xl border space-y-2 ${acc.archived ? 'opacity-60' : ''}`}
-                      style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: isCashAcc ? '#10B981' : '#6366F1' }} />
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-bold truncate">{acc.name}</div>
-                            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                              {isCashAcc ? 'Cash' : 'Card'}
-                              {i === 0 ? ' · main' : ''}
-                              {acc.archived ? ' · archived' : ''}
-                            </div>
-                          </div>
-                        </div>
-
-                        <input
-                          key={`${acc.name}-${initVal}`}
-                          type="number"
-                          inputMode="decimal"
-                          defaultValue={initVal}
-                          placeholder={isCashAcc ? 'Cash on hand' : 'Monthly limit'}
-                          onBlur={(e) => {
-                            if (e.target.value !== initVal) handleLimitBlur(acc, e.target.value);
-                          }}
-                          className="w-32 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
-                          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                        />
-                      </div>
-
-                      {!isCashAcc && installmentsOn && (
-                        <div className="flex items-center justify-between gap-2">
-                          <label htmlFor={`cd-${i}`} className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                            Statement closes on day
-                            <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                              {acc.closingDay ? `Cycle ends on the ${ordinal(acc.closingDay)}` : 'Empty = calendar month'}
-                            </span>
-                          </label>
-                          <input
-                            id={`cd-${i}`}
-                            key={`cd-${acc.name}-${acc.closingDay || ''}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="1"
-                            max="31"
-                            defaultValue={acc.closingDay || ''}
-                            placeholder="1–31"
-                            disabled={isViewer}
-                            onBlur={(e) => {
-                              const raw = e.target.value.trim();
-                              const n = Math.round(Number(raw));
-                              if (raw && !(n >= 1 && n <= 31)) {
-                                toast.error('Closing day must be 1 to 31');
-                                e.target.value = acc.closingDay || '';
-                                return;
-                              }
-                              const next = raw ? n : 0;
-                              if (next === (acc.closingDay || 0)) return;
-                              store.updateAccount(acc.name, { closingDay: next });
-                              toast.success(next ? `Statement closes on the ${ordinal(next)}` : 'Statement follows the calendar month');
-                            }}
-                            className="w-20 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
-                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                          />
-                        </div>
-                      )}
-
-                      {!isCashAcc && installmentsOn && (
-                        <div className="flex items-center justify-between gap-2">
-                          <label htmlFor={`cl-${i}`} className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                            Credit limit (bank)
-                            <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>Optional · not the monthly budget</span>
-                          </label>
-                          <input
-                            id={`cl-${i}`}
-                            key={`cl-${acc.name}-${acc.creditLimit || ''}`}
-                            type="number"
-                            inputMode="decimal"
-                            defaultValue={acc.creditLimit || ''}
-                            placeholder="Credit limit"
-                            disabled={isViewer}
-                            onBlur={(e) => {
-                              const n = Math.round(Number(String(e.target.value).replace(/,/g, '')) * 100) / 100;
-                              const next = Number.isFinite(n) && n > 0 ? n : 0;
-                              if (next === (acc.creditLimit || 0)) return;
-                              store.updateAccount(acc.name, { creditLimit: next });
-                              toast.success(next ? 'Credit limit saved' : 'Credit limit removed');
-                            }}
-                            className="w-32 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
-                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                          />
-                        </div>
-                      )}
-
-                      {!isCashAcc && installmentsOn && !acc.archived && (
-                        <StatementCard view={viewData} account={acc} currency={currency} privacyBlur={privacyBlur} />
-                      )}
-
-                      {i > 0 && (
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => store.updateAccount(acc.name, { archived: !acc.archived })}
-                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold border"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            {acc.archived ? 'Restore' : 'Archive'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteAccState({
-                                name: acc.name,
-                                mode: 'keep',
-                                to: allAccounts[0]?.name || '',
-                              })
-                            }
-                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-rose-500 border border-rose-500/30"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {installmentsOn && (
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <label htmlFor="inst-threshold" className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Suggest installments from
-                      <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>Card purchases at or above this show &ldquo;Convert to installments&rdquo;</span>
-                    </label>
-                    <input
-                      id="inst-threshold"
-                      key={`thr-${instThreshold}`}
-                      type="number"
-                      inputMode="decimal"
-                      defaultValue={instThreshold}
-                      onBlur={(e) => {
-                        const n = Math.round(Number(e.target.value) * 100) / 100;
-                        if (n > 0 && n !== instThreshold) {
-                          setInstThreshold?.(n);
-                          toast.success('Saved');
-                        }
-                      }}
-                      className="w-28 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
-                      style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                    />
-                  </div>
-                )}
-
-                <form onSubmit={handleAddAccount} className="pt-2 space-y-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                    Add Account
-                  </div>
-                  <SlidingHighlight
-                    activeKey={newAccType}
-                    onSelect={setNewAccType}
-                    className="grid grid-cols-2 p-1 rounded-xl border"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                    pillClassName="rounded-[7px]"
-                    pillStyle={{ backgroundColor: 'var(--accent)' }}
-                  >
-                    {[
-                      { id: 'card', label: 'Card' },
-                      { id: 'cash', label: 'Cash' },
-                    ].map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        data-hl={t.id}
-                        onClick={() => setNewAccType(t.id)}
-                        className="relative py-1.5 text-[11px] font-semibold rounded-[7px] z-10 transition-colors"
-                        style={{ color: newAccType === t.id ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </SlidingHighlight>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      maxLength={30}
-                      placeholder="Account name"
-                      value={newAccName}
-                      onChange={(e) => setNewAccName(e.target.value)}
-                      className="px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                      style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                    />
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      placeholder={newAccType === 'cash' ? 'Cash on hand' : 'Monthly limit'}
-                      value={newAccLimit}
-                      onChange={(e) => setNewAccLimit(e.target.value)}
-                      className="px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                      style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    <Plus size={14} />
-                    <span>Add account</span>
-                  </button>
-                </form>
-              </div>
-
-              {/* Monthly Budget, Currency & Fuel Cutoff */}
-              <div className="surface-card p-4 space-y-4">
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[13px] font-bold">Monthly Budget</span>
-                    <span className="text-[15px] font-extrabold tabular-nums" style={{ color: 'var(--accent)' }}>
-                      {monthlyBudget > 0 ? <><NumberFlow value={monthlyBudget} format={{ maximumFractionDigits: 0 }} /> {currency}</> : 'Off'}
-                    </span>
-                  </div>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    placeholder="e.g. 25000 (blank = off)"
-                    value={monthlyBudget || ''}
-                    onChange={(e) => setMonthlyBudget(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none mb-2"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                  />
-                  <input
-                    type="range"
-                    min="0"
-                    max="60000"
-                    step="500"
-                    value={Math.min(60000, monthlyBudget)}
-                    onChange={(e) => setMonthlyBudget(Number(e.target.value))}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[13px] font-bold block mb-1">Currency Symbol</label>
-                  <input
-                    type="text"
-                    maxLength={4}
-                    placeholder="EGP"
-                    value={state.settings?.currency ?? ''}
-                    onChange={(e) => setCurrency(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div>
-                      <span className="text-[13px] font-bold">Fuel Cutoff (Haval vs Verna)</span>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        ≥ <NumberFlow value={fuelCutoff} format={{ maximumFractionDigits: 0 }} /> {currency} notes Fuel - Haval
-                      </div>
-                    </div>
-                    <span className="text-[14px] font-bold tabular-nums">
-                      <NumberFlow value={fuelCutoff} format={{ maximumFractionDigits: 0 }} /> {currency}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="200"
-                    max="1500"
-                    step="25"
-                    value={fuelCutoff}
-                    onChange={(e) => setFuelCutoff(Number(e.target.value))}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* SUB-PAGE 3: APPEARANCE & NAV (style options + hold-drag-release pills) */}
+          {/* APPEARANCE */}
           {settingsPage === 'appearance' && (
-            <div className="space-y-3.5">
-              <h2 className="font-display text-[18px] font-bold">Appearance & Nav</h2>
+            <div className="space-y-6">
+              <PageHeader title="Appearance" />
 
-              <div className="surface-card p-4 space-y-2.5">
-                <div className="text-[12px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                  Visual Direction
-                </div>
-                {[
-                  { id: 'obsidian', name: '1 · Obsidian', desc: 'Copilot Money × iOS Glass, rotating specular border' },
-                  { id: 'kinetic', name: '2 · Kinetic', desc: 'Cash App × Family × Wise, account-adaptive colors' },
-                  { id: 'editorial', name: '3 · Editorial', desc: 'Monarch × Linear, warm paper & serif titles' },
-                ].map((c) => {
-                  const active = concept === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setConcept(c.id)}
-                      className="w-full p-3 rounded-2xl border text-left flex items-center justify-between"
-                      style={{
-                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-pill)',
-                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                      }}
-                    >
-                      <div>
-                        <div className="text-[13px] font-bold">{c.name}</div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{c.desc}</div>
-                      </div>
-                      {active && <Check size={16} style={{ color: 'var(--accent)' }} />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="surface-card p-4 space-y-4">
-                <div>
-                  <div className="text-[12px] font-bold mb-2" style={{ color: 'var(--text-secondary)' }}>
-                    Color Theme
-                  </div>
-                  <SlidingHighlight
-                    activeKey={themeMode}
-                    onSelect={setThemeMode}
-                    className="grid grid-cols-3 p-1 rounded-xl border"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                    pillClassName="rounded-[7px]"
-                    pillStyle={{ backgroundColor: 'var(--accent)' }}
-                  >
-                    {[
-                      { id: 'light', label: 'Light' },
-                      { id: 'dark', label: 'Dark' },
-                      { id: 'system', label: 'System' },
-                    ].map((t) => {
-                      const active = themeMode === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          data-hl={t.id}
-                          onClick={() => setThemeMode(t.id)}
-                          className="relative py-1.5 text-[12px] font-semibold rounded-[7px] z-10 transition-colors"
-                          style={{ color: active ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                        >
-                          {t.label}
-                        </button>
-                      );
-                    })}
-                  </SlidingHighlight>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-[13px] font-bold">Glass Bars</div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Translucent backdrop blur on bars & cards
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={glassBars}
-                    aria-label="Toggle Glass Bars"
-                    onClick={() => setGlassBars(!glassBars)}
-                    className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
-                      glassBars ? 'bg-indigo-500' : 'bg-slate-500/40'
-                    }`}
-                  >
-                    <div
-                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                        glassBars ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {!isViewer && (
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-[13px] font-bold">Save Purchase Location</div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        Attaches GPS on Save of new manual entries
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={locCapture}
-                      aria-label="Toggle Location Capture"
-                      onClick={() => setLocCapture(!locCapture)}
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
-                        locCapture ? 'bg-emerald-500' : 'bg-slate-500/40'
-                      }`}
-                    >
-                      <div
-                        className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                          locCapture ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                )}
-
-                <div>
-                  <div className="text-[12px] font-bold mb-2" style={{ color: 'var(--text-secondary)' }}>
-                    Bottom Dock
-                  </div>
-                  <SlidingHighlight
-                    activeKey={navStyle}
-                    onSelect={setNavStyle}
-                    className="grid grid-cols-2 p-1 rounded-xl border"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                    pillClassName="rounded-[7px]"
-                    pillStyle={{ backgroundColor: 'var(--accent)' }}
-                  >
-                    {[
-                      { id: 'center', label: 'Center +' },
-                      { id: 'orb', label: 'Side Orb' },
-                    ].map((n) => {
-                      const active = navStyle === n.id;
-                      return (
-                        <button
-                          key={n.id}
-                          type="button"
-                          data-hl={n.id}
-                          onClick={() => setNavStyle(n.id)}
-                          className="relative py-1.5 text-[12px] font-semibold rounded-[7px] z-10 transition-colors"
-                          style={{ color: active ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                        >
-                          {n.label}
-                        </button>
-                      );
-                    })}
-                  </SlidingHighlight>
-                </div>
-
-                <div>
-                  <div className="text-[12px] font-bold mb-2" style={{ color: 'var(--text-secondary)' }}>
-                    Subscriptions Wallet
-                  </div>
-                  <SlidingHighlight
-                    activeKey={subsStyle}
-                    onSelect={setSubsStyle}
-                    className="grid grid-cols-2 p-1 rounded-xl border"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                    pillClassName="rounded-[7px]"
-                    pillStyle={{ backgroundColor: 'var(--accent)' }}
-                  >
-                    {[
-                      { id: 'flip', label: '3D Flip Stack' },
-                      { id: 'arc', label: 'Pass Deck' },
-                    ].map((w) => {
-                      const active = subsStyle === w.id;
-                      return (
-                        <button
-                          key={w.id}
-                          type="button"
-                          data-hl={w.id}
-                          onClick={() => setSubsStyle(w.id)}
-                          className="relative py-1.5 text-[12px] font-semibold rounded-[7px] z-10 transition-colors"
-                          style={{ color: active ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                        >
-                          {w.label}
-                        </button>
-                      );
-                    })}
-                  </SlidingHighlight>
-                </div>
-              </div>
-
-              <div className="surface-card p-4 space-y-2">
-                <div className="text-[12px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                  App Interface
-                </div>
-                <SlidingHighlight
-                  activeKey="modern"
-                  onSelect={(v) => {
-                    if (v === 'classic') switchToClassicUi();
-                  }}
-                  className="grid grid-cols-2 p-1 rounded-xl border"
-                  style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                  pillClassName="rounded-[7px]"
-                  pillStyle={{ backgroundColor: 'var(--accent)' }}
-                >
+              <section>
+                <div className="set-label px-4 mb-1.5">Visual direction</div>
+                <div className="grid grid-cols-3 gap-2.5">
                   {[
-                    { id: 'modern', label: 'Modern' },
-                    { id: 'classic', label: 'Classic (Original)' },
-                  ].map((u) => {
-                    const active = u.id === 'modern';
+                    { id: 'obsidian', name: 'Obsidian', bg: 'linear-gradient(150deg,#1E1B4B 0%,#312E81 45%,#0B0D17 100%)', ring: '#6366F1' },
+                    { id: 'kinetic', name: 'Kinetic', bg: 'linear-gradient(150deg,#22C55E 0%,#0EA5E9 55%,#111827 100%)', ring: '#10B981' },
+                    { id: 'editorial', name: 'Editorial', bg: 'linear-gradient(150deg,#FBF6EE 0%,#E9D9C2 55%,#B45309 100%)', ring: '#B45309' },
+                  ].map((c) => {
+                    const active = concept === c.id;
                     return (
                       <button
-                        key={u.id}
+                        key={c.id}
                         type="button"
-                        data-hl={u.id}
-                        onClick={() => {
-                          if (u.id === 'classic') switchToClassicUi();
-                        }}
-                        className="relative py-1.5 text-[12px] font-semibold rounded-[7px] z-10 transition-colors"
-                        style={{ color: active ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
+                        onClick={() => setConcept(c.id)}
+                        aria-pressed={active}
+                        className="surface-card p-1.5 text-center transition-transform active:scale-[0.97]"
+                        style={{ borderRadius: 18, borderColor: active ? 'var(--accent)' : undefined, boxShadow: active ? '0 0 0 1.5px var(--accent)' : undefined }}
                       >
-                        {u.label}
+                        <div className="h-[68px] rounded-[13px] relative overflow-hidden" style={{ background: c.bg }}>
+                          <div className="absolute left-2 right-6 bottom-2.5 h-1.5 rounded-full bg-white/70" />
+                          <div className="absolute left-2 right-10 bottom-5 h-1.5 rounded-full bg-white/40" />
+                          {active && (
+                            <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-white inline-flex items-center justify-center">
+                              <Check size={12} strokeWidth={3} color={c.ring} />
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[13px] font-semibold py-1.5" style={{ color: active ? 'var(--accent)' : 'var(--text-primary)' }}>
+                          {c.name}
+                        </div>
                       </button>
                     );
                   })}
-                </SlidingHighlight>
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                  Classic preserves the previous app interface on the exact same data & Google Sheet sync. Switch back from Settings › Appearance anytime.
-                </p>
-              </div>
+                </div>
+              </section>
+
+              <Section title="Theme">
+                <Block>
+                  <Segmented value={themeMode} onChange={setThemeMode} options={[{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }]} />
+                </Block>
+              </Section>
+
+              <Section title="Layout">
+                <Row
+                  label="Bottom dock"
+                  right={<Segmented size="sm" className="w-[168px]" value={navStyle} onChange={setNavStyle} options={[{ id: 'center', label: 'Center +' }, { id: 'orb', label: 'Side Orb' }]} />}
+                />
+                <Row
+                  label="Subscriptions"
+                  right={<Segmented size="sm" className="w-[168px]" value={subsStyle} onChange={setSubsStyle} options={[{ id: 'flip', label: '3D Flip' }, { id: 'arc', label: 'Pass Deck' }]} />}
+                />
+                <Row label="Glass bars" sub="Translucent blur on bars and cards" right={<Toggle label="Toggle Glass Bars" checked={glassBars} onChange={setGlassBars} />} />
+              </Section>
+
+              <Section title="Interface" footer="Classic keeps the original interface on the same data and Google Sheet. Switch back from Settings › Appearance anytime.">
+                <Row label="App interface" value="Modern" />
+                <Row label="Switch to classic interface" accent icon={ExternalLink} color="#64748B" onClick={switchToClassicUi} chevron={false} />
+              </Section>
             </div>
           )}
 
-          {/* SUB-PAGE 4: PRIVACY & SECURITY (Real lockui + vault) */}
+          {/* PRIVACY & SECURITY */}
           {settingsPage === 'privacy' && (
-            <div className="space-y-3.5">
-              <h2 className="font-display text-[18px] font-bold">Privacy & Security</h2>
+            <div className="space-y-6">
+              <PageHeader title={isViewer ? 'App lock' : 'Privacy & security'} />
 
-              <div className="surface-card p-4 space-y-3">
-                <div className="text-[12px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                  App Lock
-                </div>
-                <SlidingHighlight
-                  activeKey={lockMethod}
-                  onSelect={handleLockMethod}
-                  className="grid grid-cols-3 p-1 rounded-xl border"
-                  style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                  pillClassName="rounded-[7px]"
-                  pillStyle={{ backgroundColor: 'var(--accent)' }}
-                >
-                  {[
-                    { id: 'off', label: 'Off' },
-                    { id: 'bio', label: 'Face ID' },
-                    { id: 'pin', label: 'PIN' },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      data-hl={m.id}
-                      onClick={() => handleLockMethod(m.id)}
-                      className="relative py-1.5 text-[12px] font-semibold rounded-[7px] z-10 transition-colors"
-                      style={{ color: lockMethod === m.id ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </SlidingHighlight>
-
+              <Section title="App lock">
+                <Block>
+                  <Segmented value={lockMethod} onChange={handleLockMethod} options={[{ id: 'off', label: 'Off' }, { id: 'bio', label: 'Face ID' }, { id: 'pin', label: 'PIN' }]} />
+                </Block>
                 {lockMethod !== 'off' && (
                   <>
-                    <div className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                      Lock after away for
-                    </div>
-                    <SlidingHighlight
-                      activeKey={String(lockDelay)}
-                      onSelect={(v) => store.saveSettings({ lock: { ...lockCfg, delay: Number(v) } })}
-                      className="grid grid-cols-4 p-1 rounded-xl border"
-                      style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                      pillClassName="rounded-[7px]"
-                      pillStyle={{ backgroundColor: 'var(--accent)' }}
-                    >
-                      {[
-                        { id: '0', label: 'Now' },
-                        { id: '60', label: '1m' },
-                        { id: '300', label: '5m' },
-                        { id: '900', label: '15m' },
-                      ].map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          data-hl={d.id}
-                          onClick={() => store.saveSettings({ lock: { ...lockCfg, delay: Number(d.id) } })}
-                          className="relative py-1.5 text-[11px] font-semibold rounded-[7px] z-10 transition-colors"
-                          style={{ color: String(lockDelay) === d.id ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
-                        >
-                          {d.label}
-                        </button>
-                      ))}
-                    </SlidingHighlight>
-
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => lk.lockApp()}
-                        className="flex-1 py-2.5 rounded-xl font-bold text-[12px] flex items-center justify-center gap-1.5"
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                      >
-                        <Lock size={14} />
-                        <span>Lock now</span>
-                      </button>
-                      {lockMethod === 'pin' && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await lk.verifyOwner(askPinPromise);
-                              setPinValue('');
-                              setPinConfirm('');
-                              setPinModal({ mode: 'change' });
-                            } catch (err) {
-                              toast.error(err?.message || 'Wrong PIN');
-                            }
-                          }}
-                          className="px-3.5 py-2.5 rounded-xl font-bold text-[12px] border"
-                          style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                        >
-                          Change PIN
-                        </button>
-                      )}
-                    </div>
+                    <Row
+                      label="Lock after away"
+                      right={
+                        <Segmented
+                          size="sm"
+                          className="w-[176px]"
+                          value={String(lockDelay)}
+                          onChange={(v) => store.saveSettings({ lock: { ...lockCfg, delay: Number(v) } })}
+                          options={[{ id: '0', label: 'Now' }, { id: '60', label: '1m' }, { id: '300', label: '5m' }, { id: '900', label: '15m' }]}
+                        />
+                      }
+                    />
+                    {lockMethod === 'pin' && (
+                      <Row
+                        label="Change PIN"
+                        onClick={async () => {
+                          try {
+                            await lk.verifyOwner(askPinPromise);
+                            setPinValue('');
+                            setPinConfirm('');
+                            setPinModal({ mode: 'change' });
+                          } catch (err) {
+                            toast.error(err?.message || 'Wrong PIN');
+                          }
+                        }}
+                      />
+                    )}
+                    <Row label="Lock now" accent icon={Lock} color="var(--accent)" onClick={() => lk.lockApp()} chevron={false} />
                   </>
                 )}
-              </div>
+              </Section>
 
               {!isViewer && (
-                <div className="surface-card p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-[13px] font-bold">AES-256 Encryption</div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        {vaultMode === 'device'
-                          ? 'On · Automatic device key'
-                          : vaultMode === 'passphrase'
-                            ? 'On · Passphrase protected'
-                            : 'Off · Stored unscrambled on this phone'}
-                      </div>
-                    </div>
-                  </div>
-
+                <Section title="Encryption" footer="AES-256 scrambles the copy of your data stored on this phone.">
+                  <Row
+                    label="AES-256 encryption"
+                    sub={vaultMode === 'device' ? 'On · automatic device key' : vaultMode === 'passphrase' ? 'On · passphrase protected' : 'Off · stored unscrambled on this phone'}
+                    right={
+                      <span
+                        className="h-6 px-2.5 rounded-full inline-flex items-center text-[12px] font-semibold shrink-0"
+                        style={{
+                          backgroundColor: vaultMode ? 'color-mix(in srgb, var(--positive) 14%, transparent)' : 'var(--bg-pill)',
+                          color: vaultMode ? 'var(--positive)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {vaultMode ? 'On' : 'Off'}
+                      </span>
+                    }
+                  />
                   {vaultMode === 'device' ? (
-                    <button
-                      type="button"
+                    <Row
+                      label="Turn off automatic encryption"
+                      danger
                       onClick={async () => {
                         if (!confirm('Turn off encryption? Data will be stored unscrambled again.')) return;
                         vault.forget();
                         await store.persistEverything();
                         toast.success('Encryption is off');
                       }}
-                      className="w-full py-2.5 rounded-xl text-[12px] font-bold border"
-                      style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      Turn off automatic encryption
-                    </button>
+                    />
                   ) : vaultMode === 'passphrase' ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
+                    <>
+                      <Row
+                        label="Change passphrase"
                         onClick={() => {
                           setVaultCurPass('');
                           setVaultNewPass('');
                           setVaultConfirmPass('');
                           setVaultModal('change');
                         }}
-                        className="py-2.5 rounded-xl text-[12px] font-bold border"
-                        style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
-                      >
-                        Change passphrase
-                      </button>
-                      <button
-                        type="button"
+                      />
+                      <Row
+                        label="Turn off encryption"
+                        danger
                         onClick={() => {
                           setVaultCurPass('');
                           setVaultModal('off');
                         }}
-                        className="py-2.5 rounded-xl text-[12px] font-bold text-rose-500 border border-rose-500/30"
-                      >
-                        Turn off
-                      </button>
-                    </div>
+                      />
+                    </>
                   ) : (
-                    <div className="space-y-2">
-                      <button
-                        type="button"
+                    <>
+                      <Row
+                        label="Turn on automatic encryption"
+                        accent
                         onClick={async () => {
                           try {
                             await vault.createDevice();
@@ -1759,493 +1507,354 @@ export default function SettingsView({
                             toast.error('Could not turn on encryption on this device');
                           }
                         }}
-                        className="w-full py-2.5 rounded-xl text-[12px] font-bold"
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                      >
-                        Turn on automatic encryption
-                      </button>
-                      <button
-                        type="button"
+                      />
+                      <Row
+                        label="Use a custom passphrase"
+                        sub="Stronger · you type it to unlock"
                         onClick={() => {
                           setVaultNewPass('');
                           setVaultConfirmPass('');
                           setVaultModal('on');
                         }}
-                        className="w-full py-2 text-[11px] font-semibold"
-                        style={{ color: 'var(--accent)' }}
-                      >
-                        Or use a custom passphrase (stronger)
-                      </button>
-                    </div>
+                      />
+                    </>
                   )}
-                </div>
+                </Section>
               )}
 
-              <div className="surface-card p-4 flex items-center justify-between">
-                <div>
-                  <div className="text-[13px] font-bold">Hide Numbers</div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Mask balances everywhere in the app
-                  </div>
-                </div>
-                <button role="switch" aria-checked={privacyBlur} aria-label="Hide numbers"
-                  type="button"
-                  onClick={onTogglePrivacy}
-                  className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
-                    privacyBlur ? 'bg-indigo-500' : 'bg-slate-500/40'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                      privacyBlur ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
+              <Section title="Display">
+                <Row label="Hide numbers" sub="Mask balances everywhere in the app" right={<Toggle label="Hide numbers" checked={privacyBlur} onChange={() => onTogglePrivacy()} />} />
+              </Section>
             </div>
           )}
 
-          {/* SUB-PAGE 5: SHARE VIEW-ONLY */}
+          {/* SHARE VIEW-ONLY */}
           {settingsPage === 'share' && (
-            <div className="space-y-3.5">
-              <h2 className="font-display text-[18px] font-bold">Share View-Only</h2>
+            <div className="space-y-6">
+              <PageHeader title="Share view-only" subtitle="People with a link can see your entries, balances and subscriptions, but can't change anything." />
 
-              <form onSubmit={handleCreateShare} className="surface-card p-4 space-y-3">
-                <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                  Someone with a view-only link sees your entries, balances, and subscriptions, but cannot change anything.
-                </div>
-
-                <input
-                  type="text"
-                  maxLength={40}
-                  placeholder="Their name (e.g. Sara)"
-                  value={shareName}
-                  onChange={(e) => setShareName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                />
-                <input
-                  type="text"
-                  maxLength={140}
-                  placeholder="Short note (optional)"
-                  value={shareNote}
-                  onChange={(e) => setShareNote(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                />
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1.5"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <Plus size={14} />
-                  <span>Create view-only link</span>
-                </button>
+              <form onSubmit={handleCreateShare} className="space-y-3">
+                <Section title="New link">
+                  <div className="set-row">
+                    <input
+                      type="text"
+                      maxLength={40}
+                      placeholder="Their name (e.g. Sara)"
+                      aria-label="Their name"
+                      value={shareName}
+                      onChange={(e) => setShareName(e.target.value)}
+                      className="w-full bg-transparent text-[16px] outline-none"
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                  <div className="set-row">
+                    <input
+                      type="text"
+                      maxLength={140}
+                      placeholder="Short note (optional)"
+                      aria-label="Short note"
+                      value={shareNote}
+                      onChange={(e) => setShareNote(e.target.value)}
+                      className="w-full bg-transparent text-[16px] outline-none"
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                </Section>
+                <PrimaryButton type="submit" icon={Plus}>Create view-only link</PrimaryButton>
 
                 {shareCreated && (
-                  <div className="p-3 rounded-xl border space-y-2" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--accent)' }}>
-                    <div className="text-[11px] font-bold">Link for {shareCreated.name}</div>
-                    <input
-                      readOnly
-                      value={shareCreated.link}
-                      className="w-full px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] outline-none"
-                      style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                    />
-                    <button
-                      type="button"
+                  <div className="surface-card p-4 space-y-2.5" style={{ borderColor: 'var(--accent)' }}>
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Link for {shareCreated.name}</div>
+                    <input readOnly value={shareCreated.link} aria-label="View-only link" className="set-input set-input-wide" />
+                    <PrimaryButton
+                      icon={Copy}
                       onClick={() => {
                         navigator.clipboard?.writeText(shareCreated.link).catch(() => {});
                         toast.success('Link copied');
                       }}
-                      className="w-full py-2 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1"
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                     >
-                      <Copy size={12} />
-                      <span>Copy link</span>
-                    </button>
+                      Copy link
+                    </PrimaryButton>
                   </div>
                 )}
               </form>
 
-              <div className="surface-card p-4 space-y-2">
-                <div className="text-[13px] font-bold">People with a link</div>
+              <Section title="People with a link">
                 {shareBusy ? (
-                  <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>Loading…</div>
+                  <Row label="Loading…" />
                 ) : !viewersList || viewersList.length === 0 ? (
-                  <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>Nobody yet.</div>
+                  <Row label="Nobody yet" sub="Links you create show up here" />
                 ) : (
                   viewersList.map((vw) => {
                     const link = viewLinkUrl(state.cfg, vw.token);
                     return (
-                      <div key={vw.token} className="p-2.5 rounded-xl border flex items-center justify-between gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <div className="min-w-0">
-                          <div className="text-[12px] font-bold truncate">{vw.name}</div>
-                          {vw.note && <div className="text-[10px] truncate" style={{ color: 'var(--text-secondary)' }}>{vw.note}</div>}
-                        </div>
-                        <div className="flex gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(link).catch(() => {});
-                              toast.success('Copied');
-                            }}
-                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold border"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            Copy
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!confirm(`Revoke ${vw.name}'s link?`)) return;
-                              await store.shareRevoke(vw.token);
-                              setViewersList(null);
-                              toast.success('Link revoked');
-                            }}
-                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-rose-500 border border-rose-500/30"
-                          >
-                            Revoke
-                          </button>
-                        </div>
-                      </div>
+                      <Row
+                        key={vw.token}
+                        label={vw.name}
+                        sub={vw.note || null}
+                        right={
+                          <span className="flex gap-1.5 shrink-0">
+                            <TextButton
+                              onClick={() => {
+                                navigator.clipboard?.writeText(link).catch(() => {});
+                                toast.success('Copied');
+                              }}
+                            >
+                              Copy
+                            </TextButton>
+                            <TextButton
+                              danger
+                              onClick={async () => {
+                                if (!confirm(`Revoke ${vw.name}'s link?`)) return;
+                                await store.shareRevoke(vw.token);
+                                setViewersList(null);
+                                toast.success('Link revoked');
+                              }}
+                            >
+                              Revoke
+                            </TextButton>
+                          </span>
+                        }
+                      />
                     );
                   })
                 )}
-              </div>
+              </Section>
             </div>
           )}
 
-          {/* SUB-PAGE 6: DATA, EXPORT & TRASH */}
-          {settingsPage === 'trash' && (
-            <div className="space-y-3.5">
-              <div className="surface-card p-4 space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
-                  >
-                    <FileSpreadsheet size={16} />
-                  </div>
-                  <div>
-                    <h2 className="font-display text-[15px] font-bold leading-tight">Excel & CSV</h2>
-                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Export formatted workbooks or import logs
-                    </div>
-                  </div>
-                </div>
+          {/* EXPORT & IMPORT */}
+          {settingsPage === 'data' && (
+            <div className="space-y-6">
+              <PageHeader title="Export & import" subtitle="After an import you see how many entries are new, already there, or skipped before anything is added." />
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExportXlsx}
-                    className="px-3 py-2.5 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
-                    style={{ backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    <Download size={13} />
-                    <span>Export Excel (.xlsx)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImportKind('xlsx');
-                      setTimeout(() => fileInputRef.current?.click(), 10);
-                    }}
-                    className="px-3 py-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                  >
-                    <Upload size={13} />
-                    <span>Import Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportCsv}
-                    className="px-3 py-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                  >
-                    <Download size={13} />
-                    <span>Export CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImportKind('csv');
-                      setTimeout(() => fileInputRef.current?.click(), 10);
-                    }}
-                    className="px-3 py-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
-                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                  >
-                    <Upload size={13} />
-                    <span>Import CSV</span>
-                  </button>
-                </div>
+              <Section title="Excel workbook">
+                <Row icon={Download} color="#22A06B" label="Export .xlsx" sub="Formatted workbook, one sheet per month" onClick={handleExportXlsx} chevron={false} />
+                <Row
+                  icon={Upload}
+                  color="#64748B"
+                  label="Import .xlsx"
+                  sub="From an exported workbook"
+                  onClick={() => {
+                    setImportKind('xlsx');
+                    setTimeout(() => fileInputRef.current?.click(), 10);
+                  }}
+                  chevron={false}
+                />
+              </Section>
 
-                {isDemo && (
-                  <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <span className="text-[12px] font-semibold">Simulate offline (demo)</span>
-                    <button role="switch" aria-checked={demoOffline} aria-label="Simulate offline"
-                      type="button"
-                      onClick={() => {
-                        const next = !demoOffline;
-                        setDemoOffline(next);
-                        try { localStorage.setItem('el_demo_offline', next ? '1' : '0'); } catch { /* ignore */ }
-                        if (!next) store.sync();
-                        else toast.info('Offline simulation enabled');
-                      }}
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
-                        demoOffline ? 'bg-amber-500' : 'bg-slate-500/40'
-                      }`}
-                    >
-                      <div className={`w-5 h-5 rounded-full bg-white transition-transform ${demoOffline ? 'translate-x-5' : 'translate-x-0'}`} />
-                    </button>
-                  </div>
-                )}
-              </div>
+              <Section title="CSV">
+                <Row icon={Download} color="#0EA5E9" label="Export CSV" sub="Plain rows for any spreadsheet" onClick={handleExportCsv} chevron={false} />
+                <Row
+                  icon={Upload}
+                  color="#64748B"
+                  label="Import CSV"
+                  sub="Date, description, amount, category…"
+                  onClick={() => {
+                    setImportKind('csv');
+                    setTimeout(() => fileInputRef.current?.click(), 10);
+                  }}
+                  chevron={false}
+                />
+              </Section>
 
-              <div className="flex items-center justify-between pt-0.5">
-                <h2 className="font-display text-[18px] font-bold">Recently Deleted</h2>
-                {trash.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (confirm('Permanently clear recently deleted items?')) onEmptyTrash();
-                    }}
-                    className="text-[12px] font-semibold text-rose-500"
-                  >
-                    Empty Trash
-                  </button>
-                )}
-              </div>
-
-              {trash.length === 0 ? (
-                <div className="surface-card p-8 text-center">
-                  <div className="text-[14px] font-bold">Trash is empty</div>
-                  <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
-                    Deleted entries stay here for 60 days so you can restore them anytime.
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {trash.map((item) => (
-                    <div
-                      key={item.trashId}
-                      className="surface-card p-3 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-bold truncate">
-                          {item.data?.description || item.data?.sub || item.data?.category || 'Entry'}
-                        </div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                          {formatAmt(item.data?.amount)} {currency} · {item.data?.date}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRestoreTrash(item.trashId)}
-                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
-                        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                      >
-                        <RotateCcw size={12} />
-                        <span>Restore</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
+              {isDemo && (
+                <Section title="Demo">
+                  <Row
+                    label="Simulate offline"
+                    sub="Queue changes as if there were no connection"
+                    right={
+                      <Toggle
+                        label="Simulate offline"
+                        checked={demoOffline}
+                        onChange={() => {
+                          const next = !demoOffline;
+                          setDemoOffline(next);
+                          try { localStorage.setItem('el_demo_offline', next ? '1' : '0'); } catch { /* ignore */ }
+                          if (!next) store.sync();
+                          else toast.info('Offline simulation enabled');
+                        }}
+                      />
+                    }
+                  />
+                </Section>
               )}
             </div>
           )}
 
-          {/* SUB-PAGE 7: ABOUT & UPDATES */}
-          {settingsPage === 'about' && (
-            <div className="space-y-3.5">
-              <h2 className="font-display text-[18px] font-bold">About & Updates</h2>
-
-              <div className="surface-card p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                    >
-                      <Smartphone size={16} />
-                    </div>
-                    <div className="text-[14px] font-bold">Credit Card Expenses</div>
-                  </div>
-                  <span
-                    className="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    v{APP_VERSION}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    toast.info('Updating app…');
-                    hardReload(() => vault.stashForReload());
-                  }}
-                  className="w-full py-2.5 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <RefreshCw size={13} />
-                  <span>Update app now</span>
-                </button>
-
-                <div className="flex items-start gap-1.5 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  <Info size={12} className="shrink-0 mt-0.5" />
-                  <span>{getFitInfo() || `${window.innerWidth}×${window.innerHeight}`}</span>
-                </div>
-              </div>
-
-              {!isDemo && !isViewer && (
-                <div className="surface-card p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor:
-                            scriptVersion && scriptVersion < SCRIPT_LATEST
-                              ? 'rgba(245, 158, 11, 0.16)'
-                              : 'rgba(16, 185, 129, 0.14)',
-                          color: scriptVersion && scriptVersion < SCRIPT_LATEST ? '#F59E0B' : '#10B981',
-                        }}
-                      >
-                        <CloudUpload size={16} />
-                      </div>
-                      <div className="text-[14px] font-bold">Google Sheet script</div>
-                    </div>
-                    <span
-                      className="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
-                      style={{
-                        backgroundColor: 'var(--bg-pill)',
-                        color: 'var(--text-primary)',
+          {/* RECENTLY DELETED */}
+          {settingsPage === 'trash' && (
+            <div className="space-y-4">
+              <PageHeader
+                title="Recently deleted"
+                subtitle="Deleted entries stay here for 60 days."
+                action={
+                  trash.length > 0 && (
+                    <TextButton
+                      danger
+                      onClick={() => {
+                        if (confirm('Permanently clear recently deleted items?')) onEmptyTrash();
                       }}
                     >
-                      {scriptVersion ? `v${scriptVersion}` : '?'}
-                    </span>
-                  </div>
+                      Empty
+                    </TextButton>
+                  )
+                }
+              />
+              {trash.length === 0 ? (
+                <div className="surface-card px-6 py-8 text-center">
+                  <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>Nothing here</div>
+                  <div className="text-[13px] mt-1" style={{ color: 'var(--text-muted)' }}>Deleted entries can be restored from here for 60 days.</div>
+                </div>
+              ) : (
+                <Section>
+                  {trash.map((item) => {
+                    const daysLeft = item.deletedAt ? Math.max(0, 60 - Math.floor((Date.now() - item.deletedAt) / 86400000)) : null;
+                    return (
+                      <Row
+                        key={item.trashId}
+                        label={`${item.data?.description || item.data?.sub || item.data?.category || 'Entry'}`}
+                        sub={`${formatAmt(item.data?.amount)} ${currency} · ${item.data?.date || ''}${daysLeft !== null ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : ''}`}
+                        right={
+                          <TextButton onClick={() => onRestoreTrash(item.trashId)}>
+                            <span className="inline-flex items-center gap-1"><RotateCcw size={12} /> Restore</span>
+                          </TextButton>
+                        }
+                      />
+                    );
+                  })}
+                </Section>
+              )}
+            </div>
+          )}
 
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span style={{ color: 'var(--text-secondary)' }}>Status</span>
-                    <span className="font-semibold">
-                      {scriptVersion === undefined
+          {/* ABOUT & UPDATES */}
+          {settingsPage === 'about' && (
+            <div className="space-y-6">
+              <PageHeader title="About & updates" />
+
+              <Section footer={getFitInfo() || `${window.innerWidth}×${window.innerHeight}`}>
+                <Row
+                  icon={Smartphone}
+                  color="#6366F1"
+                  label="Credit Card Expenses"
+                  sub={`App v${APP_VERSION}`}
+                  right={
+                    <TextButton
+                      onClick={() => {
+                        toast.info('Updating app…');
+                        hardReload(() => vault.stashForReload());
+                      }}
+                    >
+                      Update now
+                    </TextButton>
+                  }
+                />
+                {!isDemo && !isViewer && (
+                  <Row
+                    icon={CloudUpload}
+                    color={scriptOutdated ? '#F59E0B' : '#10B981'}
+                    label="Google Sheet script"
+                    sub={
+                      scriptVersion === undefined
                         ? 'Checking at next sync'
                         : state.scriptLoader
-                          ? 'Updates automatically'
+                          ? `v${scriptVersion} · updates automatically`
                           : !scriptVersion
                             ? 'Older script without self-update'
                             : scriptVersion >= SCRIPT_LATEST
-                              ? 'Up to date'
-                              : `v${scriptVersion} installed — v${SCRIPT_LATEST} available`}
-                    </span>
-                  </div>
-
-                  {scriptVersion && scriptVersion < SCRIPT_LATEST && !state.scriptLoader && (
-                    <button
-                      type="button"
-                      disabled={updatingScript}
-                      onClick={handleUpdateScript}
-                      className="w-full py-2.5 rounded-xl text-[12px] font-bold bg-amber-500 text-slate-950 disabled:opacity-60"
-                    >
-                      {updatingScript ? 'Updating script…' : 'Update the sheet script now'}
-                    </button>
-                  )}
-
-                  {scriptUpdateBlocked && scriptVersion && scriptVersion < SCRIPT_LATEST && !state.scriptLoader && (
-                    <div
-                      className="rounded-xl p-3 space-y-2.5 border text-[11.5px] leading-relaxed"
-                      style={{
-                        backgroundColor: 'rgba(245, 158, 11, 0.08)',
-                        borderColor: 'rgba(245, 158, 11, 0.28)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        Why this failed even with Apps Script API on
-                      </div>
-                      <p>
-                        Google’s default Sheet Cloud project blocks <code className="px-1 py-0.5 rounded bg-black/20">script.googleapis.com</code>. Replace your sheet’s script once with <b>Loader.gs</b> (<b>Extensions → Apps Script</b>, paste &amp; save, then <b>Deploy → Manage deployments → Edit ✏️ → New version → Deploy</b>). Your URL, saved key, and data stay untouched, and future updates happen automatically.
-                      </p>
-                      <div className="flex flex-wrap gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={handleCopyLoader}
-                          className="flex-1 min-w-[140px] py-2 px-3 rounded-lg text-[11.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-amber-500 text-slate-950"
-                        >
-                          {copiedLoader ? <Check size={13} /> : <Copy size={13} />}
-                          <span>{copiedLoader ? 'Copied Loader.gs' : 'Copy Loader.gs'}</span>
-                        </button>
-                        <a
-                          href="setup.html#upgrade"
-                          target="_blank"
-                          rel="noopener"
-                          className="py-2 px-3 rounded-lg border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5"
-                          style={{
-                            backgroundColor: 'var(--bg-pill)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          <ExternalLink size={13} />
-                          <span>Full steps</span>
-                        </a>
-                      </div>
+                              ? `v${scriptVersion} · up to date`
+                              : `v${scriptVersion} · v${SCRIPT_LATEST} available`
+                    }
+                    right={
+                      scriptOutdated && !state.scriptLoader ? (
+                        <TextButton disabled={updatingScript} onClick={handleUpdateScript}>
+                          {updatingScript ? 'Updating…' : 'Update'}
+                        </TextButton>
+                      ) : null
+                    }
+                  />
+                )}
+                {scriptUpdateBlocked && scriptOutdated && !state.scriptLoader && (
+                  <div className="set-row flex-col items-stretch gap-2.5 text-[12.5px] leading-relaxed" style={{ backgroundColor: 'rgba(245, 158, 11, 0.08)', color: 'var(--text-secondary)' }}>
+                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>Why this failed even with Apps Script API on</div>
+                    <p>
+                      Google’s default Sheet Cloud project blocks <code className="px-1 py-0.5 rounded bg-black/20">script.googleapis.com</code>. Replace your sheet’s script once with <b>Loader.gs</b> (<b>Extensions → Apps Script</b>, paste &amp; save, then <b>Deploy → Manage deployments → Edit ✏️ → New version → Deploy</b>). Your URL, saved key, and data stay untouched, and future updates happen automatically.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyLoader}
+                        className="flex-1 h-9 px-3 rounded-[10px] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 bg-amber-500 text-slate-950"
+                      >
+                        {copiedLoader ? <Check size={14} /> : <Copy size={14} />}
+                        <span>{copiedLoader ? 'Copied Loader.gs' : 'Copy Loader.gs'}</span>
+                      </button>
+                      <a
+                        href="setup.html#upgrade"
+                        target="_blank"
+                        rel="noopener"
+                        className="h-9 px-3 rounded-[10px] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+                        style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-primary)' }}
+                      >
+                        <ExternalLink size={14} />
+                        <span>Full steps</span>
+                      </a>
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </Section>
 
-              <div className="surface-card p-4 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={switchToClassicUi}
-                  className="w-full py-2.5 px-3 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
-                  style={{
-                    backgroundColor: 'var(--bg-pill)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <ExternalLink size={13} />
-                  <span>Open classic app</span>
-                </button>
+              <Section title="Sync" footer={state.error && (syncStatus === 'error' || syncStatus === 'retrying') ? state.error : null}>
+                <Row label="Source" value={isDemo ? 'Demo (this device)' : hostLabel} />
+                <Row
+                  label="Last synced"
+                  value={state.lastSync ? new Date(state.lastSync).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Never'}
+                />
+                <Row label="Status" right={<span className="text-[14px] font-semibold" style={{ color: syncTone }}>{syncWord}</span>} />
+                {state.queue?.length > 0 && <Row label="Waiting to upload" right={<span className="text-[14px] font-semibold tabular-nums" style={{ color: 'var(--warning)' }}>{state.queue.length}</span>} />}
+                <Row
+                  label={syncStatus === 'syncing' ? 'Syncing…' : isViewer ? 'Refresh' : 'Sync now'}
+                  accent
+                  icon={RefreshCw}
+                  color="var(--accent)"
+                  disabled={syncStatus === 'syncing'}
+                  onClick={onSyncNow}
+                  chevron={false}
+                />
+              </Section>
 
-                <button
-                  type="button"
+              <Section title="More">
+                <Row label="Open classic app" onClick={switchToClassicUi} right={<ExternalLink size={16} style={{ color: 'var(--text-muted)' }} />} />
+                <Row
+                  label="Share the setup guide"
                   onClick={() => {
                     const url = 'https://cc-expenses.pages.dev/setup';
                     navigator.clipboard?.writeText(url).catch(() => {});
                     toast.success('Setup guide link copied');
                   }}
-                  className="w-full py-2.5 px-3 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
-                  style={{
-                    backgroundColor: 'var(--bg-pill)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <Share2 size={13} />
-                  <span>Share the setup guide</span>
-                </button>
-
-                <button
-                  type="button"
+                  right={<Copy size={16} style={{ color: 'var(--text-muted)' }} />}
+                />
+                <Row
+                  label="Set up bank SMS automation"
                   onClick={() => window.open('https://cc-expenses.pages.dev/shortcuts', '_blank', 'noopener')}
-                  className="w-full py-2.5 px-3 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
-                  style={{
-                    backgroundColor: 'var(--bg-pill)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <ExternalLink size={13} />
-                  <span>Set up bank SMS automation</span>
-                </button>
+                  right={<ExternalLink size={16} style={{ color: 'var(--text-muted)' }} />}
+                />
+              </Section>
 
-                <button
-                  type="button"
+              <Section>
+                <Row
+                  center
+                  danger
+                  label={
+                    armedDisconnect
+                      ? 'Tap again to confirm'
+                      : isViewer
+                        ? 'Leave view-only mode'
+                        : isDemo
+                          ? 'Exit demo'
+                          : 'Disconnect this device'
+                  }
                   onClick={() => {
                     if (!armedDisconnect) {
                       setArmedDisconnect(true);
@@ -2254,38 +1863,36 @@ export default function SettingsView({
                     setArmedDisconnect(false);
                     onDisconnect();
                   }}
-                  className={`w-full py-2.5 px-3 rounded-xl border text-[12px] font-bold transition-colors ${
-                    armedDisconnect ? 'bg-rose-500 text-white border-rose-500' : 'text-rose-500'
-                  }`}
-                  style={
-                    armedDisconnect
-                      ? undefined
-                      : { backgroundColor: 'rgba(244, 63, 94, 0.08)', borderColor: 'rgba(244, 63, 94, 0.25)' }
-                  }
-                >
-                  {armedDisconnect
-                    ? 'Tap again to confirm'
-                    : isViewer
-                      ? 'Leave view-only mode'
-                      : isDemo
-                        ? 'Exit demo'
-                        : 'Disconnect this device'}
-                </button>
-                {armedDisconnect && (
-                  <button
-                    type="button"
-                    onClick={() => setArmedDisconnect(false)}
-                    className="w-full py-1 text-[11px] font-semibold"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
+                />
+                {armedDisconnect && <Row center label="Cancel" onClick={() => setArmedDisconnect(false)} />}
+              </Section>
             </div>
           )}
         </motion.div>
       </AnimatePresence>
+
+      <AccountSheet
+        sheet={accSheet}
+        setSheet={setAccSheet}
+        installmentsOn={installmentsOn}
+        currency={currency}
+        isMain={accSheet?.mode === 'edit' && allAccounts[0]?.name === accSheet.origName}
+        archived={accSheet?.mode === 'edit' && !!allAccounts.find((a) => a.name === accSheet.origName)?.archived}
+        onSave={saveAccountSheet}
+        onArchive={() => {
+          const acc = allAccounts.find((a) => a.name === accSheet.origName);
+          if (!acc) return;
+          store.updateAccount(acc.name, { archived: !acc.archived });
+          toast.success(acc.archived ? `${acc.name} restored` : `${acc.name} archived`);
+          setAccSheet(null);
+        }}
+        onDelete={() => {
+          const name = accSheet.origName;
+          setAccSheet(null);
+          setDeleteAccState({ name, mode: 'keep', to: allAccounts.find((a) => a.name !== name)?.name || '' });
+        }}
+      />
+
 
       {/* Import Preview Modal */}
       <AnimatePresence>
@@ -2350,7 +1957,10 @@ export default function SettingsView({
               className="w-full max-w-[360px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
               style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
             >
-              <h3 className="font-display text-[15px] font-bold">Delete &ldquo;{deleteAccState.name}&rdquo;</h3>
+              <h3 className="font-display text-[16px] font-bold">Delete &ldquo;{deleteAccState.name}&rdquo;?</h3>
+              <p className="text-[12.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                {deleteAccState.mode === 'keep' ? 'Its entries and subscriptions move to the account you pick. Nothing else changes.' : 'Every entry on this account is deleted too. Deleted entries can be restored from Recently deleted.'}
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'keep', label: 'Move entries' },
@@ -2404,6 +2014,7 @@ export default function SettingsView({
                       }
                     }
                     store.deleteAccount(deleteAccState.name, deleteAccState.to, dropIds);
+                    if (settingsPage === `card:${deleteAccState.name}`) setSettingsPage('wallets');
                     setDeleteAccState(null);
                     toast.success('Account removed');
                   }}
