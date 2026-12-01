@@ -125,7 +125,7 @@ ok(m.availableCredit(10000, 2000, 11000) === -3000, 'over the limit goes negativ
   // January: installment 1 billed (in the statement) and the held principal drops by its principal part: no double count
   es.push({ id: 'inst-pb-1', date: '2027-01-01', amount: 1266.58, type: 'Expense', category: 'Installments', sub: 'Installment', account: 'Visa' });
   c = m.cardCredit(card, es, [big], '2027-01-10');
-  ok(c.statement.total === 1266.58 && c.held === 13932.42 && c.available === r2(50000 - 15199), `Jan: statement 1,266.58 + held 13,932.42 = the 15,199 once (available ${c.available})`);
+  ok(c.statement.total === 1266.58 && c.held === 13932.42 && c.statement.prevDue === 800 && c.available === r2(50000 - 800 - 15199), `Jan: statement 1,266.58 + held 13,932.42 = the 15,199 once, December's 800 still unpaid (available ${c.available})`);
   ok(m.cardCredit({ name: 'Visa' }, es, [big], '2027-01-10').available === null, 'no credit limit: available is null');
 }
 function r2(n) { return Math.round(n * 100) / 100; }
@@ -186,6 +186,45 @@ ok(m.planPayDay({}, 20) === 20 && m.planPayDay({}, 0) === 1 && m.planPayDay({ pa
   ok(out === 22100, 'over the whole plan the balance drops by principal + interest + fee exactly once');
   const unconverted = m.monthTotals([{ id: 'e1', type: 'Expense', amount: 20000 }], []);
   ok(unconverted.spent === 20000 && unconverted.outflow === 20000, 'no plan: spent = outflow');
+}
+
+// last statement vs. the open cycle: a payment after a statement closes pays THAT statement
+{
+  const card = { name: 'CIB', closingDay: 5, creditLimit: 150000 };
+  const es = [
+    { id: 'o1', date: '2026-10-20', amount: 24000, type: 'Expense', category: 'Shopping', account: 'CIB' },
+    { id: 'pay', date: '2026-12-01', amount: 24000, type: 'Income', category: 'Income', description: 'Card payment', account: 'CIB' },
+    { id: 'n1', date: '2026-11-10', amount: 19793.91, type: 'Expense', category: 'Food', account: 'CIB' },
+    { id: 'n2', date: '2026-11-20', amount: 3895, type: 'Expense', category: 'Shopping', account: 'CIB' },
+    { id: 'rf', date: '2026-11-25', amount: 3895, type: 'Income', category: 'Income', description: 'Refund - Amazon', account: 'CIB' },
+  ];
+  let c = m.cardCredit(card, es, [], '2026-12-02');
+  let t = c.statement;
+  ok(t.prevFrom === '2026-10-06' && t.prevTo === '2026-11-05' && t.dueDate === '2026-11-30' && t.from === '2026-11-06', `last statement Oct 6 – Nov 5, due Nov 30 (${t.prevFrom}..${t.prevTo}, ${t.dueDate})`);
+  ok(t.prevCharges === 24000 && t.prevPaid === 24000 && t.prevDue === 0, `the 24,000 payment settles the last statement (due ${t.prevDue})`);
+  ok(t.purchases === 23688.91 && t.refunds === 3895 && t.payments === 0 && t.total === 19793.91, `this cycle: 23,688.91 − 3,895 refund = ${t.total}`);
+  ok(c.available === 130206.09, `available 150,000 − 19,793.91 = ${c.available}`);
+  // nothing paid yet: the last statement is owed and takes the limit too
+  c = m.cardCredit(card, es.filter((e) => e.id !== 'pay'), [], '2026-12-02');
+  ok(c.statement.prevDue === 24000 && c.statement.overdue && c.statement.owedNow === 43793.91 && c.available === 106206.09, `unpaid last statement: due 24,000 (overdue), available ${c.available}`);
+  // a partial payment, then a later one in the open cycle: oldest balance first, the rest counts against this cycle
+  const part = [...es.filter((e) => e.id !== 'pay'),
+    { id: 'p1', date: '2026-11-25', amount: 20000, type: 'Income', category: 'Income', description: 'Card payment', account: 'CIB' },
+    { id: 'p2', date: '2026-12-03', amount: 10000, type: 'Income', category: 'Income', description: 'Card payment', account: 'CIB' }];
+  t = m.statementFor('CIB', 5, part, [], '2026-12-04');
+  ok(t.prevPaid === 24000 && t.prevDue === 0 && t.payments === 6000 && t.total === 13793.91, `20,000 + 4,000 settle the statement, 6,000 counts against this cycle (${t.total})`);
+  // a payment after the due window, with the statement already settled, counts against the open cycle in full
+  t = m.statementFor('CIB', 5, [...es, { id: 'p3', date: '2026-12-03', amount: 5000, type: 'Income', category: 'Income', description: 'Card payment', account: 'CIB' }], [], '2026-12-04');
+  ok(t.prevDue === 0 && t.payments === 5000 && t.total === 14793.91, `a later payment lowers this cycle (${t.total})`);
+  // overpaying the last statement carries the excess as credit
+  t = m.statementFor('CIB', 5, es.map((e) => (e.id === 'pay' ? { ...e, amount: 50000 } : e)), [], '2026-12-02');
+  ok(t.prevDue === 0 && t.payments === 26000 && t.total === -6206.09, `overpaid by 26,000: this cycle in credit ${t.total}`);
+  // a payment dated inside the last statement's cycle paid the one before it: ignored
+  t = m.statementFor('CIB', 5, [...es.filter((e) => e.id !== 'pay'), { id: 'old', date: '2026-10-10', amount: 9000, type: 'Income', category: 'Income', description: 'Card payment', account: 'CIB' }], [], '2026-12-02');
+  ok(t.prevDue === 24000 && t.payments === 0, 'a payment inside the last cycle does not pay it');
+  // dueDays from the account
+  t = m.cardCredit({ ...card, dueDays: 20 }, es, [], '2026-12-02').statement;
+  ok(t.dueDate === '2026-11-25' && t.dueDays === 20, `dueDays 20: due ${t.dueDate}`);
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');

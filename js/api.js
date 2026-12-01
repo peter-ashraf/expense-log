@@ -173,6 +173,11 @@ function demoTransport(cfg = {}) {
                 if (cl < 0) throw new Error('Credit limit cannot be negative.');
                 a.creditLimit = cl > 0 ? Math.round(cl * 100) / 100 : 0;
               }
+              if (op.dueDays !== undefined) {
+                const dd = Math.round(Number(op.dueDays) || 0);
+                if (op.dueDays !== '' && op.dueDays !== 0 && op.dueDays !== null && !(dd >= 1 && dd <= 60)) throw new Error('Payment due must be 1 to 60 days after closing.');
+                a.dueDays = dd >= 1 && dd <= 60 ? dd : 0;
+              }
             } else if (op.type === 'saveInstallment') {
               const d = op.data || {};
               if (!(Number(d.principal) > 0)) throw new Error('Amount must be greater than zero.');

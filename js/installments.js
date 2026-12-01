@@ -182,40 +182,85 @@ export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|set
 // as monthTotals does) is skipped.
 const CREDIT_RE = /refund|reversal|chargeback|(?:card|credit card|statement|bill)\s+payment|سداد|استرجاع|رد مبلغ/i;
 export const isCardCredit = (e) => e.type === 'Income' && (e.category === 'Refund' || [e.category, e.sub, e.description].some((t) => CREDIT_RE.test(String(t || ''))));
-export function statementFor(accountName, closingDay, entries, plans, today) {
+export const DEFAULT_DUE_DAYS = 25;
+export const dueDaysOf = (account) => { const n = Math.round(Number(account && account.dueDays)); return n >= 1 && n <= 60 ? n : DEFAULT_DUE_DAYS; };
+const REFUND_RE = /refund|reversal|chargeback|استرجاع|رد مبلغ/i;
+// A card credit that gives money back for a purchase (it lowers the cycle it is dated in) rather than paying a statement.
+export const isRefund = (e) => isCardCredit(e) && (e.category === 'Refund' || [e.category, e.sub, e.description].some((t) => REFUND_RE.test(String(t || ''))));
+function addDays(date, n) {
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
+
+// The card as a bank runs it ("up to 55 days interest-free"): each cycle closes on the closing day into a statement
+// that is due `dueDays` later (default 25). Two cycles matter:
+//   last statement (prevFrom..prevTo): its charges − its refunds, paid by card payments dated AFTER it closed
+//     (a payment dated inside that cycle paid the statement before it, so it is ignored). Payments go to the oldest
+//     balance first, as banks apply them, so a payment after the due date still settles it first. prevDue = what is
+//     still unpaid; anything paid beyond it carries to the open cycle as `payments`.
+//   open cycle (from..to): charges − refunds dated in it − payments beyond the last statement − `carried` (a last
+//     statement that ended in credit). `total` is what the next statement will be so far (negative = in credit).
+// Statements before the last one are taken as settled.
+export function statementFor(accountName, closingDay, entries, plans, today, dueDays) {
   const key = cycleKeyOf(today, closingDay);
+  const prevKey = addMonths(key, -1);
   const { from, to } = cycleRange(key, closingDay);
+  const { from: prevFrom, to: prevTo } = cycleRange(prevKey, closingDay);
+  const dd = (() => { const n = Math.round(Number(dueDays)); return n >= 1 && n <= 60 ? n : DEFAULT_DUE_DAYS; })();
+  const dueDate = addDays(prevTo, dd);
   const acc = String(accountName).toLowerCase();
-  let purchases = 0, installments = 0, fees = 0, credits = 0;
+  const cyc = () => ({ purchases: 0, installments: 0, fees: 0, refunds: 0 });
+  const open = cyc(), prev = cyc();
+  let paidAfter = 0, pending = 0;
   const have = new Set();
   const planned = new Set((plans || []).map((p) => String(p.entryId)));
   for (const e of entries) {
     if (String(e.account).toLowerCase() !== acc) continue;
     have.add(e.id);
-    if (e.date < from || e.date > to || e.converted || planned.has(String(e.id))) continue;
-    if (e.type === 'Income') { if (isCardCredit(e)) credits += e.amount; }
-    else if (e.category === INST_CATEGORY && e.sub === FEE_SUB) fees += e.amount;
-    else if (e.category === INST_CATEGORY || planOfEntryId(e.id)) installments += e.amount;
-    else purchases += e.amount;
+    if (e.date < prevFrom || e.date > to || e.converted || planned.has(String(e.id))) continue;
+    const c = e.date >= from ? open : prev;
+    if (e.type === 'Income') {
+      if (!isCardCredit(e)) continue;
+      if (isRefund(e)) c.refunds += e.amount;
+      else if (c === open) paidAfter += e.amount;   // a payment inside the last statement's cycle paid an older one
+    } else if (e.category === INST_CATEGORY && e.sub === FEE_SUB) c.fees += e.amount;
+    else if (e.category === INST_CATEGORY || planOfEntryId(e.id)) c.installments += e.amount;
+    else c.purchases += e.amount;
   }
-  let pending = 0;
-  for (const p of plans) {
+  for (const p of plans || []) {
     if (String(p.account).toLowerCase() !== acc) continue;
     for (const x of expectedEntries(p, closingDay, key, today)) {
-      if (have.has(x.id) || cycleKeyOf(x.date, closingDay) !== key) continue;
-      if (x.sub === FEE_SUB) fees += x.amount; else installments += x.amount;
-      pending += x.amount;
+      if (have.has(x.id)) continue;
+      const k = cycleKeyOf(x.date, closingDay);
+      const c = k === key ? open : k === prevKey ? prev : null;
+      if (!c) continue;
+      if (x.sub === FEE_SUB) c.fees += x.amount; else c.installments += x.amount;
+      if (c === open) pending += x.amount;
     }
   }
-  return { key, from, to, purchases: r2(purchases), installments: r2(installments), fees: r2(fees), credits: r2(credits), pending: r2(pending), total: r2(purchases + installments + fees - credits) };
+  const prevCharges = r2(prev.purchases + prev.installments + prev.fees);
+  const prevNet = r2(prevCharges - prev.refunds);
+  const prevPaid = r2(Math.min(paidAfter, Math.max(0, prevNet)));
+  const prevDue = r2(Math.max(0, prevNet - prevPaid));
+  const payments = r2(paidAfter - prevPaid);
+  const carried = r2(Math.max(0, -prevNet));
+  const refunds = r2(open.refunds);
+  const total = r2(open.purchases + open.installments + open.fees - refunds - payments - carried);
+  return {
+    key, from, to, purchases: r2(open.purchases), installments: r2(open.installments), fees: r2(open.fees),
+    refunds, payments, carried, credits: r2(refunds + payments + carried), pending: r2(pending), total,
+    prevKey, prevFrom, prevTo, dueDays: dd, dueDate, prevCharges, prevRefunds: r2(prev.refunds), prevPaid, prevDue,
+    overdue: prevDue > 0 && String(today) > dueDate, owedNow: r2(prevDue + Math.max(0, total)),
+  };
 }
 
-// "Available credit" on a card with a credit limit: the limit − the open statement's total (a card in credit,
-// i.e. a negative total, ADDS to the available credit) − installment principal not billed yet. Earlier cycles are taken as settled.
-export function availableCredit(creditLimit, statementTotal, held) {
+// "Available credit" on a card with a credit limit: the limit − the last statement still unpaid − the open cycle's
+// total (a cycle in credit, i.e. a negative total, ADDS to the available credit) − installment principal not billed yet.
+export function availableCredit(creditLimit, statementTotal, held, prevDue) {
   const lim = Number(creditLimit) || 0;
   if (!(lim > 0)) return null;
-  return r2(lim - (Number(statementTotal) || 0) - (Number(held) || 0));
+  return r2(lim - (Number(prevDue) || 0) - (Number(statementTotal) || 0) - (Number(held) || 0));
 }
 
 // Principal still owed on a card's running plans after what is billed so far: it holds part of the card's limit.
@@ -230,9 +275,9 @@ export function unpaidPrincipal(accountName, plans, nowKey) {
 // balance after it, so nothing is counted twice.
 export function cardCredit(account, entries, plans, today) {
   const cd = (account && account.closingDay) || 0;
-  const statement = statementFor(account.name, cd, entries, plans, today);
+  const statement = statementFor(account.name, cd, entries, plans, today, account && account.dueDays);
   const held = unpaidPrincipal(account.name, plans, statement.key);
-  return { statement, held, available: availableCredit(account.creditLimit, statement.total, held) };
+  return { statement, held, available: availableCredit(account.creditLimit, statement.total, held, statement.prevDue) };
 }
 
 // ---- running balance vs. budget. A converted purchase is money that left the card in its month, so the running

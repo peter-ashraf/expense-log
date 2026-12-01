@@ -412,11 +412,27 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
           <Priv on={privacyBlur}>{formatAmt(Math.abs(s.total))}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{s.total < 0 ? `${currency} CR` : currency}</span>
         </div>
       </div>
+      {(s.prevDue > 0 || s.prevPaid > 0) && (
+        <div className="mt-2 pb-2 border-b flex items-start justify-between gap-2 text-[11px]" data-testid="last-statement" style={{ borderColor: 'var(--border-subtle)' }}>
+          <span style={{ color: 'var(--text-secondary)' }}>
+            Last statement (closed {util.dateLong(s.prevTo)}) <Priv on={privacyBlur}>{formatAmt(s.prevCharges - s.prevRefunds)}</Priv>, paid <Priv on={privacyBlur}>{formatAmt(s.prevPaid)}</Priv>, due {util.dateLong(s.dueDate)}
+          </span>
+          <span className="tabular-nums font-semibold whitespace-nowrap" style={{ color: s.prevDue > 0 ? (s.overdue ? 'var(--negative)' : 'var(--text-primary)') : 'var(--positive)' }}>
+            {s.prevDue > 0 ? <Priv on={privacyBlur}>{formatAmt(s.prevDue)}</Priv> : 'settled'}
+          </span>
+        </div>
+      )}
       <div className="mt-2 space-y-0.5">
         {line('Card purchases', formatAmt(s.purchases))}
         {(s.installments > 0 || (view.plans || []).length > 0) && line('Installments due', formatAmt(s.installments))}
         {s.fees > 0 && line('Fees', formatAmt(s.fees))}
-        {s.credits > 0 && line('Refunds & payments', `−${formatAmt(s.credits)}`)}
+        {s.refunds > 0 && line('Refunds', `−${formatAmt(s.refunds)}`)}
+        {s.payments > 0 && line('Payments', `−${formatAmt(s.payments)}`)}
+        {s.carried > 0 && line('Credit from last statement', `−${formatAmt(s.carried)}`)}
+        <div className="flex items-center justify-between text-[11px] pt-0.5">
+          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>This cycle so far</span>
+          <span className="tabular-nums font-semibold" style={{ color: s.total < 0 ? 'var(--positive)' : 'var(--text-primary)' }}><Priv on={privacyBlur}>{`${s.total < 0 ? '−' : ''}${formatAmt(Math.abs(s.total))}`}</Priv></span>
+        </div>
       </div>
       {avail !== null && (
         <div className="mt-2 pt-2 border-t" data-testid="available-credit" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -427,14 +443,16 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             </span>
           </div>
           <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv>{s.total < 0
+            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv>
+            {s.prevDue > 0 ? <> − last statement unpaid <Priv on={privacyBlur}>{formatAmt(s.prevDue)}</Priv></> : null}
+            {s.total < 0
               ? <> + credit <Priv on={privacyBlur}>{formatAmt(-s.total)}</Priv></>
-              : <> − this statement <Priv on={privacyBlur}>{formatAmt(s.total)}</Priv></>}
+              : <> − this cycle <Priv on={privacyBlur}>{formatAmt(s.total)}</Priv></>}
             {held > 0 ? <> − plans left <Priv on={privacyBlur}>{formatAmt(held)}</Priv></> : null}
           </div>
         </div>
       )}
-      {s.total < 0 && (
+      {s.total < 0 && !(s.prevDue > 0) && (
         <div className="text-[10px] mt-1.5" style={{ color: 'var(--positive)' }}>Nothing to pay · the card is in credit</div>
       )}
       {s.pending > 0 && (

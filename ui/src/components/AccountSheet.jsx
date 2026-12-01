@@ -148,6 +148,21 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                         />
                         <span className="set-unit">day</span>
                       </FieldRow>
+                      <FieldRow label="Payment due (days after closing)" sub="Empty = 25" htmlFor="acc-due">
+                        <input
+                          id="acc-due"
+                          type="number"
+                          inputMode="numeric"
+                          min="1"
+                          max="60"
+                          placeholder="25"
+                          value={sheet.due || ''}
+                          onChange={(e) => set({ due: e.target.value })}
+                          className="set-input"
+                          style={{ width: 80 }}
+                        />
+                        <span className="set-unit">days</span>
+                      </FieldRow>
                     </Section>
                   )}
                 </>

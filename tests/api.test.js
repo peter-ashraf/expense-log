@@ -527,6 +527,8 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   ok(r.rejected.length === 1 && /Credit limit/.test(r.rejected[0].error) && r.accounts[0].creditLimit === 150000.56 && r.accounts[0].limit === 8000, 'a negative credit limit is refused; an older app changing the monthly limit keeps it');
   r = call('push', { ops: [{ opId: 'cl4', type: 'updateAccount', id: 'u-cl4', name: 'Credit Card', creditLimit: 0, limit: 9000 }] });
   ok(r.accounts[0].creditLimit === 0 && accSh.get(2, 6) === '', 'clearing the credit limit empties the cell');
+  r = call('push', { ops: [{ opId: 'dd1', type: 'updateAccount', id: 'u-dd1', name: 'Credit Card', dueDays: 21 }, { opId: 'dd2', type: 'updateAccount', id: 'u-dd2', name: 'Credit Card', dueDays: 99 }] });
+  ok(r.applied.join() === 'dd1' && r.rejected.length === 1 && r.accounts[0].dueDays === 21 && accSh.get(1, 8) === 'Payment Due Days' && accSh.get(2, 8) === 21, 'payment due days saved in column H; out of range refused');
 
   r = call('push', { ops: [{ opId: 'ip0', type: 'add', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
   const sept = ss.getSheetByName('Sept-26');
