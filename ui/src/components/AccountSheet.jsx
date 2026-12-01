@@ -111,6 +111,22 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                       <span className="set-unit">{currency}</span>
                     </FieldRow>
                   </Section>
+                  <Section title="Bank SMS" footer="The 4 digits your bank's texts mention (ending with 1234). Bank SMS for this card are logged to it; set the same digits in the Shortcut automation.">
+                    <FieldRow label="Card last 4 digits" sub={sheet.last4 && !/^\d{4}$/.test(sheet.last4) ? 'Enter exactly 4 digits' : 'Optional'} htmlFor="acc-last4">
+                      <input
+                        id="acc-last4"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={4}
+                        autoComplete="off"
+                        placeholder="1234"
+                        value={sheet.last4 || ''}
+                        onChange={(e) => set({ last4: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                        className="set-input"
+                        style={{ width: 80 }}
+                      />
+                    </FieldRow>
+                  </Section>
                   {installmentsOn && (
                     <Section title="From the bank" footer="The credit limit only feeds Available credit; it is not your budget.">
                       <FieldRow label="Credit limit" sub="Optional" htmlFor="acc-credit">

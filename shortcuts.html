@@ -75,10 +75,19 @@ a { color:var(--accent); } .step { overflow-wrap:anywhere; }
     <ol>
       <li>Open <b>Shortcuts → Automation → +</b> and choose <b>Message</b>.</li>
       <li><b>Message Contains:</b> the <b>last 4 digits of your card</b>, e.g. <code>1234</code>. Type only the digits: no <code>#</code>, because some banks write “# 1234” or “بـ 1234”.</li>
-      <li><b>Sender</b> (optional): your bank’s SMS name, to ignore other senders.</li>
+      <li><b>Sender</b> (optional): your bank’s SMS name (e.g. <code>CIB</code>), to ignore other senders.</li>
       <li>Tap <b>Next</b>, pick <b>Run Immediately</b>, and turn <b>Notify When Run</b> off.</li>
       <li>Choose the Shortcut you just installed. Open its settings and make sure the <b>sms</b> field uses the <b>Message</b> from the trigger (the text that arrived).</li>
       <li>If iPhone asks to use your <b>location</b>, allow it. This is optional and only adds <i>where</i> you paid.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">+</span>More than one credit card?</h2>
+    <ol>
+      <li>Make <b>one automation per card</b>. Each one has <b>Message Contains</b> set to <b>that card’s last 4 digits</b>. Everything else is identical: the same Shortcut, <b>Run Immediately</b>, <b>Notify When Run</b> off.</li>
+      <li>In the app, open <b>Settings → Wallets &amp; cards</b>, tap <b>Edit</b> on each card and type the same 4 digits in <b>Card last 4 digits</b>. Bank texts (purchases, refunds and installment approvals) then go to the card whose digits they mention. A text with digits you haven’t set goes to your main card.</li>
+      <li>Alternative: if you prefer a single automation, set <b>Sender</b> to your bank’s name (e.g. <code>CIB</code>) and leave <b>Message Contains</b> empty. The app still routes each text by the digits inside it, as long as every card has its last 4 digits set. The one-per-card way is the safer one, because it only ever runs for your own card’s texts.</li>
     </ol>
   </section>
 

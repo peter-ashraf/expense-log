@@ -287,10 +287,10 @@ export function addSub(category, name) {
 const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0, creditLimit: 0 };
 
 function mergedAccounts() {
-  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0 }));
+  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0, last4: clean4(a.last4) }));
   for (const o of S.queue) {
     if (o.type === 'addAccount') {
-      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0 });
+      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0, last4: '' });
     } else if (o.type === 'updateAccount') {
       const a = list.find((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (!a) continue;
@@ -299,6 +299,7 @@ function mergedAccounts() {
       if (o.accType !== undefined) a.type = o.accType === 'cash' ? 'cash' : 'card';
       if (o.closingDay !== undefined) a.closingDay = cleanDay(o.closingDay);
       if (o.creditLimit !== undefined) a.creditLimit = Number(o.creditLimit) > 0 ? round2(o.creditLimit) : 0;
+      if (o.last4 !== undefined) a.last4 = clean4(o.last4);
     } else if (o.type === 'deleteAccount') {
       const i = list.findIndex((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (i > 0) list.splice(i, 1);
@@ -307,6 +308,7 @@ function mergedAccounts() {
   return list;
 }
 
+const clean4 = (v) => { const t = String(v == null ? '' : v).replace(/\D/g, ''); return t.length === 4 ? t : ''; };
 const cleanDay = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 0; };
 
 function resolveAccountName(list, name) {

@@ -252,6 +252,11 @@ export default function SettingsView({
       return;
     }
     const closing = closeRaw ? closeN : 0;
+    const last4 = String(d.last4 || '').trim();
+    if (!isCash && last4 && !/^\d{4}$/.test(last4)) {
+      toast.error('Card last 4 digits must be exactly 4 digits');
+      return;
+    }
     if (d.mode === 'add') {
       const err = store.nameError(d.name, allAccounts.map((a) => a.name));
       if (err) {
@@ -259,6 +264,7 @@ export default function SettingsView({
         return;
       }
       const name = store.addAccount(d.name.trim(), d.type, numOrZero(isCash ? d.cash : d.limit));
+      if (!isCash && last4) store.updateAccount(name, { last4 });
       if (!isCash && installmentsOn) {
         const patch = {};
         if (numOrZero(d.credit)) patch.creditLimit = numOrZero(d.credit);
@@ -283,6 +289,7 @@ export default function SettingsView({
     } else {
       const lim = numOrZero(d.limit);
       if (lim !== (acc.limit > 0 ? acc.limit : 0)) patch.limit = lim;
+      if (last4 !== (acc.last4 || '')) patch.last4 = last4;
       if (installmentsOn) {
         const cl = numOrZero(d.credit);
         if (cl !== (acc.creditLimit || 0)) patch.creditLimit = cl;
@@ -699,7 +706,7 @@ export default function SettingsView({
   );
 
   const openAddSheet = () =>
-    setAccSheet({ mode: 'add', type: 'card', name: '', limit: '', credit: '', closing: '', cash: '' });
+    setAccSheet({ mode: 'add', type: 'card', name: '', limit: '', credit: '', closing: '', last4: '', cash: '' });
   const openEditSheet = (acc) => {
     const cashNow = acc.type === 'cash' ? cashLeft(viewData, acc) : null;
     setAccSheet({
@@ -710,6 +717,7 @@ export default function SettingsView({
       limit: acc.limit > 0 && acc.type !== 'cash' ? String(acc.limit) : '',
       credit: acc.creditLimit > 0 ? String(acc.creditLimit) : '',
       closing: acc.closingDay ? String(acc.closingDay) : '',
+      last4: acc.last4 || '',
       cash: cashNow !== null ? String(cashNow) : '',
       cashInit: cashNow !== null ? String(cashNow) : '',
     });
@@ -869,6 +877,7 @@ export default function SettingsView({
                             {isMain ? ' · Main' : ''}
                           </div>
                           <div className="text-[20px] font-bold leading-tight mt-0.5 truncate">{acc.name}</div>
+                          {!isCash && acc.last4 && <div className="text-[12px] opacity-80 tabular-nums mt-0.5">•••• {acc.last4}</div>}
                         </div>
                         {!isViewer && (
                           <button
@@ -931,6 +940,15 @@ export default function SettingsView({
                   </div>
                 );
               })}
+
+              {!isViewer && liveAccs.filter((a) => a.type !== 'cash').length >= 2 && liveAccs.some((a) => a.type !== 'cash' && !a.last4) && (
+                <p className="px-4 text-[12px] leading-snug" style={{ color: 'var(--text-muted)' }} data-testid="last4-hint">
+                  With several cards, set each card's last 4 digits (tap Edit) so bank SMS go to the right one.{' '}
+                  <a href="https://cc-expenses.pages.dev/shortcuts" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>
+                    Shortcut guide
+                  </a>
+                </p>
+              )}
 
               {archivedAccs.length > 0 && (
                 <Section title="Archived" footer="Archived accounts are hidden from Home and the entry sheet. Their entries stay.">
@@ -1929,6 +1947,7 @@ export default function SettingsView({
                 />
                 <Row
                   label="Set up bank SMS automation"
+                  sub="One automation per card; set each card's last 4 digits in Wallets & cards"
                   onClick={() => window.open('https://cc-expenses.pages.dev/shortcuts', '_blank', 'noopener')}
                   right={<ExternalLink size={16} style={{ color: 'var(--text-muted)' }} />}
                 />

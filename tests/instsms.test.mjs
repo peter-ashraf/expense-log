@@ -54,6 +54,14 @@ test('an account named with the last 4 digits wins', () => {
   assert.deepEqual(matchInstallmentEntries(want, entries, acc, [], today).map((e) => e.id), ['b']);
 });
 
+test('the last4 field routes to the right card; name fallback; no match keeps every card', () => {
+  const acc = [{ name: 'Credit Card', type: 'card', last4: '1111' }, { name: 'Visa Gold', type: 'card', last4: '4029' }, { name: 'Cash', type: 'cash' }];
+  const entries = [E('a', '2026-11-28', 15199, 'Zanussi', 'Credit Card'), E('b', '2026-11-28', 15199, 'Zanussi', 'Visa Gold')];
+  assert.deepEqual(matchInstallmentEntries(want, entries, acc, [], today).map((e) => e.id), ['b']);
+  assert.deepEqual(matchInstallmentEntries({ ...want, last4: '1111' }, entries, acc, [], today).map((e) => e.id), ['a']);
+  assert.deepEqual(matchInstallmentEntries({ ...want, last4: '9999' }, entries, acc, [], today).map((e) => e.id).sort(), ['a', 'b']);
+});
+
 test('the plan: start = cycle of the first installment, pay day 15, monthly override', () => {
   const entry = E('a', '2026-11-28', 15199, 'Zanussi - Obour');
   const p = planFromInstallmentSms(want, entry, 0);

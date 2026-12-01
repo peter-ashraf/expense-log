@@ -198,6 +198,18 @@ ok(rows[0].description.length > 0, 'the note keeps the original (Arabic) words')
   ok(parseMessages('قهوة بخمسين', { today, categories, accounts: [{ name: 'Visa Gold', type: 'card', archived: false }, { name: 'Cash', type: 'cash', archived: false }], history: [] })[0].account === 'Visa Gold', 'the "credit card" default is whichever card account comes first');
   ok(parseMessages('قهوة بخمسين', { today, categories, accounts: [], history: [] })[0].account === '', 'no accounts at all: nothing invented');
 
+  // two cards: bank SMS go to the card whose "Card last 4 digits" matches, else a card named with them, else the default
+  const two = [{ name: 'Credit Card', type: 'card', archived: false }, { name: 'Visa Gold', type: 'card', archived: false, last4: '4029' }, { name: 'Cash', type: 'cash', archived: false }];
+  const sms2 = (t, accs = two) => parseMessages(t, { today, categories, accounts: accs, history: [] })[0];
+  ok(sms2('Your credit card ending with#4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02').account === 'Visa Gold', 'SMS "ending with#4029" goes to the card with that last 4');
+  ok(sms2('Your credit card ending with 4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02').account === 'Visa Gold', 'SMS "ending with 4029" too');
+  ok(sms2('Your credit card ending with#1111 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02').account === 'Credit Card', 'unknown digits fall back to the default card');
+  ok(sms2('Your credit card ending with#4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02', [two[0], { name: 'CIB 4029', type: 'card', archived: false }, two[2]]).account === 'CIB 4029', 'no last4 field: a card named with the digits');
+  ok(sms2('Your credit card ending with#4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02', [{ name: 'CIB 4029', type: 'card', archived: false }, { ...two[1], name: 'Other' }]).account === 'Other', 'the last4 field beats a name that merely contains the digits');
+  ok(sms2('تم سداد مبلغ 15940.41 جم فى بطاقتكم الائتمانية المنتهية بـ 4029 بتاريخ 30-09-26').account === 'Visa Gold', 'Arabic "المنتهية بـ 4029" routes');
+  ok(sms2('تم استلام الطلب لرد مبلغ من Jumia Mall بقيمة EGP -686.25 وسيتم اضافته للبطاقة الائتمانية # 4029 بمجرد استلام المبلغ من التاجر.').account === 'Visa Gold', 'refund request "# 4029" routes');
+  ok(sms2('قهوة بخمسين').account === 'Credit Card', 'typed text ignores last 4 routing');
+
   // Egyptian vocabulary
   const sub = (t) => { const r = run(t)[0]; return r.category + '>' + r.sub; };
   ok(sub('شاي بعشرين') === 'Food>Coffee' && sub('فطار بتلاتين') === 'Food>Dining Out' && sub('عيش وخضار بستين') === 'Food>Groceries', 'food words: شاي, فطار, عيش وخضار');

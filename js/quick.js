@@ -310,9 +310,22 @@ const W_UNITS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, s
 const W_TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 
 // ------------------------------------------------------------------ accounts
+// The card digits a bank SMS mentions: "ending with#1234", "ending 1234", "# 1234", "*1234", "المنتهية بـ 1234".
+export function smsLast4(text) {
+  const t = softAr(text);
+  const m = /المنتهي(?:ه)?\s*(?:ب|برقم)?\s*(\d{4})(?!\d)/.exec(t) || /ending\s*(?:with|in)?\s*[#*x]*\s*(\d{4})(?!\d)/i.exec(t) || /(?:[*#]|\bx)\s*(\d{4})(?!\d)/i.exec(t);
+  return m ? m[1] : '';
+}
+// A card account for those digits: its own "Card last 4 digits" first, else a card whose name contains them.
+export function accountForLast4(accounts, l4) {
+  if (!l4) return null;
+  const cards = (accounts || []).filter((a) => !a.archived && a.type !== 'cash');
+  return cards.find((a) => String(a.last4 || '') === l4) || cards.find((a) => String(a.name || '').includes(l4)) || null;
+}
 function pickAccount(text, ctx, source) {
   const live = (ctx.accounts || []).filter((a) => !a.archived);
   if (!live.length) return '';
+  if (source === 'sms') { const hit = accountForLast4(live, smsLast4(text)); if (hit) return hit.name; }
   const t = norm(text);
   for (const a of live) {
     const n = norm(a.name);
@@ -417,7 +430,7 @@ export function parseInstallmentSms(text, today) {
   const monthly = toNum((mm || [])[1]);
   const mo = ar ? /(?:علي|لمده|مده)\s+(\d{1,3})\s*(?:شهر|اشهر|شهور)/.exec(t) : /(?:for|over|in)\s+(\d{1,3})\s*(?:monthly\s+install?ments|months?)/i.exec(t);
   const months = Math.round(toNum((mo || [])[1]));
-  const last4 = ((ar ? /المنتهي(?:ه)?\s*(?:ب|بـ|برقم)?\s*(\d{4})/.exec(t) : /ending\s+(?:with|in)?\s*\**(\d{4})/i.exec(t)) || /(?:\*|#|x)\s*(\d{4})\b/i.exec(t) || [])[1] || '';
+  const last4 = smsLast4(t);
   const dm = (ar ? /اول\s+قسط\s+(?:في\s+|يوم\s+|بتاريخ\s+)*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/.exec(t)
     : /first\s+install?ment\s+(?:\w+\s+){0,4}?(?:on|date)?\s*:?\s*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/i.exec(t)) || [];
   const firstDate = dm[1] ? parseDate(dm[1], today || '2000-01-01') : '';

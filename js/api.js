@@ -163,6 +163,11 @@ function demoTransport(cfg = {}) {
                 if (op.closingDay !== '' && op.closingDay !== 0 && op.closingDay !== null && !(cd >= 1 && cd <= 31)) throw new Error('Closing day must be 1 to 31.');
                 a.closingDay = cd >= 1 && cd <= 31 ? cd : 0;
               }
+              if (op.last4 !== undefined) {
+                const l4 = String(op.last4 == null ? '' : op.last4).trim();
+                if (l4 && !/^\d{4}$/.test(l4)) throw new Error('Card last 4 digits must be exactly 4 digits.');
+                a.last4 = l4;
+              }
               if (op.creditLimit !== undefined) {
                 const cl = Number(op.creditLimit) || 0;
                 if (cl < 0) throw new Error('Credit limit cannot be negative.');

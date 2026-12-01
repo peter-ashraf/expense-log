@@ -24,6 +24,7 @@ import {
   installmentCandidates,
   convertFromInstallmentSms,
   parseMessages,
+  accountForLast4,
   scheduleMicRelease,
   store,
   suggestNote,
@@ -1491,7 +1492,7 @@ function InstallmentSmsCard({ info, today, accounts, categories, currency, onDon
   };
   const logAndConvert = () => {
     const live = (accounts || []).filter((a) => !a.archived);
-    const acc = live.find((a) => info.last4 && String(a.name).includes(info.last4)) || live.find((a) => a.type === 'card') || live[0];
+    const acc = accountForLast4(live, info.last4) || live.find((a) => a.type === 'card') || live[0];
     const [y, m, d] = today.split('-');
     const guess = parseMessages(`Purchase of EGP ${info.principal} at ${info.merchant} on ${d}/${m}/${y}`, { today, categories, accounts, history: [] })[0] || {};
     const cat = guess.category || categories.order[0] || '';

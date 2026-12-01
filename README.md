@@ -163,3 +163,5 @@ in the sheet's time zone, and a change the sheet rejects now shows an error toas
   B2 is left alone). Against an older script the feature is hidden (Settings shows a hint to update it).
 - Classic UI: converted purchases are struck through and left out of its totals; plans are managed in the new UI.
 
+
+v3.25.0 (script v16): optional "Card last 4 digits" on each card (Settings > Wallets & cards; "Card Last 4" column on the Accounts tab). Bank SMS (purchase, refund, installment approval) go to the card whose digits they mention, else a card whose name contains them, else the default card. With several cards, make one Shortcut automation per card (Message Contains = that card's last 4 digits).

@@ -263,7 +263,7 @@ export function monthTotals(entries, plans) {
 }
 
 // ---- a bank's "installment approved" SMS (parseInstallmentSms in quick.js) arrives after the purchase was logged.
-// Which logged card expense does it convert? Same amount (±0.01), a card account (the one whose name carries the last 4
+// Which logged card expense does it convert? Same amount (±0.01), a card account (the one whose Card last 4 digits, else whose name, carries the
 // digits when any does), dated in the 30 days up to the SMS, not already converted; a seller / note matching the shop
 // narrows several candidates down. Returns the candidates, best first.
 const words = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
@@ -278,8 +278,9 @@ const dayNum = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') / 864000
 export function matchInstallmentEntries(info, entries, accounts, plans, smsDate) {
   const live = (accounts || []).filter((a) => !a.archived);
   const cards = live.filter((a) => a.type === 'card');
-  const byDigits = info.last4 ? live.filter((a) => String(a.name || '').includes(info.last4) || String(a.last4 || '') === info.last4) : [];
-  const allowed = new Set((byDigits.length ? byDigits : cards).map((a) => String(a.name).toLowerCase()));
+  const exact = info.last4 ? cards.filter((a) => String(a.last4 || '') === info.last4) : [];
+  const byName = info.last4 && !exact.length ? cards.filter((a) => String(a.name || '').includes(info.last4)) : [];
+  const allowed = new Set((exact.length ? exact : byName.length ? byName : cards).map((a) => String(a.name).toLowerCase()));
   const used = new Set((plans || []).map((p) => String(p.entryId || '')).filter(Boolean));
   const end = dayNum(smsDate);
   const cands = (entries || []).filter((e) => {
