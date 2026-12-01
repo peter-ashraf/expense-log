@@ -5,7 +5,7 @@ Offline-first expense tracker (PWA) that syncs to a Google Sheet through a small
 - `index.html`, `css/`, `js/`, `sw.js`, `manifest.webmanifest`, `icons/` - the static app (host on GitHub Pages).
 - `apps-script/Loader.gs` (recommended) - paste once into the Google Sheet's Apps Script project (Extensions > Apps Script), set `API_KEY`, run `setupNewSheet` (or `setupAfterImport` on an existing sheet) once, then Deploy > Web app (Execute as: Me, Access: Anyone). Automatically loads the newest `apps-script/Api.gs` with zero GCP/Apps Script API setup. (`apps-script/Api.gs` can also be pasted directly.)
 - `tests/api.test.js` - `node tests/api.test.js` checks the Apps Script logic against an in-memory fake of Sheets;
-  `node tests/subs.test.mjs` checks the subscription suggestion rules, `node tests/installments.test.mjs` the
+  `node tests/subs.test.mjs` checks the subscription suggestion rules, `node tests/longpress.test.mjs` the Activity long-press logic, `node tests/installments.test.mjs` the
   installment plan maths and statement cycles.
 
 The app has no secrets. On first launch enter the web-app URL and access key (or open `.../#u=<url>&k=<key>` once).

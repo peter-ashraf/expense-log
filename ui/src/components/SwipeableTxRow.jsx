@@ -4,6 +4,7 @@ import { motion, useMotionValue, animate } from 'motion/react';
 import { Copy, Trash2, MapPin, Check, Layers } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
+import { useLongPress } from '../lib/useLongPress';
 
 export default function SwipeableTxRow({
   tx,
@@ -18,6 +19,7 @@ export default function SwipeableTxRow({
   selectMode = false,
   isSelected = false,
   onToggleSelect,
+  onLongPressSelect,   // long-press an entry: enter selection mode with it selected
   showSwipeHint = false,
   onFirstSwipe,
   showDate = false,
@@ -27,6 +29,16 @@ export default function SwipeableTxRow({
   const [openSide, setOpenSide] = useState(null);   // 'left' (Copy/Delete) | 'right' (Installments) | null
   const isOpen = openSide !== null;
   const draggingRef = useRef(false);
+  const [pressed, setPressed] = useState(false);
+  const lp = useLongPress(
+    () => {
+      setPressed(false);
+      navigator.vibrate?.(15);
+      onLongPressSelect?.(tx.id);
+    },
+    { enabled: !selectMode && Boolean(onLongPressSelect) },
+  );
+  const stopPress = () => { lp.cancel(); setPressed(false); };
 
   const acc = accounts.find((a) => a.name === tx.account);
   const isIncome = tx.type === 'income';
@@ -44,6 +56,7 @@ export default function SwipeableTxRow({
 
   const handleDragStart = () => {
     draggingRef.current = true;
+    stopPress();
     if (showSwipeHint && onFirstSwipe) onFirstSwipe();
   };
 
@@ -64,6 +77,7 @@ export default function SwipeableTxRow({
   };
 
   const handleRowClick = () => {
+    if (lp.consumeClick()) return;   // the click that follows a long-press
     if (draggingRef.current) return;
     if (selectMode) {
       onToggleSelect?.(tx.id);
@@ -138,6 +152,10 @@ export default function SwipeableTxRow({
           x: canSwipe ? x : 0,
           backgroundColor: 'var(--bg-card-solid)',
           borderColor: isSelected ? 'var(--accent)' : 'var(--border-subtle)',
+          scale: pressed ? 0.98 : 1,
+          WebkitTouchCallout: 'none',
+          WebkitUserSelect: 'none',
+          userSelect: 'none',
         }}
         drag={canSwipe ? 'x' : false}
         dragConstraints={{ left: -136, right: canInst ? 96 : 0 }}
@@ -145,6 +163,12 @@ export default function SwipeableTxRow({
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onClick={handleRowClick}
+        onPointerDown={(e) => { lp.handlers.onPointerDown(e); if (!selectMode && onLongPressSelect) setPressed(true); }}
+        onPointerMove={lp.handlers.onPointerMove}
+        onPointerUp={() => { lp.handlers.onPointerUp(); setPressed(false); }}
+        onPointerLeave={stopPress}
+        onPointerCancel={stopPress}
+        onContextMenu={lp.handlers.onContextMenu}
         {...(selectMode
           ? { role: 'checkbox', 'aria-checked': isSelected }
           : !isViewer

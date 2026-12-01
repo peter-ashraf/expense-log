@@ -134,6 +134,11 @@ export default function ActivityView({
     return Math.round(net * 100) / 100;
   }, [entries, selectedIds]);
 
+  const startSelectWith = (id) => {
+    setSelectMode(true);
+    setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
   const exitSelectMode = () => {
     setSelectMode(false);
     setSelectedIds([]);
@@ -337,6 +342,7 @@ export default function ActivityView({
                     selectMode={selectMode}
                     isSelected={selectedSet.has(tx.id)}
                     onToggleSelect={toggleSelect}
+                    onLongPressSelect={startSelectWith}
                     showSwipeHint={gIdx === 0 && tIdx === 0 && !hasSwipedHint}
                     onFirstSwipe={onFirstSwipe}
                     isViewer={isViewer}
@@ -389,6 +395,7 @@ export default function ActivityView({
                       selectMode={selectMode}
                       isSelected={selectedSet.has(tx.id)}
                       onToggleSelect={toggleSelect}
+                    onLongPressSelect={startSelectWith}
                       showDate
                       isViewer={isViewer}
                     />
