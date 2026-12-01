@@ -2059,6 +2059,20 @@ export default function SettingsView({
 
                 <button
                   type="button"
+                  onClick={() => window.open('https://cc-expenses.pages.dev/shortcuts', '_blank', 'noopener')}
+                  className="w-full py-2.5 px-3 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-pill)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <ExternalLink size={13} />
+                  <span>Set up bank SMS automation</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => {
                     if (!armedDisconnect) {
                       setArmedDisconnect(true);

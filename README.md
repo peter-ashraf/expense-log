@@ -107,3 +107,5 @@ v3.21.3: reopening the app shows "Syncing…" straight away instead of a stale "
 v3.21.4: hiding balances no longer changes any card's height (the Home balance card, stat tiles, account rows and charts keep their layout when "Hide" is toggled).
 
 v3.21.5: the setup guide (`/setup`) gains steps for finding the web-app URL and key, rotating or revoking them, the optional iPhone bank-SMS automation, time zones and troubleshooting.
+
+v3.21.6: new standalone page `/shortcuts` for the optional iPhone bank-SMS automation (linked from Settings and the setup guide).
