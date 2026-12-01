@@ -463,6 +463,26 @@ html[data-glass="off"] #phone-shell [style*="backdrop-filter"] {
   filter: blur(8px);
   user-select: none;
 }
+/* Layout-neutral mask: real content (invisible) and dots share one grid cell, so size is identical hidden/shown */
+.priv-wrap {
+  display: inline-grid;
+  vertical-align: baseline;
+}
+.priv-real,
+.priv-dots {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.priv-real {
+  visibility: hidden;
+  pointer-events: none;
+}
+.priv-dots {
+  text-align: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  align-self: center;
+}
 
 /* ---------- Static #lock Overlay (for js/lockui.js & js/vaultui.js) ---------- */
 #lock {

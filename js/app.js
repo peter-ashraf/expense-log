@@ -2887,10 +2887,11 @@ $('#view').addEventListener('scroll', () => $('#topbar').classList.toggle('scrol
 // Background syncing: your own changes still upload right away (store.scheduleSync). Pulling other changes from the
 // sheet happens at most every 30 minutes on its own; "Sync" in the top bar or Settings does it any time.
 const AUTO_PULL_MS = 30 * 60 * 1000;
-function autoSync() {
+function needsSync() {
   const st = store.getState();
-  if (st.queue.length || Date.now() - (st.lastSync || 0) > AUTO_PULL_MS) store.sync();
+  return !!(st.queue.length || Date.now() - (st.lastSync || 0) > AUTO_PULL_MS);
 }
+function autoSync() { if (needsSync()) store.sync(); }
 window.addEventListener('online', autoSync);
 document.addEventListener('visibilitychange', () => {
   lk.onVisibility();
@@ -2898,7 +2899,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     setTimeout(() => checkSmsInbox(true), 1500);
     const dropped = store.unstick();   // a request started before iOS put the app to sleep often never comes back: drop it and ask again
-    setTimeout(dropped ? store.sync : autoSync, 700); // give a sleeping mobile connection a moment to wake
+    if (dropped || needsSync()) store.markChecking();   // say "Syncing…" now, not a stale "Synced" for the next 700ms
+    setTimeout(() => { (dropped ? store.sync : autoSync)(); store.endChecking(); }, 700); // give a sleeping mobile connection a moment to wake
   }
 });
 window.addEventListener('pageshow', () => paintTheme(themeNow));

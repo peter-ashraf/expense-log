@@ -14,7 +14,7 @@ body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 -apple-s
 h1 { font-size:30px; line-height:1.15; letter-spacing:-.02em; margin:8px 0 6px; }
 .lead { color:var(--muted); margin:0 0 18px; }
 .step { background:var(--surface); border:1px solid var(--line); border-radius:22px; padding:16px 18px; margin:14px 0; }
-.step h2 { display:flex; align-items:center; gap:10px; font-size:18px; margin:0 0 8px; }
+.step h2 { display:flex; line-height:1.25; align-items:center; gap:10px; font-size:18px; margin:0 0 8px; }
 .n { width:28px; height:28px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:14px; font-weight:800; flex:none; }
 .step ol, .step ul { margin:6px 0; padding-left:22px; } .step li { margin:4px 0; }
 .muted { color:var(--muted); } .sm { font-size:14px; }
@@ -114,12 +114,100 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
       <div id="qr"></div>
       <div class="row"><button class="btn ghost" id="copyLink">Copy one-tap link</button></div>
     </div>
-    <p class="note warn">Keep the key private. Anyone with both the address and the key can read and change your sheet. If it leaks, make a new key here, paste the script again and deploy a new version.</p>
+    <p class="note warn">Keep the key private. Anyone with both the address and the key can read and change your sheet. If it leaks, see “Lost a key or a link?” below to replace it.</p>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">?</span>Where do I find my URL and key again?</h2>
+    <p class="sm muted" style="margin-top:0">Lost them, or setting up a second phone? Both are easy to get back.</p>
+    <p style="margin:10px 0 4px"><b>The Sheet URL (web app address)</b></p>
+    <ol>
+      <li>Open your Google Sheet → <b>Extensions → Apps Script</b>.</li>
+      <li>Top right: <b>Deploy → Manage deployments</b>.</li>
+      <li>Copy the <b>Web app URL</b>. It starts with <code>https://script.google.com/macros/s/</code> and ends in <code>/exec</code>.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>The access key</b></p>
+    <ol>
+      <li>It is the private key this page made for you in step 2. If you still have this page open, it is shown in step 5.</li>
+      <li>Otherwise, in Apps Script click the <b>gear</b> (Project Settings) → scroll to <b>Script Properties</b> → the value next to <code>API_KEY</code>.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>Where to paste them</b></p>
+    <ul>
+      <li><b>In the app:</b> the first screen asks for <b>Sheet API address</b> (the URL) and <b>Access key</b> (the key).</li>
+      <li><b>In the iPhone Shortcut</b> (optional step below): it asks for the same two things when you install it.</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">★</span>Optional: bank SMS automation (iPhone)</h2>
+    <p class="note warn"><b>This step is optional.</b> Without it the app works fully: add entries by hand, use <b>Quick add</b>, or paste a bank SMS into Quick add and it fills in the entry for you. Only do this if you want new bank texts to be logged for you automatically.</p>
+    <p style="margin:10px 0 4px"><b>1. Install the Shortcut</b></p>
+    <ol>
+      <li>On the iPhone, open <a href="https://www.icloud.com/shortcuts/c667da920f044ee9a2502a23d2512bbb" target="_blank" rel="noopener"><b>this Shortcut link</b></a> and tap <b>Add Shortcut</b>.</li>
+      <li>It asks for the <b>web app URL</b> and the <b>access key</b>. Paste the two you used in step 5.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>2. Make it run when a bank text arrives</b></p>
+    <ol>
+      <li>Open <b>Shortcuts → Automation → +</b> and choose <b>Message</b>.</li>
+      <li><b>Message Contains:</b> the <b>last 4 digits of your card</b>, e.g. <code>1234</code>. Type only the digits: no <code>#</code>, because some banks write “# 1234” or “بـ 1234”.</li>
+      <li><b>Sender</b> (optional): your bank’s SMS name, to ignore other senders.</li>
+      <li>Tap <b>Next</b>, pick <b>Run Immediately</b>, and turn <b>Notify When Run</b> off.</li>
+      <li>Choose the Shortcut you just installed. Open its settings and make sure the <b>sms</b> field uses the <b>Message</b> from the trigger (the text that arrived).</li>
+      <li>If iPhone asks to use your <b>location</b>, allow it. This is optional and only adds <i>where</i> you paid.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>3. Test it</b></p>
+    <ol>
+      <li>Send yourself (or forward) a bank text that has your 4 digits.</li>
+      <li>Open your Google Sheet: the <b>SMS Inbox</b> tab should have <b>one new row</b>.</li>
+      <li>Open the app and sync. The entry is logged.</li>
+    </ol>
+    <p class="note"><b>Good to know.</b> Texts that arrive while the phone is offline are not queued: paste them into <b>Quick add</b> yourself. Texts that contain your digits but are not purchases (one-time codes and the like) are ignored safely. <b>Android</b> can’t run this automation, so paste the SMS into Quick add instead.</p>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">⟳</span>Lost a key or a link? Revoke it</h2>
+    <p style="margin:6px 0 4px"><b>Replace the access key</b> (the old one stops working at once)</p>
+    <ol>
+      <li>On this page tap <b>↻</b> in step 2 to make a new key, and keep it.</li>
+      <li>In Apps Script, open the code and look at the line near the top: <code>var API_KEY = '…'</code>.
+        <ul>
+          <li><b>If it holds your old key:</b> replace it with the new key and <b>Save</b>. The sheet copies it into its saved settings on the next request. Do not edit Script Properties instead: the old key in the code would put itself back.</li>
+          <li><b>If it says <code>PASTE-YOUR-SECRET-KEY-HERE</code></b> (this happens after the script updated itself): go to <b>Project Settings</b> (gear) → <b>Script Properties</b> → edit <code>API_KEY</code> and paste the new key. Or paste the new key on that code line and save; either works.</li>
+        </ul></li>
+      <li>Paste the new key into the app (Settings → About → Disconnect, then connect again) and into the Shortcut.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>Replace the web app URL</b> (the old address stops working)</p>
+    <ol>
+      <li>Apps Script → <b>Deploy → Manage deployments</b> → choose the deployment → <b>Archive</b>.</li>
+      <li><b>Deploy → New deployment</b> as in step 4 (Execute as <b>Me</b>, access <b>Anyone</b>). Copy the new URL.</li>
+      <li>Update the app and the Shortcut with the new URL. Do this together with a new key if both leaked.</li>
+    </ol>
+    <p style="margin:10px 0 4px"><b>View-only links</b> you shared with family</p>
+    <ul><li>In the app: <b>Settings → Share view-only</b>, find the person, tap <b>Revoke</b>. Their link stops at once and your key is never involved.</li></ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">⏱</span>Set your time zone</h2>
+    <p class="sm muted" style="margin-top:0">So times in the <b>SMS Inbox</b> tab show your local time, not someone else’s.</p>
+    <ol>
+      <li>In the Google Sheet: <b>File → Settings → Time zone</b>, pick yours, <b>Save</b>.</li>
+      <li>In Apps Script: <b>Project Settings</b> (gear) → <b>Time zone</b> → pick the same one.</li>
+    </ol>
+  </section>
+
+  <section class="step">
+    <h2><span class="n">!</span>Something not working?</h2>
+    <ul>
+      <li><b>“Unauthorized”</b>: the access key in the app (or Shortcut) doesn’t match. Copy it again from <b>Script Properties → API_KEY</b>.</li>
+      <li><b>“Sync issue”</b>: the web app URL is wrong, or the deployment isn’t set to <b>Who has access: Anyone</b>. Check <b>Deploy → Manage deployments</b>, and that the URL ends in <code>/exec</code>.</li>
+      <li><b>App shows old data</b>: tap the sync button at the top right (it says Synced or Syncing).</li>
+      <li><b>Nothing logs from SMS</b>: open the automation and check <b>Message Contains</b> (just the 4 digits) and that it is set to <b>Run Immediately</b>. Then look at the <b>SMS Inbox</b> tab: if the text is there, open the app and sync; if not, the Shortcut didn’t run or has a wrong URL or key.</li>
+    </ul>
   </section>
 
   <section class="step">
     <h2><span class="n">✓</span>Updates are automatic</h2>
-    <p class="sm" style="margin:0">When the app needs a newer script, it asks your sheet to update itself (same address, your key and data untouched). You can see it in the app under <b>Settings → About → Google Sheet script</b>. If it ever says it can’t, the message there tells you what to switch on.</p>
+    <p class="sm" style="margin:0">When the app needs a newer script, it asks your sheet to update itself (same address, your key and data untouched). You can see it in the app under <b>Settings → About → Google Sheet script</b>. If it ever says it can’t, the message there tells you what to switch on. To update the app itself, use <b>Settings → About → Update app now</b>.</p>
   </section>
 </div>
 <div class="toast" id="toast"></div>

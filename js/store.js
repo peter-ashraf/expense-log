@@ -612,6 +612,20 @@ export function unstick(ms = 15000) {
   return true;
 }
 
+// Reopening the app: show "Syncing…" right away instead of a stale "Synced" while the wake-up delay runs.
+let preCheck = null;
+export function markChecking() {
+  if (!transport || syncing || S.status === 'syncing') return;
+  preCheck = S.status;
+  S.status = 'syncing';
+  emit();
+}
+// If no sync actually started, put the previous status back.
+export function endChecking() {
+  if (preCheck !== null && !syncing && S.status === 'syncing') { S.status = preCheck; emit(); }
+  preCheck = null;
+}
+
 export async function sync() {
   unstick(150000);   // watchdog: never stay "Syncing…" forever
   if (!transport || syncing) return;
@@ -620,6 +634,7 @@ export async function sync() {
     emit();
     return;
   }
+  preCheck = null;
   syncing = true;
   syncStarted = Date.now();
   const ctl = new AbortController();

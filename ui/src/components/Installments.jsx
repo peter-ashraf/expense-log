@@ -4,6 +4,7 @@ import { CalendarClock, CreditCard, Layers, Trash2, X, Zap } from 'lucide-react'
 import { toast } from 'sonner';
 import { formatAmt } from '../lib/helpers';
 import { inst, mapPlanUi, store, util } from '../lib/bridge';
+import Priv from './Priv';
 
 const fieldCls = 'w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none';
 const fieldStyle = { borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' };
@@ -289,7 +290,6 @@ export function PlansCard({ view, currency = 'EGP', privacyBlur = false, account
   const active = plans.filter((p) => !p.st.done);
   const finished = plans.length - active.length;
   if (!plans.length) return null;
-  const mask = (s) => (privacyBlur ? '••••' : s);
   return (
     <div className="surface-card p-3.5" data-testid="plans-card">
       <div className="flex items-center justify-between mb-2.5">
@@ -307,20 +307,20 @@ export function PlansCard({ view, currency = 'EGP', privacyBlur = false, account
             <button key={p.id} type="button" onClick={() => onOpen?.(p)} className="w-full p-2.5 rounded-xl border text-left" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>{p.label || 'Installment plan'}</span>
-                <span className={`font-bold tabular-nums shrink-0 ${privacyBlur ? 'privacy-mask' : ''}`} style={{ color: 'var(--text-primary)' }}>
-                  {mask(`${formatAmt(p.st.monthly)} ${currency}`)}<span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>/mo</span>
+                <span className="font-bold tabular-nums shrink-0" style={{ color: 'var(--text-primary)' }}>
+                  <Priv on={privacyBlur}>{`${formatAmt(p.st.monthly)} ${currency}`}</Priv><span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>/mo</span>
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                 <span>{p.st.closed ? 'Paid off' : `${p.st.paid}/${p.st.months} paid`} · ends {monthLabel(p.st.closed ? p.closed.slice(0, 7) : p.st.endKey)}</span>
-                <span className={`tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}>{mask(`${formatAmt(p.st.remaining)} left`)}</span>
+                <span className="tabular-nums"><Priv on={privacyBlur}>{`${formatAmt(p.st.remaining)} left`}</Priv></span>
               </div>
               <div className="h-1.5 rounded-full overflow-hidden mt-1.5" style={{ backgroundColor: 'var(--bg-pill)' }}>
                 <div className="h-full rounded-full" style={{ width: `${Math.max(3, pct)}%`, backgroundColor: 'var(--accent)' }} />
               </div>
               {p.st.math && p.st.math.cost > 0 && (
-                <div className={`text-[10px] mt-1 ${privacyBlur ? 'privacy-mask' : ''}`} style={{ color: 'var(--text-muted)' }}>
-                  {mask(`Interest + fees ${formatAmt(p.st.math.cost)} ${currency}`)}
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <Priv on={privacyBlur}>{`Interest + fees ${formatAmt(p.st.math.cost)} ${currency}`}</Priv>
                 </div>
               )}
             </button>
@@ -337,11 +337,10 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
   const s = inst.statementFor(account.name, account.closingDay || 0, all, view.plans || [], util.todayStr());
-  const mask = (x) => (privacyBlur ? '••••' : x);
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
-      <span className={`tabular-nums font-semibold ${privacyBlur ? 'privacy-mask' : ''}`} style={{ color: 'var(--text-primary)' }}>{mask(v)}</span>
+      <span className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}><Priv on={privacyBlur}>{v}</Priv></span>
     </div>
   );
   return (
@@ -355,8 +354,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             {util.dateLong(s.from)} – {util.dateLong(s.to)}{account.closingDay ? ` · closes on the ${ordinal(account.closingDay)}` : ' · calendar month'}
           </div>
         </div>
-        <div className={`text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0 ${privacyBlur ? 'privacy-mask' : ''}`} style={{ color: s.total < 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-          {mask(formatAmt(Math.abs(s.total)))} <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{s.total < 0 ? `${currency} CR` : currency}</span>
+        <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" style={{ color: s.total < 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+          <Priv on={privacyBlur}>{formatAmt(Math.abs(s.total))}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{s.total < 0 ? `${currency} CR` : currency}</span>
         </div>
       </div>
       <div className="mt-2 space-y-0.5">
@@ -370,7 +369,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
       )}
       {s.pending > 0 && (
         <div className="text-[10px] mt-1.5 inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-          <CalendarClock size={10} /> Includes {formatAmt(s.pending)} not logged yet (billed at the close)
+          <CalendarClock size={10} /> Includes <Priv on={privacyBlur}>{formatAmt(s.pending)}</Priv> not logged yet (billed at the close)
         </div>
       )}
     </div>

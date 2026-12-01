@@ -334,6 +334,10 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
   let rescueTimer = setTimeout(() => bootRescue(false), 9000);
 
   const AUTO_PULL_MS = 30 * 60 * 1000;
+  const needsSync = () => {
+    const st = store.getState();
+    return !!(st.queue.length || Date.now() - (st.lastSync || 0) > AUTO_PULL_MS);
+  };
   const autoSync = () => {
     const st = store.getState();
     if (st.queue.length || Date.now() - (st.lastSync || 0) > AUTO_PULL_MS) store.sync();
@@ -430,7 +434,8 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
     if (document.visibilityState === 'visible') {
       setTimeout(() => checkSmsInbox(true), 1500);
       const dropped = store.unstick();
-      setTimeout(dropped ? () => store.sync() : autoSync, 700);
+      if (dropped || needsSync()) store.markChecking(); // show "Syncing…" now, not a stale "Synced"
+      setTimeout(() => { (dropped ? () => store.sync() : autoSync)(); store.endChecking(); }, 700);
     }
   };
   document.addEventListener('visibilitychange', onVis);

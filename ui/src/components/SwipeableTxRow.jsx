@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import Priv from './Priv';
 import { motion, useMotionValue, animate } from 'motion/react';
 import { Copy, Trash2, MapPin, Check } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
@@ -231,14 +232,12 @@ export default function SwipeableTxRow({
 
         <div className="text-right shrink-0">
           <div
-            className={`text-[14px] font-bold tabular-nums transition-[filter] duration-200 ${
-              privacyBlur ? 'privacy-mask' : ''
-            }`}
+            className={`text-[14px] font-bold tabular-nums transition-[filter] duration-200`}
             style={{
               color: isIncome ? 'var(--positive)' : 'var(--text-primary)',
             }}
           >
-            {privacyBlur ? '••••' : tx.converted ? <s style={{ color: 'var(--text-muted)' }}>{formatAmt(tx.origAmount)}</s> : `${isIncome ? '+' : '-'}${formatAmt(tx.amount)}`}
+            <Priv on={privacyBlur} mask="••••">{tx.converted ? <s style={{ color: 'var(--text-muted)' }}>{formatAmt(tx.origAmount)}</s> : `${isIncome ? '+' : '-'}${formatAmt(tx.amount)}`}</Priv>
           </div>
           <div className="text-[10px] font-medium" style={{ color: tx.converted ? 'var(--accent)' : 'var(--text-muted)' }}>
             {tx.converted ? 'In installments' : currency}

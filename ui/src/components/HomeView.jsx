@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import Priv from './Priv';
 import { motion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import confetti from 'canvas-confetti';
@@ -391,14 +392,12 @@ export default function HomeView({
             <span
               className={`font-display text-[36px] leading-none tracking-tight tabular-nums transition-[filter] duration-200 ${
                 isKinetic ? 'font-extrabold' : 'font-bold'
-              } ${privacyBlur ? 'privacy-mask' : ''}`}
+              }`}
               style={{ color: isKinetic ? '#FFFFFF' : 'var(--text-primary)' }}
             >
-              {privacyBlur ? (
-                '••••••'
-              ) : (
+              <Priv on={privacyBlur} mask="••••••">
                 <NumberFlow value={heroAmount} format={{ maximumFractionDigits: 2 }} />
-              )}
+              </Priv>
             </span>
             <span
               className="text-[13px] font-semibold"
@@ -409,10 +408,10 @@ export default function HomeView({
           </button>
 
           <div
-            className={`mt-1 text-[11px] ${privacyBlur ? 'privacy-mask' : ''}`}
+            className={`mt-1 text-[11px]`}
             style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : 'var(--text-secondary)' }}
           >
-            {privacyBlur ? '••••' : heroSub}
+            <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
 
           {/* Budget Meter + Daily Safe Spend */}
@@ -424,8 +423,8 @@ export default function HomeView({
                   style={{ color: isKinetic ? 'rgba(255,255,255,0.84)' : 'var(--text-secondary)' }}
                 >
                   {effectiveBudget > 0 ? 'Budget: ' : 'Spent: '}
-                  <strong className={privacyBlur ? 'privacy-mask' : ''}>
-                    {privacyBlur ? '••••' : <NumberFlow value={meterUsed} format={{ maximumFractionDigits: 0 }} />}
+                  <strong>
+                    <Priv on={privacyBlur} mask="••••"><NumberFlow value={meterUsed} format={{ maximumFractionDigits: 0 }} /></Priv>
                   </strong>
                   {effectiveBudget > 0 ? (
                     <>
@@ -446,7 +445,7 @@ export default function HomeView({
                         : 'var(--accent)',
                   }}
                 >
-                  {privacyBlur ? '••' : <NumberFlow value={budgetPct} format={{ maximumFractionDigits: 0 }} />}%
+                  <Priv on={privacyBlur} mask="••"><NumberFlow value={budgetPct} format={{ maximumFractionDigits: 0 }} /></Priv>%
                 </span>
               </div>
               <div
@@ -475,16 +474,14 @@ export default function HomeView({
                   <span>
                     Safe daily spend:{' '}
                     <strong
-                      className={`tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}
+                      className={`tabular-nums`}
                       style={{ color: isKinetic ? '#FFFFFF' : 'var(--text-primary)' }}
                     >
-                      {privacyBlur ? (
-                        '••••'
-                      ) : (
+                      <Priv on={privacyBlur} mask="••••">
                         <>
                           <NumberFlow value={dailySafe} format={{ maximumFractionDigits: 0 }} /> {currency}/day
                         </>
-                      )}
+                      </Priv>
                     </strong>
                   </span>
                 ) : (
@@ -529,18 +526,14 @@ export default function HomeView({
                 />
               </div>
               <div
-                className={`mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200 ${
-                  privacyBlur ? 'privacy-mask' : ''
-                }`}
+                className={`mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200`}
                 style={{ color: isKinetic ? '#FFFFFF' : 'var(--positive)' }}
               >
-                {privacyBlur ? (
-                  '••••'
-                ) : (
+                <Priv on={privacyBlur} mask="••••">
                   <>
                     +<NumberFlow value={monthIncome} format={{ maximumFractionDigits: 2 }} />
                   </>
-                )}
+                </Priv>
               </div>
             </button>
 
@@ -569,18 +562,14 @@ export default function HomeView({
                 />
               </div>
               <div
-                className={`mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200 ${
-                  privacyBlur ? 'privacy-mask' : ''
-                }`}
+                className={`mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200`}
                 style={{ color: isKinetic ? '#FFFFFF' : 'var(--text-primary)' }}
               >
-                {privacyBlur ? (
-                  '••••'
-                ) : (
+                <Priv on={privacyBlur} mask="••••">
                   <>
                     -<NumberFlow value={monthSpent} format={{ maximumFractionDigits: 2 }} />
                   </>
-                )}
+                </Priv>
               </div>
             </button>
           </div>
@@ -619,10 +608,10 @@ export default function HomeView({
               {monthShort} {activeDay}
             </div>
             <div
-              className={`text-[15px] font-bold tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}
+              className={`text-[15px] font-bold tabular-nums`}
               style={{ color: 'var(--text-primary)' }}
             >
-              {privacyBlur ? '••••' : <NumberFlow value={activePoint.value} format={{ maximumFractionDigits: 0 }} />}{' '}
+              <Priv on={privacyBlur} mask="••••"><NumberFlow value={activePoint.value} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
               <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
                 {currency}
               </span>
@@ -794,10 +783,10 @@ export default function HomeView({
                 {nextSub.name}
               </div>
               <div
-                className={`text-[11px] font-medium tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}
+                className={`text-[11px] font-medium tabular-nums`}
                 style={{ color: 'var(--text-secondary)' }}
               >
-                {privacyBlur ? '••••' : `${formatAmt(nextSub.amount)} ${currency}`}
+                <Priv on={privacyBlur} mask="••••">{`${formatAmt(nextSub.amount)} ${currency}`}</Priv>
               </div>
             </div>
           </button>
@@ -874,9 +863,10 @@ export default function HomeView({
               const spentInAcc = allEntries
                 .filter((e) => e.type === 'expense' && e.date.slice(0, 7) === month && e.account === acc.name)
                 .reduce((s, e) => s + e.amount, 0);
-              const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc;
               const limit = isAccCash ? 0 : Number(acc.limit) || 0;
-              const heldNow = !isAccCash && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
+              // like the card hero: against a limit, principal still held by installment plans counts as used
+              const heldNow = !isAccCash && limit > 0 && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
+              const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc + heldNow;
               const share =
                 limit > 0
                   ? Math.max(4, Math.min(100, Math.round(((spentInAcc + heldNow) / limit) * 100)))
@@ -901,16 +891,14 @@ export default function HomeView({
                         {acc.name}
                       </span>
                       <span className="text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
-                        {isAccCash ? 'Cash' : 'Card'}
+                        {isAccCash ? 'Cash' : heldNow ? 'Card · incl. plans' : 'Card'}
                       </span>
                     </div>
                     <span
-                      className={`font-bold tabular-nums shrink-0 ${privacyBlur ? 'privacy-mask' : ''}`}
+                      className={`font-bold tabular-nums shrink-0`}
                       style={{ color: 'var(--text-primary)' }}
                     >
-                      {privacyBlur ? (
-                        '••••'
-                      ) : (
+                      <Priv on={privacyBlur} mask="••••">
                         <>
                           <NumberFlow value={val} format={{ maximumFractionDigits: 2 }} />
                           {isAccCash && acc.limit > 0
@@ -919,7 +907,7 @@ export default function HomeView({
                               ? ` / ${formatEGP(limit)}`
                               : ` ${currency}`}
                         </>
-                      )}
+                      </Priv>
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
@@ -971,20 +959,18 @@ export default function HomeView({
                       {item.cat}
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {privacyBlur ? '••' : `${item.pct}%`}
+                      <Priv on={privacyBlur} mask="••">{`${item.pct}%`}</Priv>
                     </span>
                   </div>
                   <span
-                    className={`font-bold tabular-nums ${privacyBlur ? 'privacy-mask' : ''}`}
+                    className={`font-bold tabular-nums`}
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    {privacyBlur ? (
-                      '••••'
-                    ) : (
+                    <Priv on={privacyBlur} mask="••••">
                       <>
                         <NumberFlow value={item.amount} format={{ maximumFractionDigits: 2 }} /> {currency}
                       </>
-                    )}
+                    </Priv>
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
