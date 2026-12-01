@@ -107,7 +107,8 @@ ok(s.key === '2027-01' && s.from === '2026-12-05' && s.to === '2027-01-04' && s.
 // available credit (bank credit limit, apart from the monthly budget)
 ok(m.availableCredit(0, 1400, 9000) === null && m.availableCredit('', 1400, 9000) === null, 'no credit limit: nothing to show');
 ok(m.availableCredit(150000, 1400, 11000) === 137600, 'available credit = 150,000 − 1,400 statement − 11,000 held');
-ok(m.availableCredit(150000, -8333.62, 11000) === 139000, 'a card in credit does not add to it');
+ok(m.availableCredit(150000, -8333.62, 11000) === 147333.62, 'a card in credit adds to it');
+ok(m.availableCredit(150000, -311.09, 0) === 150311.09, 'credit balance adds to available credit');
 ok(m.availableCredit(10000, 2000, 11000) === -3000, 'over the limit goes negative');
 
 

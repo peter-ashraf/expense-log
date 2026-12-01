@@ -210,12 +210,12 @@ export function statementFor(accountName, closingDay, entries, plans, today) {
   return { key, from, to, purchases: r2(purchases), installments: r2(installments), fees: r2(fees), credits: r2(credits), pending: r2(pending), total: r2(purchases + installments + fees - credits) };
 }
 
-// "Available credit" on a card with a credit limit: the limit − what is unpaid in the open statement (never below 0;
-// a card in credit frees nothing extra) − installment principal not billed yet. Earlier cycles are taken as settled.
+// "Available credit" on a card with a credit limit: the limit − the open statement's total (a card in credit,
+// i.e. a negative total, ADDS to the available credit) − installment principal not billed yet. Earlier cycles are taken as settled.
 export function availableCredit(creditLimit, statementTotal, held) {
   const lim = Number(creditLimit) || 0;
   if (!(lim > 0)) return null;
-  return r2(lim - Math.max(0, Number(statementTotal) || 0) - (Number(held) || 0));
+  return r2(lim - (Number(statementTotal) || 0) - (Number(held) || 0));
 }
 
 // Principal still owed on a card's running plans after what is billed so far: it holds part of the card's limit.
