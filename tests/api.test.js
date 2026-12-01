@@ -321,6 +321,10 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
     ok(JSON.stringify(r.prefs.ignoredSuggestions) === '["fuel"]' && pt.getLastRow() === 2, 'setting it again replaces the one row');
     r = call('push', { ops: [{ opId: 'p3', type: 'setPref', id: 'pref-x', key: 'apiKey', value: 'x' }, { opId: 'p4', type: 'setPref', id: 'pref-x', key: 'ignoredSuggestions', value: 'fuel' }] });
     ok(r.rejected.length === 2 && JSON.stringify(r.prefs) === '{"ignoredSuggestions":["fuel"]}', 'unknown keys and non-lists are rejected');
+    r = call('push', { ops: [{ opId: 'p5', type: 'setPref', id: 'pref-v', key: 'fuelVehicles', value: [' Corolla ', 'corolla', 'Yaris', ''] }, { opId: 'p6', type: 'setPref', id: 'pref-v', key: 'fuelVehicles', value: 'Corolla' }] });
+    ok(r.applied.join() === 'p5' && JSON.stringify(r.prefs.fuelVehicles) === '["Corolla","Yaris"]' && r.prefs.ignoredSuggestions.length === 1, 'fuelVehicles stored (trimmed, no case-duplicates), other prefs untouched, a non-list is rejected');
+    r = call('push', { ops: [{ opId: 'p7', type: 'setPref', id: 'pref-v', key: 'fuelVehicles', value: [] }] });
+    ok(Array.isArray(r.prefs.fuelVehicles) && r.prefs.fuelVehicles.length === 0, 'an empty vehicle list is kept (it means off)');
   }
 
   // removing an account

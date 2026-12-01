@@ -49,6 +49,7 @@ import {
   SCRIPT_LATEST,
   spotCandidates,
   store,
+  suggestVehicles,
   subsV12,
   util,
   vault,
@@ -89,6 +90,8 @@ export default function SettingsView({
   setMonthlyBudget,
   fuelCutoff = FUEL_BIG_FILL,
   setFuelCutoff,
+  fuelVehicles = [],
+  setFuelVehicles,
   locCapture = true,
   setLocCapture,
   privacyBlur = false,
@@ -110,6 +113,7 @@ export default function SettingsView({
   setInstThreshold,
   onOpenPlan,
 }) {
+  const [vehicleDraft, setVehicleDraft] = useState('');
   const [focusedSubId, setFocusedSubId] = useState(null);
   const [showSubForm, setShowSubForm] = useState(false);
   const [subPreset, setSubPreset] = useState(null);
@@ -192,6 +196,22 @@ export default function SettingsView({
   const spottedSubs = spotted.list;
   const ignoreSuggestion = (key) => store.setIgnoredSuggestions([...ignoredSugg, key]);
   const unignoreSuggestion = (key) => store.setIgnoredSuggestions(ignoredSugg.filter((k) => k !== key));
+
+  // vehicle names typed often in Transport > Fuel entries, offered as one-tap adds
+  const vehicleSuggestions = useMemo(
+    () => suggestVehicles(viewData.months.flatMap((k) => viewData.by[k].entries), fuelVehicles),
+    [viewData, fuelVehicles.join('\u0001')]
+  );
+  const addVehicle = (raw) => {
+    const name = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    if (fuelVehicles.some((v) => v.toLowerCase() === name.toLowerCase())) {
+      toast.error('Already added');
+      return;
+    }
+    setFuelVehicles([...fuelVehicles, name]);
+    setVehicleDraft('');
+  };
 
   const canV12 = subsV12(state);
   const openNewSubForm = (preset = null) => {
@@ -1075,8 +1095,79 @@ export default function SettingsView({
                   </FieldRow>
                 )}
                 <Block
+                  label="Vehicles"
+                  sub={
+                    fuelVehicles.length === 0
+                      ? 'Add your vehicles to note fuel entries by vehicle. With none, fuel is left as it is.'
+                      : fuelVehicles.length === 1
+                        ? `Fuel entries are noted “Fuel - ${fuelVehicles[0]}”`
+                        : fuelVehicles.length === 2
+                          ? `Fuel of the cutoff below or more is noted as ${fuelVehicles[0]}, less as ${fuelVehicles[1]}`
+                          : 'Fuel is noted as the vehicle whose past fills are closest in size'
+                  }
+                >
+                  {fuelVehicles.length > 0 && (
+                    <div className="flex flex-wrap gap-2" data-testid="vehicle-list">
+                      {fuelVehicles.map((v) => (
+                        <span key={v} className="inline-flex items-center gap-1.5 h-8 pl-3 pr-1.5 rounded-full text-[13px] font-semibold" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                          {v}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${v}`}
+                            onClick={() => setFuelVehicles(fuelVehicles.filter((x) => x !== v))}
+                            className="w-5 h-5 rounded-full flex items-center justify-center active:scale-90"
+                          >
+                            <X size={13} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {!isViewer && (
+                    <form
+                      className="flex items-center gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        addVehicle(vehicleDraft);
+                      }}
+                    >
+                      <input
+                        type="text"
+                        maxLength={30}
+                        aria-label="Vehicle name"
+                        placeholder="Add a vehicle, e.g. Corolla"
+                        value={vehicleDraft}
+                        onChange={(e) => setVehicleDraft(e.target.value)}
+                        className="set-input set-input-wide flex-1"
+                      />
+                      <TextButton type="submit" disabled={!vehicleDraft.trim()}>Add</TextButton>
+                    </form>
+                  )}
+                  {!isViewer && vehicleSuggestions.length > 0 && (
+                    <div>
+                      <div className="text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>Seen often in your fuel entries</div>
+                      <div className="flex flex-wrap gap-2" data-testid="vehicle-suggestions">
+                        {vehicleSuggestions.map((x) => (
+                          <button
+                            key={x.name}
+                            type="button"
+                            onClick={() => addVehicle(x.name)}
+                            aria-label={`Add vehicle ${x.name}`}
+                            className="inline-flex items-center gap-1 h-8 px-3 rounded-full text-[13px] font-semibold active:scale-95 transition-transform"
+                            style={{ border: '1px dashed var(--accent)', color: 'var(--accent)' }}
+                          >
+                            <Plus size={13} />
+                            Add vehicle {x.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Block>
+                {fuelVehicles.length === 2 && (
+                <Block
                   label="Fuel cutoff"
-                  sub={<>Fuel of <NumberFlow value={fuelCutoff} format={{ maximumFractionDigits: 0 }} /> {currency} or more is noted as Haval, less as Verna</>}
+                  sub={<>Fuel of <NumberFlow value={fuelCutoff} format={{ maximumFractionDigits: 0 }} /> {currency} or more is noted as {fuelVehicles[0]}, less as {fuelVehicles[1]}</>}
                 >
                   <div className="flex items-center gap-3">
                     <input
@@ -1094,6 +1185,7 @@ export default function SettingsView({
                     </span>
                   </div>
                 </Block>
+                )}
                 {!isViewer && (
                   <Row
                     label="Save purchase location"

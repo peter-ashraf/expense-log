@@ -3,6 +3,7 @@ import { makeTransport } from './api.js';
 import * as vault from './vault.js';
 import { uid, monthKeyOf, round2, todayStr } from './util.js';
 import * as inst from './installments.js';
+import { cleanVehicles, resolveVehicles } from './quick.js';
 
 // ---- state -----------------------------------------------------------------
 // snap  : last known server state (authoritative once synced)
@@ -399,6 +400,22 @@ export function setIgnoredSuggestions(list) {
   guard();
   enqueue({ type: 'setPref', id: 'pref-ignoredSuggestions', key: 'ignoredSuggestions', value: v });
   if (S.settings.ignoredSuggestions && S.settings.ignoredSuggestions.length) saveSettings({ ignoredSuggestions: [] });
+}
+// Vehicles for the fuel cutoff (script v15 pref "fuelVehicles"; an older script keeps them on this device only).
+// Nothing saved yet: whoever had the old Haval / Verna setup (a cutoff, or notes like "Fuel - Haval") keeps it, everyone else has none.
+const VEHICLES_SYNC_V = 15;
+const canSyncVehicles = () => prefsSynced() && !isViewer() && Number(S.scriptVersion) >= VEHICLES_SYNC_V;
+export function fuelVehicles() {
+  const synced = prefsSynced() ? getPref('fuelVehicles') : undefined;
+  const stored = Array.isArray(synced) ? synced : S.settings && S.settings.fuelVehicles;
+  if (Array.isArray(stored)) return cleanVehicles(stored);
+  const v = view();
+  return resolveVehicles(undefined, S.settings && S.settings.fuelCutoff, v.months.flatMap((k) => v.by[k].entries));
+}
+export function setFuelVehicles(list) {
+  const v = cleanVehicles(list);
+  if (canSyncVehicles()) { guard(); enqueue({ type: 'setPref', id: 'pref-fuelVehicles', key: 'fuelVehicles', value: v }); }
+  return saveSettings({ fuelVehicles: v });
 }
 // keys hidden on this device before the sheet could hold them: union them up once the script supports it
 function migrateLocalPrefs() {

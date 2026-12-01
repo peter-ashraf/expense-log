@@ -136,6 +136,9 @@ export default function App() {
   const subsStyle = settings.subsStyle === 'pass' || settings.subsStyle === 'arc' ? 'arc' : 'flip';
   const privacyBlur = Boolean(settings.hideBalance);
   const fuelCutoff = Number(settings.fuelCutoff) || FUEL_BIG_FILL;
+  // [] = fuel notes by vehicle are off; saved list, else the old Haval / Verna setup for those who had it (see store.fuelVehicles)
+  const fuelVehicles = store.fuelVehicles();
+  const fuelVehiclesKey = fuelVehicles.join('\u0001');
   const monthlyBudget = Number(settings.budget) || 0;
   const locCapture = settings.locCapture !== false;
   const voiceLang = settings.voiceLang || 'ar-EG';
@@ -783,6 +786,8 @@ export default function App() {
                   setMonthlyBudget={(b) => store.saveSettings({ budget: b })}
                   fuelCutoff={fuelCutoff}
                   setFuelCutoff={(f) => store.saveSettings({ fuelCutoff: f })}
+                  fuelVehicles={fuelVehicles}
+                  setFuelVehicles={(l) => store.setFuelVehicles(l)}
                   locCapture={locCapture}
                   setLocCapture={(v) => store.saveSettings({ locCapture: v })}
                   privacyBlur={privacyBlur}
@@ -848,6 +853,8 @@ export default function App() {
             categories={view.categories || { order: [], map: {} }}
             allEntries={allEntriesUi}
             fuelCutoff={fuelCutoff}
+            fuelVehicles={fuelVehicles}
+            fuelVehiclesKey={fuelVehiclesKey}
             currency={currency}
             locCapture={locCapture}
             voiceLang={voiceLang}

@@ -67,6 +67,8 @@ export default function EntrySheet({
   categories = { order: [], map: {} },
   allEntries = [],
   fuelCutoff = FUEL_BIG_FILL,
+  fuelVehicles = [],
+  fuelVehiclesKey = '',
   currency = 'EGP',
   locCapture = true,
   voiceLang = 'ar-EG',
@@ -196,7 +198,7 @@ export default function EntrySheet({
   const evaluatedAmount = useMemo(() => safeEvalMath(expr), [expr]);
   const hasOperator = /[+\-×÷*/]/.test(expr.slice(1));
 
-  // Real smart note suggestion (Fuel Haval/Verna + merchant history via quick.js)
+  // Real smart note suggestion (fuel by vehicle + merchant history via quick.js)
   useEffect(() => {
     if (!open || noteEdited || isEditingLatched || txType !== 'expense') {
       setSuggestedReason('');
@@ -210,7 +212,7 @@ export default function EntrySheet({
       description: e.note,
     });
     const sug = suggestNote(
-      { seller, amount: evaluatedAmount, sub: subCategory, fuelCutoff },
+      { seller, amount: evaluatedAmount, sub: subCategory, fuelCutoff, fuelVehicles },
       rawHistory
     );
     if (sug) {
@@ -219,7 +221,7 @@ export default function EntrySheet({
     } else {
       setSuggestedReason('');
     }
-  }, [open, noteEdited, isEditingLatched, txType, subCategory, seller, evaluatedAmount, fuelCutoff, allEntries]);
+  }, [open, noteEdited, isEditingLatched, txType, subCategory, seller, evaluatedAmount, fuelCutoff, fuelVehiclesKey, allEntries]);
 
   const catNames = categories.order || [];
   const subList = (category && categories.map[category]) || [];
@@ -449,8 +451,9 @@ export default function EntrySheet({
       accounts,
       history: rawHistory,
       fuelCutoff,
+      fuelVehicles,
     });
-  }, [quickText, today, categories, accounts, allEntries, fuelCutoff]);
+  }, [quickText, today, categories, accounts, allEntries, fuelCutoff, fuelVehiclesKey]);
 
   useEffect(() => {
     setSelectedQuickIdx(

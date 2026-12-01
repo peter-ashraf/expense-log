@@ -207,8 +207,9 @@ function demoTransport(cfg = {}) {
               const i = s.subscriptions.findIndex((x) => x.id === op.id);
               if (i >= 0) s.subscriptions[i] = row; else s.subscriptions.push(row);
             } else if (op.type === 'setPref') {
-              if (op.key !== 'ignoredSuggestions' || !Array.isArray(op.value)) throw new Error('Unknown preference.');
-              s.prefs = { ...(s.prefs || {}), [op.key]: [...new Set(op.value.map((x) => String(x).trim()).filter(Boolean))].slice(-200) };
+              if (!Array.isArray(op.value) || (op.key !== 'ignoredSuggestions' && op.key !== 'fuelVehicles')) throw new Error('Unknown preference.');
+              const list = [...new Set(op.value.map((x) => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean))];
+              s.prefs = { ...(s.prefs || {}), [op.key]: op.key === 'fuelVehicles' ? list.slice(0, 8) : list.slice(-200) };
             } else if (op.type === 'deleteSubscription') {
               s.subscriptions = (s.subscriptions || []).filter((x) => x.id !== op.id);
             } else if (op.type === 'delete') {

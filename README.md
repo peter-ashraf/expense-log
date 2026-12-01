@@ -116,6 +116,12 @@ v3.21.7: a bank SMS waiting in the sheet's SMS Inbox is now logged after every s
 
 v3.22.0: convert a card purchase into an installment plan, with statement closing days and a "Settle this statement" figure.
 
+v3.24.0 (script v15): the fuel cutoff is now generic. Settings > Budget & rules > Vehicles holds your own list (none, one, two or
+more names; synced as the `fuelVehicles` pref on script v15, this device only on an older script). With none, fuel entries are
+left alone; one vehicle is always that vehicle; two use the cutoff (first = bigger fill); three or more pick the vehicle whose
+past "Fuel - name" fills are closest. Names typed often in Transport > Fuel entries are offered as one-tap "Add vehicle" chips.
+Existing Haval / Verna users (a saved cutoff, or "Fuel - Haval" notes) are migrated to that list automatically.
+
 v3.23.0 (script v14): a card with a credit limit shows **Available credit** on Home (its Accounts Overview row, and the
 hero when the card is selected) = credit limit − this statement − the full principal still owed on its running plans;
 the monthly budget still counts only this month's installment. A converted purchase shows its full amount with an

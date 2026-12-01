@@ -1,7 +1,7 @@
 // Quick add: turns pasted bank SMS or a line of typed / spoken text into transactions.
 // Pure functions (no DOM) so they can be tested on their own. English and Arabic (including Egyptian wording).
 //
-//   parseMessages(text, { today, categories, accounts, history, fuelCutoff }) -> rows
+//   parseMessages(text, { today, categories, accounts, history, fuelCutoff, fuelVehicles }) -> rows
 //   row = { source, raw, type, amount, currency, date, time, description, seller, category, sub, account,
 //           confidence: 'high' | 'medium' | 'low', ready, dup, why, suggested }
 //
@@ -192,13 +192,53 @@ function decide(text, ctx, h) {
 }
 
 // ------------------------------------------------------------------ notes: what to call an entry
-// The note used last time for the same seller and the exact same amount wins. Otherwise fuel is named after the car by
-// the size of the fill: the Haval has the bigger tank, so the cutoff and over is the Haval, anything less the Verna.
-// The cutoff can be changed in Settings (fuel prices move); FUEL_BIG_FILL is the default.
+// The note used last time for the same seller and the exact same amount wins. Otherwise fuel is named after the user's own
+// vehicle (Settings > Budget & rules > Vehicles; none = no fuel suggestion). One vehicle: "Fuel - <name>". Two: the first
+// is the bigger-tank one, so a fill at the cutoff or over is the first, anything less the second. Three or more: the vehicle
+// whose past fills (noted "Fuel - <name>") are closest in size. The cutoff is in Settings (fuel prices move); FUEL_BIG_FILL
+// is the default.
 export const FUEL_BIG_FILL = 550;
 const nameKey = (s) => norm(s).replace(/\s+/g, ' ').trim();
 
-export function suggestNote({ seller, amount, sub, fuelCutoff }, history) {
+// Clean a vehicle list: trimmed, one space between words, no blanks or duplicates (any case), short.
+export function cleanVehicles(list) {
+  const seen = new Set();
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const v = String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, 30);
+    const k = v.toLowerCase();
+    if (v && !seen.has(k)) { seen.add(k); out.push(v); }
+  }
+  return out.slice(0, 8);
+}
+
+// Before the vehicle list existed the app assumed a Haval (big tank) and a Verna. Whoever set a fuel cutoff or already has
+// notes like "Fuel - Haval" keeps exactly that; everybody else starts with no vehicles (the feature is off).
+export const LEGACY_VEHICLES = ['Haval', 'Verna'];
+export function legacyVehicles(fuelCutoff, history) {
+  if (Number(fuelCutoff) > 0) return LEGACY_VEHICLES.slice();
+  for (const e of history || []) if (/^fuel\s*-\s*(haval|verna)\s*$/i.test(String(e.description || ''))) return LEGACY_VEHICLES.slice();
+  return [];
+}
+// stored = the saved list (undefined when the user never chose one yet)
+export function resolveVehicles(stored, fuelCutoff, history) {
+  return Array.isArray(stored) ? cleanVehicles(stored) : legacyVehicles(fuelCutoff, history);
+}
+
+const fuelNote = (v) => 'Fuel - ' + v;
+function fuelByHistory(vehicles, amount, history) {
+  let best = null;
+  for (const v of vehicles) {
+    const key = nameKey(fuelNote(v));
+    const amts = (history || []).filter((e) => e.type === 'Expense' && nameKey(e.description) === key).map((e) => Number(e.amount));
+    if (!amts.length) continue;
+    const d = Math.abs(amts.reduce((a, b) => a + b, 0) / amts.length - amount);
+    if (!best || d < best.d) best = { v, d };
+  }
+  return best && { note: fuelNote(best.v), why: 'closest to the fills you noted for it' };
+}
+
+export function suggestNote({ seller, amount, sub, fuelCutoff, fuelVehicles }, history) {
   const cut = Number(fuelCutoff) > 0 ? Number(fuelCutoff) : FUEL_BIG_FILL;
   const s = nameKey(seller);
   const amt = Number(amount).toFixed(2);
@@ -211,12 +251,56 @@ export function suggestNote({ seller, amount, sub, fuelCutoff }, history) {
     }
     if (best) return { note: best.description, why: 'same seller and amount as before' };
   }
-  if (nameKey(sub) === 'fuel' && Number(amount) > 0) {
-    return Number(amount) >= cut
-      ? { note: 'Fuel - Haval', why: `fuel ${cut} and over` }
-      : { note: 'Fuel - Verna', why: `fuel under ${cut}` };
+  const cars = cleanVehicles(fuelVehicles);
+  if (cars.length && nameKey(sub) === 'fuel' && Number(amount) > 0) {
+    if (cars.length === 1) return { note: fuelNote(cars[0]), why: 'your vehicle' };
+    if (cars.length === 2) {
+      return Number(amount) >= cut
+        ? { note: fuelNote(cars[0]), why: `fuel ${cut} and over` }
+        : { note: fuelNote(cars[1]), why: `fuel under ${cut}` };
+    }
+    return fuelByHistory(cars, Number(amount), history);
   }
   return null;
+}
+
+// Vehicle names to offer: what the user keeps typing in Transport > Fuel entries (the note, "Fuel - Haval" gives "Haval",
+// or the seller). Station names, generic words and vehicles already added are left out. Needs 3 uses to be offered.
+const FUEL_WORDS = new Set(['fuel', 'petrol', 'gas', 'gasoline', 'benzine', 'diesel', 'refill', 'fill', 'full', 'tank', 'car', 'cash', 'card', 'the', 'my', 'for', 'of', 'at', 'in', 'بنزين', 'بنزينه', 'وقود', 'سولار', 'عربية', 'العربية', 'تفويل']);
+const STATION_RE = /\b(mobil|shell|totalenergies|total|wataniya|misr petroleum|chillout|cairo oil|coop petrol|petrotrade|emarat misr|station|gas station)\b|موبيل|وطنيه/;
+function vehicleCandidates(e) {
+  const out = [];
+  const desc = String(e.description || '').replace(/\s+/g, ' ').trim();
+  if (desc) {
+    const parts = desc.split(/\s*(?:[-–—:|\/,])\s*/).filter(Boolean);
+    for (const p of parts) out.push(p);
+  }
+  const sel = String(e.seller || '').replace(/\s+/g, ' ').trim();
+  if (sel) out.push(sel);
+  return out;
+}
+export function suggestVehicles(history, existing, limit = 4) {
+  const have = new Set(cleanVehicles(existing).map((v) => v.toLowerCase()));
+  const counts = new Map();   // lower -> { n, forms: Map(form -> n) }
+  for (const e of history || []) {
+    if (e.type !== 'Expense' || nameKey(e.category) !== 'transport' || nameKey(e.sub) !== 'fuel') continue;
+    const seen = new Set();   // one entry counts once per name
+    for (const raw of vehicleCandidates(e)) {
+      const name = raw.replace(/[^\p{L}\p{N} .'&+]/gu, '').replace(/\s+/g, ' ').trim();
+      const k = name.toLowerCase();
+      const words = k.split(' ');
+      if (name.length < 2 || name.length > 24 || words.length > 3 || /^[\d .]+$/.test(k) || seen.has(k)) continue;
+      if (words.every((w) => FUEL_WORDS.has(w)) || have.has(k) || STATION_RE.test(nameKey(name))) continue;
+      seen.add(k);
+      const c = counts.get(k) || { n: 0, forms: new Map() };
+      c.n++; c.forms.set(name, (c.forms.get(name) || 0) + 1);
+      counts.set(k, c);
+    }
+  }
+  return [...counts.values()].filter((c) => c.n >= 3)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, limit)
+    .map((c) => ({ name: [...c.forms.entries()].sort((a, b) => b[1] - a[1])[0][0], count: c.n }));
 }
 
 // ------------------------------------------------------------------ number words ("forty five", "two hundred and fifty")
@@ -290,7 +374,7 @@ function parseSms(chunk, ctx, h) {
   if (refundRequest) row.refundRequest = true;
   if (type === 'Income') { Object.assign(row, { category: 'Income', sub: 'Income', confidence: 'high', why: payment ? 'card payment' : refundRequest ? 'refund requested' : 'money coming in' }); return row; }
   Object.assign(row, decide(merchant || flat, ctx, h));
-  const note = suggestNote({ seller: merchant, amount, sub: row.sub, fuelCutoff: ctx.fuelCutoff }, ctx.history);
+  const note = suggestNote({ seller: merchant, amount, sub: row.sub, fuelCutoff: ctx.fuelCutoff, fuelVehicles: ctx.fuelVehicles }, ctx.history);
   if (note) { row.description = note.note; row.suggested = note.why; }
   return row;
 }

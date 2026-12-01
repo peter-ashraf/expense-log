@@ -18,7 +18,7 @@
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 14;
+var SCRIPT_VERSION = 15;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -27,7 +27,7 @@ var ACCOUNTS_SHEET = 'Accounts';
 var DEFAULT_ACCOUNT = 'Credit Card';
 var SUBS_SHEET = 'Subscriptions';
 var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferences such as ignoredSuggestions
-var PREF_KEYS = { ignoredSuggestions: true };
+var PREF_KEYS = { ignoredSuggestions: true, fuelVehicles: true };   // fuelVehicles: up to 8 vehicle names (v15)
 var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
 var INST_SHEET = 'Installments';
 var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off', 'Settle Fee %', 'Pay Day'];
@@ -1119,6 +1119,10 @@ function setPref_(op) {
     if (!Array.isArray(v)) throw new Error('ignoredSuggestions must be a list.');
     var seen = {};
     v = v.map(function (x) { return String(x).trim().slice(0, 80); }).filter(function (x) { if (!x || seen[x]) return false; seen[x] = true; return true; }).slice(-200);
+  } else if (key === 'fuelVehicles') {
+    if (!Array.isArray(v)) throw new Error('fuelVehicles must be a list.');
+    var seenV = {};
+    v = v.map(function (x) { return String(x).replace(/\s+/g, ' ').trim().slice(0, 30); }).filter(function (x) { var l = x.toLowerCase(); if (!x || seenV[l]) return false; seenV[l] = true; return true; }).slice(0, 8);
   }
   var json = JSON.stringify(v);
   var ss = SpreadsheetApp.getActive();

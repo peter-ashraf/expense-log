@@ -5,21 +5,21 @@ import * as vault from '../../../js/vault.js';
 import { promptUnlock } from '../../../js/vaultui.js';
 import * as lk from '../../../js/lockui.js';
 import { hardReload } from '../../../js/refresh.js';
-import { parseMessages, suggestNote, FUEL_BIG_FILL, parseInstallmentSms } from '../../../js/quick.js';
+import { parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, parseInstallmentSms } from '../../../js/quick.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from '../../../js/insights.js';
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.23.0';
-export const SCRIPT_LATEST = 14;
+export const APP_VERSION = '3.24.0';
+export const SCRIPT_LATEST = 15;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
-export { parseInstallmentSms, inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
+export { parseInstallmentSms, inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -392,6 +392,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         accounts: v.accounts,
         history: v.months.flatMap((k) => v.by[k].entries),
         fuelCutoff: st.settings.fuelCutoff,
+        fuelVehicles: store.fuelVehicles(),
       };
       const done = [];
       const logged = [];
