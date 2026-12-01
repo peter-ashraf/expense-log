@@ -108,6 +108,7 @@ export default function HomeView({
   let meterShown = effectiveBudget > 0 || !activeAccountObj;
   let budgetPct = 0;
   let heroHeld = 0;   // a card's installment principal not billed yet: shown on its own line, never counted in the monthly budget
+  let creditLead = false;   // hero leads with credit left (card with a credit limit but no monthly limit)
   let heroCredit = null;   // a card with a credit limit: limit − this statement − the full unpaid principal of its plans
 
   if (activeAccountObj) {
@@ -134,6 +135,16 @@ export default function HomeView({
           : 'No limit set · Add one in Accounts & Budget';
       meterShown = lim > 0;
       budgetPct = lim > 0 ? Math.min(100, Math.round((monthSpent / lim) * 100)) : 0;
+      if (lim <= 0 && heroCredit !== null) {
+        // no monthly limit but a credit limit: lead with the credit left
+        const cl = Number(activeAccountObj.creditLimit);
+        creditLead = true;
+        heroLabel = `${activeAccountObj.name} · available credit`;
+        heroAmount = heroCredit;
+        heroSub = `${formatAmt(monthSpent)} ${currency} spent this month · Credit limit ${formatAmt(cl)} ${currency}`;
+        meterShown = true;
+        budgetPct = Math.max(0, Math.min(100, Math.round(((cl - heroCredit) / cl) * 100)));
+      }
     }
   } else {
     const funds = effectiveBudget > 0 ? effectiveBudget : monthStart + monthIncome;
@@ -412,7 +423,7 @@ export default function HomeView({
           >
             <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
-          {heroCredit !== null && (
+          {heroCredit !== null && !creditLead && (
             <div
               className="mt-0.5 text-[11px]"
               data-testid="hero-available-credit"
@@ -439,14 +450,14 @@ export default function HomeView({
                   className="font-medium tabular-nums"
                   style={{ color: isKinetic ? 'rgba(255,255,255,0.84)' : 'var(--text-secondary)' }}
                 >
-                  {effectiveBudget > 0 ? 'Budget: ' : 'Spent: '}
+                  {creditLead ? 'Used: ' : effectiveBudget > 0 ? 'Budget: ' : 'Spent: '}
                   <strong>
-                    <Priv on={privacyBlur} mask="••••"><NumberFlow value={monthSpent} format={{ maximumFractionDigits: 0 }} /></Priv>
+                    <Priv on={privacyBlur} mask="••••"><NumberFlow value={creditLead ? Number(activeAccountObj.creditLimit) - heroCredit : monthSpent} format={{ maximumFractionDigits: 0 }} /></Priv>
                   </strong>
-                  {effectiveBudget > 0 ? (
+                  {creditLead || effectiveBudget > 0 ? (
                     <>
                       {' '}
-                      / <NumberFlow value={effectiveBudget} format={{ maximumFractionDigits: 0 }} /> {currency}
+                      / <NumberFlow value={creditLead ? Number(activeAccountObj.creditLimit) : effectiveBudget} format={{ maximumFractionDigits: 0 }} /> {currency}
                     </>
                   ) : (
                     ` ${currency}`
@@ -487,7 +498,9 @@ export default function HomeView({
                 className="mt-1.5 text-[11px] flex items-center justify-between"
                 style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : 'var(--text-muted)' }}
               >
-                {effectiveBudget > 0 ? (
+                {creditLead ? (
+                  <span />
+                ) : effectiveBudget > 0 ? (
                   <span>
                     Safe daily spend:{' '}
                     <strong
