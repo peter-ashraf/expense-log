@@ -38,6 +38,8 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
   <h1>Set up your own sheet</h1>
   <p class="lead">Your own private copy of Credit Card Expenses: your data lives in <b>your</b> Google Sheet, nobody else can see it. About 10 minutes on a computer, once.</p>
 
+  <p class="note warn" style="color:var(--text)"><b>You'll need a computer (or tablet) once.</b> Steps 0–4 happen in Google Sheets and Apps Script, which don't work in the Google Sheets phone app. About 10 minutes. After that, everything is on your phone: installing the app, pasting the URL and key, the optional SMS Shortcut, and daily use. Replacing the key or the web address later also needs the computer.<br><b>Order:</b> first the sheet (steps 0–4, on a computer), then the app on your phone (step 5). The app is at <a href="https://cc-expenses.pages.dev/" target="_blank" rel="noopener">cc-expenses.pages.dev</a> — open it in Safari (iPhone) or Chrome (Android) and add it to your Home Screen; step 5 shows how.</p>
+
   <section class="step">
     <h2><span class="n">0</span>Allow automatic script updates</h2>
     <ol>
@@ -117,6 +119,17 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     <p class="note warn">Keep the key private. Anyone with both the address and the key can read and change your sheet. If it leaks, see “Lost a key or a link?” below to replace it.</p>
   </section>
 
+  <section class="step" id="how-key-works">
+    <h2><span class="n">i</span>How the URL and key work</h2>
+    <ul>
+      <li><b>The web app URL</b> is the address of your sheet’s script. <b>The access key</b> is a password this page made for you. It was written into the script in step 2, so the script holds the original (think of it as the lock).</li>
+      <li>The app and the Shortcut each keep a copy of the key and send it with every request. The script lets a request in only if the copy matches. Pasting the key into the app never changes the script.</li>
+      <li>Day to day you only paste it into the app (and the Shortcut, if you use it). Nobody else needs it. View-only family links use their own tokens, never the key.</li>
+      <li>If the key leaks: change it in the script first (the lock), then paste the new one into the app and the Shortcut (the copies). Steps are in <a href="#revoke">Lost a key or a link? Revoke it</a>.</li>
+      <li><b>“Unauthorized”</b> means the app’s or Shortcut’s copy doesn’t match the script. <b>“Sync issue”</b> or can’t reach it means the URL is wrong, or the deployment’s access isn’t set to “Anyone”. More in <a href="#trouble">Something not working?</a></li>
+    </ul>
+  </section>
+
   <section class="step">
     <h2><span class="n">?</span>Where do I find my URL and key again?</h2>
     <p class="sm muted" style="margin-top:0">Lost them, or setting up a second phone? Both are easy to get back.</p>
@@ -140,33 +153,14 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
 
   <section class="step">
     <h2><span class="n">★</span>Optional: bank SMS automation (iPhone)</h2>
-    <p class="note warn"><b>This step is optional.</b> Without it the app works fully: add entries by hand, use <b>Quick add</b>, or paste a bank SMS into Quick add and it fills in the entry for you. Only do this if you want new bank texts to be logged for you automatically.</p>
-    <p style="margin:10px 0 4px"><b>1. Install the Shortcut</b></p>
-    <ol>
-      <li>On the iPhone, open <a href="https://www.icloud.com/shortcuts/c667da920f044ee9a2502a23d2512bbb" target="_blank" rel="noopener"><b>this Shortcut link</b></a> and tap <b>Add Shortcut</b>.</li>
-      <li>It asks for the <b>web app URL</b> and the <b>access key</b>. Paste the two you used in step 5.</li>
-    </ol>
-    <p style="margin:10px 0 4px"><b>2. Make it run when a bank text arrives</b></p>
-    <ol>
-      <li>Open <b>Shortcuts → Automation → +</b> and choose <b>Message</b>.</li>
-      <li><b>Message Contains:</b> the <b>last 4 digits of your card</b>, e.g. <code>1234</code>. Type only the digits: no <code>#</code>, because some banks write “# 1234” or “بـ 1234”.</li>
-      <li><b>Sender</b> (optional): your bank’s SMS name, to ignore other senders.</li>
-      <li>Tap <b>Next</b>, pick <b>Run Immediately</b>, and turn <b>Notify When Run</b> off.</li>
-      <li>Choose the Shortcut you just installed. Open its settings and make sure the <b>sms</b> field uses the <b>Message</b> from the trigger (the text that arrived).</li>
-      <li>If iPhone asks to use your <b>location</b>, allow it. This is optional and only adds <i>where</i> you paid.</li>
-    </ol>
-    <p style="margin:10px 0 4px"><b>3. Test it</b></p>
-    <ol>
-      <li>Send yourself (or forward) a bank text that has your 4 digits.</li>
-      <li>Open your Google Sheet: the <b>SMS Inbox</b> tab should have <b>one new row</b>.</li>
-      <li>Open the app and sync. The entry is logged.</li>
-    </ol>
-    <p class="note"><b>Good to know.</b> Texts that arrive while the phone is offline are not queued: paste them into <b>Quick add</b> yourself. Texts that contain your digits but are not purchases (one-time codes and the like) are ignored safely. <b>Android</b> can’t run this automation, so paste the SMS into Quick add instead.</p>
+    <p class="note warn"><b>This step is optional.</b> The app works fully without it (manual entry, Quick add, pasting a bank SMS). You can also do this later.</p>
+    <p class="sm" style="margin:0"><a href="/shortcuts"><b>Set up bank SMS automation →</b></a> It needs your web app URL and access key from above.</p>
   </section>
 
-  <section class="step">
+  <section class="step" id="revoke">
     <h2><span class="n">⟳</span>Lost a key or a link? Revoke it</h2>
-    <p style="margin:6px 0 4px"><b>Replace the access key</b> (the old one stops working at once)</p>
+    <p class="note">Day to day the key is only pasted into the app (and the Shortcut). Replacing it in the script is only needed if it leaked.</p>
+    <p style="margin:6px 0 4px"><b>Replace the access key</b> (on a computer; the old one stops working at once)</p>
     <ol>
       <li>On this page tap <b>↻</b> in step 2 to make a new key, and keep it.</li>
       <li>In Apps Script, open the code and look at the line near the top: <code>var API_KEY = '…'</code>.
@@ -176,7 +170,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
         </ul></li>
       <li>Paste the new key into the app (Settings → About → Disconnect, then connect again) and into the Shortcut.</li>
     </ol>
-    <p style="margin:10px 0 4px"><b>Replace the web app URL</b> (the old address stops working)</p>
+    <p style="margin:10px 0 4px"><b>Replace the web app URL</b> (on a computer; the old address stops working)</p>
     <ol>
       <li>Apps Script → <b>Deploy → Manage deployments</b> → choose the deployment → <b>Archive</b>.</li>
       <li><b>Deploy → New deployment</b> as in step 4 (Execute as <b>Me</b>, access <b>Anyone</b>). Copy the new URL.</li>
@@ -195,7 +189,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     </ol>
   </section>
 
-  <section class="step">
+  <section class="step" id="trouble">
     <h2><span class="n">!</span>Something not working?</h2>
     <ul>
       <li><b>“Unauthorized”</b>: the access key in the app (or Shortcut) doesn’t match. Copy it again from <b>Script Properties → API_KEY</b>.</li>
