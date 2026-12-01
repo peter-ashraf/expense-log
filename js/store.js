@@ -446,6 +446,7 @@ export function saveInstallment(plan, { generate = true } = {}) {
     monthly: round2(plan.monthly) > 0 ? round2(plan.monthly) : 0,
     closed: /^\d{4}-\d{2}-\d{2}$/.test(String(plan.closed || '')) ? plan.closed : '', paidOff: Math.max(0, Math.round(Number(plan.paidOff) || 0)),
     settleFee: inst.settleFeePct(plan),
+    payDay: Math.round(Number(plan.payDay)) >= 1 && Math.round(Number(plan.payDay)) <= 31 ? Math.round(Number(plan.payDay)) : 0,   // 0 = the card's closing day / the 1st
   };
   const m = inst.planMath(data);
   if (!m.ok) throw new Error(m.error);
@@ -494,7 +495,14 @@ export function generateInstallmentEntries() {
   let n = 0;
   for (const p of v.plans) {
     const cd = cardClosing(v, p.account);
-    for (const x of inst.expectedEntries(p, cd, inst.cycleKeyOf(today, cd), today)) {
+    const nowKey = inst.cycleKeyOf(today, cd);
+    const expected = inst.expectedEntries(p, cd, nowKey, today);
+    // a plan edited after the fact (start moved later, fewer months, fee removed...): the entries it no longer makes go.
+    // Only ids missing from the full expected list: an entry it still makes but dated next month is kept as it is.
+    const own = [];
+    for (const k of v.months) for (const e of v.by[k].entries) if (e.instPlan === p.id) own.push(e);
+    for (const id of inst.staleEntryIds(p, cd, nowKey, today, own)) { enqueue({ type: 'delete', id }); n++; }
+    for (const x of expected) {
       if (monthKeyOf(x.date) > thisMonth) continue;   // a cycle that closes next month: its entry comes then (the statement already counts it)
       const { id, ...data } = x;
       const have = findEntry(v, id);

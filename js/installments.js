@@ -12,7 +12,8 @@
 // feeType ('' = amount | 'pct' = % of the principal), fee, start ('YYYY-MM', the statement cycle of installment 1),
 // monthly (the bank's stated monthly amount, 0 = work it out), closed ('YYYY-MM-DD' of an early payoff, '' = running),
 // paidOff (installments billed before the payoff), settleFee (early settlement fee, % of the principal still owed at
-// payoff; CIB charges 5%, "might vary in some campaigns"; blank = 5, 0 allowed).
+// payoff; CIB charges 5%, "might vary in some campaigns"; blank = 5, 0 allowed), payDay (day of the month the plan's
+// installments are billed on, 1-31; blank/0 = the card's closing day, or the 1st without one).
 export const DEFAULT_SETTLE_FEE = 5;
 export const settleFeePct = (p) => {
   const v = p && p.settleFee;
@@ -62,10 +63,19 @@ export function cycleRange(key, closingDay) {
   if (!validDay(closingDay)) return { from: `${key}-01`, to: closeDate(key, 0) };
   return { from: dayAfter(closeDate(addMonths(key, -1), closingDay)), to: closeDate(key, closingDay) };
 }
-// The day a cycle's installment entry is dated: the statement's closing day, or the 1st of a calendar month.
-export function billDate(key, closingDay) {
-  return validDay(closingDay) ? closeDate(key, closingDay) : `${key}-01`;
+// The day a cycle's installment entry is dated: the plan's payment day when it has one, else the statement's closing
+// day, or the 1st of a calendar month. A payment day always lands inside the cycle: with closing day 20, payment day 25
+// of the cycle keyed 2027-01 is 2026-12-25 (the cycle runs Dec 21 – Jan 20); a short month clamps to its last day.
+export function billDate(key, closingDay, payDay) {
+  const pd = validDay(payDay);
+  if (!pd) return validDay(closingDay) ? closeDate(key, closingDay) : `${key}-01`;
+  const on = (k) => { const [y, m] = k.split('-').map(Number); return `${k}-${pad(Math.min(pd, dim(y, m)))}`; };
+  if (!validDay(closingDay)) return on(key);
+  const d = on(key);
+  return d <= closeDate(key, closingDay) ? d : on(addMonths(key, -1));
 }
+// The payment day a plan uses (what the convert sheet shows as its default too): its own, else the closing day, else 1.
+export const planPayDay = (plan, closingDay) => validDay(plan && plan.payDay) || validDay(closingDay) || 1;
 
 // ---- the maths. Every amount is rounded to cents; the last installment takes the rounding so the parts add up.
 export function planMath(p) {
@@ -139,16 +149,24 @@ export function expectedEntries(plan, closingDay, nowKey, today) {
   const out = [];
   for (let k = 1; k <= st.paid; k++) {
     const x = st.math.schedule[k - 1];
-    out.push({ ...base, id: `inst-${plan.id}-${k}`, date: billDate(addMonths(plan.start, k - 1), closingDay), description: `${label} · ${k}/${st.months}`, amount: x.amount, sub: INST_SUB });
+    out.push({ ...base, id: `inst-${plan.id}-${k}`, date: billDate(addMonths(plan.start, k - 1), closingDay, plan.payDay), description: `${label} · ${k}/${st.months}`, amount: x.amount, sub: INST_SUB });
   }
   if (st.math.fee > 0 && (st.paid >= 1 || st.closed)) {
-    out.push({ ...base, id: `inst-${plan.id}-fee`, date: billDate(plan.start, closingDay), description: `${label} · admin fee`, amount: st.math.fee, sub: FEE_SUB });
+    out.push({ ...base, id: `inst-${plan.id}-fee`, date: billDate(plan.start, closingDay, plan.payDay), description: `${label} · admin fee`, amount: st.math.fee, sub: FEE_SUB });
   }
   if (st.closed && st.payoff > 0) {
     out.push({ ...base, id: `inst-${plan.id}-payoff`, date: plan.closed || today, description: `${label} · early payoff`, amount: st.payoff, sub: INST_SUB });
     if (st.settleFee > 0) out.push({ ...base, id: `inst-${plan.id}-settle`, date: plan.closed || today, description: `${label} · early settlement fee`, amount: st.settleFee, sub: FEE_SUB });
   }
   return out;
+}
+// Entries a plan made earlier that it no longer makes (the plan was edited: start moved later, fewer months, fee taken
+// off...): their ids, to delete. Only ids missing from the FULL expected list count, so an entry the plan still makes
+// (even one dated next month, which the store does not log yet) is never removed. A plan whose maths fail removes nothing.
+export function staleEntryIds(plan, closingDay, nowKey, today, entries) {
+  if (!planStatus(plan, nowKey).ok) return [];
+  const want = new Set(expectedEntries(plan, closingDay, nowKey, today).map((x) => x.id));
+  return entries.filter((e) => planOfEntryId(e.id) === String(plan.id) && !want.has(e.id)).map((e) => e.id);
 }
 export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|settle)$/.exec(String(id || '')); return m ? m[1] : ''; };
 
@@ -193,4 +211,15 @@ export function availableCredit(creditLimit, statementTotal, held) {
 export function unpaidPrincipal(accountName, plans, nowKey) {
   const acc = String(accountName).toLowerCase();
   return r2(plans.filter((p) => String(p.account).toLowerCase() === acc).reduce((s, p) => s + planStatus(p, nowKey).remaining, 0));
+}
+
+// A card's credit picture for the home screen and the statement card: the open statement, the installment principal
+// still held (the FULL unpaid principal of every running plan, not just this month's installment) and what is left of
+// the credit limit (null without one). The statement already counts this cycle's installment and `held` is the
+// balance after it, so nothing is counted twice.
+export function cardCredit(account, entries, plans, today) {
+  const cd = (account && account.closingDay) || 0;
+  const statement = statementFor(account.name, cd, entries, plans, today);
+  const held = unpaidPrincipal(account.name, plans, statement.key);
+  return { statement, held, available: availableCredit(account.creditLimit, statement.total, held) };
 }

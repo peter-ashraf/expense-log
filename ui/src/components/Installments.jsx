@@ -68,9 +68,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
         monthly: existing.monthly ? String(existing.monthly) : '',
         label: existing.label || '',
         settleFee: String(inst.settleFeePct(existing)),
+        payDay: String(inst.planPayDay(existing, closingDay)),
       });
     } else {
-      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE) });
+      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE), payDay: String(inst.planPayDay(null, closingDay)) });
     }
   }, [open, existing?.id, raw?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -86,6 +87,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
     monthly: num(f.monthly),
     start: f.start,
     settleFee: String(f.settleFee).trim() === '' ? inst.DEFAULT_SETTLE_FEE : num(f.settleFee),
+    payDay: Math.min(31, Math.max(1, Math.round(num(f.payDay)) || inst.planPayDay(null, closingDay))),
   };
   const math = useMemo(() => (draft ? inst.planMath(draft) : null), [JSON.stringify(draft)]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = existing ? mapPlanUi(existing, view).st : null;
@@ -244,6 +246,20 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
               </div>
 
               <div>
+                <Label>Payment day</Label>
+                <select value={f.payDay} onChange={(e) => setF({ ...f, payDay: e.target.value })} className={fieldCls} style={fieldStyle} aria-label="Payment day of the month">
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={String(d)} style={{ color: '#000' }}>
+                      {ordinal(d)} of the month{d === (closingDay || 1) ? (closingDay ? ' · closing day' : ' · default') : ''}
+                    </option>
+                  ))}
+                </select>
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  Each installment is logged on this day{f.start ? ` · first on ${util.dateLong(inst.billDate(f.start, closingDay, draft.payDay))}` : ''}.
+                </div>
+              </div>
+
+              <div>
                 <Label>Bank&rsquo;s monthly amount (optional)</Label>
                 <input inputMode="decimal" value={f.monthly} onChange={(e) => setF({ ...f, monthly: e.target.value })} placeholder={math && math.ok ? `Worked out: ${formatAmt(math.monthly)}` : 'As on the bank statement'} className={fieldCls} style={fieldStyle} />
                 <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Type the bank&rsquo;s figure and the interest is worked out from it.</div>
@@ -350,9 +366,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   if (!account || account.type === 'cash') return null;
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
-  const s = inst.statementFor(account.name, account.closingDay || 0, all, view.plans || [], util.todayStr());
-  const held = inst.unpaidPrincipal(account.name, view.plans || [], s.key);
-  const avail = inst.availableCredit(account.creditLimit, s.total, held);
+  const { statement: s, held, available: avail } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>

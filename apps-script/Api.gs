@@ -18,7 +18,7 @@
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 13;
+var SCRIPT_VERSION = 14;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -30,7 +30,7 @@ var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferenc
 var PREF_KEYS = { ignoredSuggestions: true };
 var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
 var INST_SHEET = 'Installments';
-var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off', 'Settle Fee %'];
+var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off', 'Settle Fee %', 'Pay Day'];
 var BALANCE_LABELS = ['Starting Balance', 'Total Spent', 'Available Balance'];
 var HEADER_ROW = 4;
 var FIRST_ROW = 5;
@@ -897,8 +897,8 @@ function readSubs_() {
   sh.getRange(2, 1, sh.getLastRow() - 1, nc).getValues().forEach(function (r) {
     var id = String(r[0]).trim(), name = String(r[1]).trim();
     if (!id || !name) return;
-    var sk = r[11] instanceof Date ? Utilities.formatDate(r[11], 'UTC', 'yyyy-MM') : String(r[11] || '').trim();
-    var ends = r[12] instanceof Date ? Utilities.formatDate(r[12], 'UTC', 'yyyy-MM-dd') : String(r[12] || '').trim();
+    var sk = r[11] instanceof Date ? Utilities.formatDate(r[11], SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM') : String(r[11] || '').trim();
+    var ends = r[12] instanceof Date ? Utilities.formatDate(r[12], SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(r[12] || '').trim();
     var cycle = String(r[13] || '').trim().toLowerCase();
     out.push({ id: id, name: name, amount: Number(r[2]) || 0, day: Math.min(31, Math.max(1, Math.round(Number(r[3]) || 1))),
                category: String(r[4] || ''), sub: String(r[5] || ''), account: String(r[6] || ''), logo: String(r[7] || ''),
@@ -956,7 +956,7 @@ function saveSub_(op) {
     for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(op.id)) {
       // an older app sends no ends / cycle: keep what the row already has
       var old = sh.getRange(i + 2, 13, 1, 2).getValues()[0];
-      if (ends === null) row[12] = old[0] instanceof Date ? Utilities.formatDate(old[0], 'UTC', 'yyyy-MM-dd') : String(old[0] || '');
+      if (ends === null) row[12] = old[0] instanceof Date ? Utilities.formatDate(old[0], SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(old[0] || '');
       if (cycle === null) row[13] = String(old[1] || '');
       sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
       return;
@@ -980,6 +980,9 @@ function deleteSub_(op) {
 // month, "annual" = yearly rate on the reducing balance. Fee Type: blank = amount, "pct" = % of the purchase.
 // Monthly = the bank's stated monthly amount (blank = worked out). Closed = early payoff day, Paid Off = installments
 // billed before it. Settle Fee % = early settlement fee on the principal still owed at payoff (blank = 5, 0 allowed).
+// Pay Day (v14) = day of the month the installments are billed on (blank = the card's closing day, or the 1st).
+// Start and Closed are written as text; a cell Sheets turned into a date anyway is read in the spreadsheet's own time
+// zone (reading it as UTC moved 2027-01-01 00:00 Cairo time back to 2026-12).
 // So the month tab's "Total Spent" matches the app, its B2 formula leaves out rows whose ID is on
 // this tab (see excludeConverted_).
 
@@ -988,18 +991,21 @@ function readInstallments_() {
   var out = [];
   if (!sh || sh.getLastRow() < 2) return out;
   var nc = Math.min(INST_HEADERS.length, sh.getMaxColumns());
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone() || Session.getScriptTimeZone();
   sh.getRange(2, 1, sh.getLastRow() - 1, nc).getValues().forEach(function (r) {
     var sf = r[14] === '' || r[14] === undefined || r[14] === null || !isFinite(Number(r[14])) ? 5 : Math.min(100, Math.max(0, Number(r[14])));
     var id = String(r[0]).trim();
     if (!id) return;
-    var start = r[10] instanceof Date ? Utilities.formatDate(r[10], 'UTC', 'yyyy-MM') : String(r[10] || '').trim();
-    var closed = r[12] instanceof Date ? Utilities.formatDate(r[12], 'UTC', 'yyyy-MM-dd') : String(r[12] || '').trim();
+    var start = r[10] instanceof Date ? Utilities.formatDate(r[10], tz, 'yyyy-MM') : String(r[10] || '').trim();
+    var closed = r[12] instanceof Date ? Utilities.formatDate(r[12], tz, 'yyyy-MM-dd') : String(r[12] || '').trim();
+    var pd = Math.round(Number(r[15]) || 0);
     var rt = String(r[6] || '').trim().toLowerCase();
     out.push({ id: id, entryId: String(r[1] || '').trim(), label: String(r[2] || ''), account: String(r[3] || ''),
                principal: Number(r[4]) || 0, months: Math.round(Number(r[5]) || 0), rateType: rt === 'flat' || rt === 'annual' ? rt : '',
                rate: Number(r[7]) || 0, feeType: String(r[8] || '').trim().toLowerCase() === 'pct' ? 'pct' : '', fee: Number(r[9]) || 0,
                start: /^\d{4}-\d{2}$/.test(start) ? start : '', monthly: Number(r[11]) || 0,
-               closed: /^\d{4}-\d{2}-\d{2}$/.test(closed) ? closed : '', paidOff: Math.round(Number(r[13]) || 0), settleFee: sf });
+               closed: /^\d{4}-\d{2}-\d{2}$/.test(closed) ? closed : '', paidOff: Math.round(Number(r[13]) || 0), settleFee: sf,
+               payDay: pd >= 1 && pd <= 31 ? pd : 0 });
   });
   return out;
 }
@@ -1007,9 +1013,11 @@ function readInstallments_() {
 function ensureInstallmentsSheet_() {
   var ss = SpreadsheetApp.getActive();
   var sh = ss.getSheetByName(INST_SHEET);
-  if (sh) {   // a tab made before the Settle Fee % column: add its header cell only
+  if (sh) {   // a tab made before the Settle Fee % / Pay Day columns: add their header cells only
     if (sh.getMaxColumns() < INST_HEADERS.length) sh.insertColumnsAfter(sh.getMaxColumns(), INST_HEADERS.length - sh.getMaxColumns());
-    if (!String(sh.getRange(1, INST_HEADERS.length).getValue() || '').trim()) sh.getRange(1, INST_HEADERS.length).setValue(INST_HEADERS[INST_HEADERS.length - 1]).setFontWeight('bold');
+    for (var c = 15; c <= INST_HEADERS.length; c++) {
+      if (!String(sh.getRange(1, c).getValue() || '').trim()) sh.getRange(1, c).setValue(INST_HEADERS[c - 1]).setFontWeight('bold');
+    }
     return sh;
   }
   sh = ss.insertSheet(INST_SHEET);
@@ -1042,19 +1050,31 @@ function saveInstallment_(op) {
   if (!isFinite(settleFee) || settleFee < 0 || settleFee > 100) throw new Error('Early settlement fee must be 0 to 100%.');
   var monthly = Math.round((Number(d.monthly) || 0) * 100) / 100;
   if (monthly < 0) throw new Error('Monthly amount cannot be negative.');
+  var payDay = d.payDay === undefined || d.payDay === null || d.payDay === '' ? 0 : Math.round(Number(d.payDay));
+  if (!isFinite(payDay) || payDay < 0 || payDay > 31) throw new Error('Payment day must be 1 to 31.');
   var account = resolveAccount_(d.account);
   var entryId = String(d.entryId || '').trim();
   var row = [op.id, entryId, String(d.label || '').replace(/\s+/g, ' ').trim().slice(0, 60), account, principal, months,
-             rateType, rate || '', feeType, fee || '', start, monthly || '', closed, closed ? Math.max(0, Math.round(Number(d.paidOff) || 0)) : '', settleFee];
+             rateType, rate || '', feeType, fee || '', start, monthly || '', closed, closed ? Math.max(0, Math.round(Number(d.paidOff) || 0)) : '', settleFee, payDay || ''];
   var sh = ensureInstallmentsSheet_();
   var last = sh.getLastRow();
   var done = false;
   if (last >= 2) {
     var ids = sh.getRange(2, 1, last - 1, 1).getValues();
-    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(op.id)) { sh.getRange(i + 2, 1, 1, row.length).setValues([row]); done = true; break; }
+    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(op.id)) { writeInstRow_(sh, i + 2, row); done = true; break; }
   }
-  if (!done) sh.appendRow(row);
+  if (!done) writeInstRow_(sh, sh.getLastRow() + 1, row);
   if (entryId) { var loc = findById_(entryId); if (loc) excludeConverted_(loc.sheet); }
+}
+
+// One plan row. Entry ID, Start and Closed are forced to plain text first, so "2027-01" is never turned into a date
+// (a row past the tab's first formatting, or a column someone reformatted, would otherwise coerce it).
+function writeInstRow_(sh, r, row) {
+  if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), r - sh.getMaxRows());
+  sh.getRange(r, 2).setNumberFormat('@');
+  sh.getRange(r, 11).setNumberFormat('@');
+  sh.getRange(r, 13).setNumberFormat('@');
+  sh.getRange(r, 1, 1, row.length).setValues([row]);
 }
 
 function deleteInstallment_(op) {

@@ -27,9 +27,9 @@ const money = (n, c) => (priv() ? MASK : rawMoney(n, c));
 const dots = (s) => (priv() ? '••' : s);                                   // a percentage or a count
 const maskTxt = (s) => (priv() ? String(s).replace(/\d[\d,.]*/g, '••') : s);   // a sentence with numbers in it
 
-const APP_VERSION = '3.22.1';
+const APP_VERSION = '3.23.0';
 // The Google Sheet script this app expects (same number as SCRIPT_VERSION in apps-script/Api.gs).
-const SCRIPT_LATEST = 13;
+const SCRIPT_LATEST = 14;
 
 const ui = { sel: new Set(), selOn: false, selOnly: false, actList: [], settingsPage: null, account: (() => { try { return localStorage.getItem('el_acc') || 'all'; } catch (e) { return 'all'; } })(), insScope: (() => { try { return localStorage.getItem('el_ins') === 'all' ? 'all' : 'month'; } catch (e) { return 'month'; } })(), tab: 'home', month: null, filter: 'all', q: '', animate: true, form: null, armedDelete: false, adding: null, newName: '', menuOpen: false, noClickUntil: 0, picking: false, calMonth: '' };
 
@@ -218,7 +218,7 @@ function entryRow(e, pending, sel) {
     ${sel && sel.on ? `<span class="check" aria-hidden="true">${icon('check', 14, 3)}</span>` : ''}
     <span class="bubble" style="${hueStyle(isInc ? 'Income' : e.category)}">${icon(isInc ? 'income' : e.category, 20)}</span>
     <span class="row-main"><span class="row-t">${seller ? `<span class="row-note">${esc(title)}</span><span class="row-seller">${esc(seller)}</span>` : esc(title)}</span><span class="row-s">${esc(subtitle)}${pending.has(e.id) ? '<i class="pend" title="Waiting to sync"></i>' : ''}</span>${locTag(e.location)}</span>
-    <span class="row-amt">${e.converted ? `<s>${esc(num(e.amount))}</s> <small>installments</small>` : `${isInc ? '+' : '−'}${esc(num(e.amount))}`}</span>
+    <span class="row-amt">${e.converted ? `−${esc(num(e.amount))} <small class="badge">Installments</small>` : `${isInc ? '+' : '−'}${esc(num(e.amount))}`}</span>
   </${tag}>`;
 }
 

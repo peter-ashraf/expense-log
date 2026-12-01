@@ -116,15 +116,23 @@ v3.21.7: a bank SMS waiting in the sheet's SMS Inbox is now logged after every s
 
 v3.22.0: convert a card purchase into an installment plan, with statement closing days and a "Settle this statement" figure.
 
+v3.23.0 (script v14): a card with a credit limit shows **Available credit** on Home (its Accounts Overview row, and the
+hero when the card is selected) = credit limit − this statement − the full principal still owed on its running plans;
+the monthly budget still counts only this month's installment. A converted purchase shows its full amount with an
+"Installments" badge (still 0 in totals). Each plan has a **Payment day** (default: the card's closing day, else the
+1st; Installments tab column P "Pay Day", blank = default) that dates its entries. Editing a plan removes entries it no
+longer makes (start moved later, fewer months, fee removed). Start / Closed are written as text and a date cell is read
+in the sheet's time zone, and a change the sheet rejects now shows an error toast in the app.
+
 - **Convert**: open a card Expense in the editor; "Convert to installments" is highlighted from 5,000 (Settings >
   Accounts & Budget > "Suggest installments from") and available, quieter, on any card expense. Plan: 3/6/9/12/18/24/36
   months or custom; interest 0%, flat % a month (on the purchase) or annual % on the reducing balance (amortized);
   a one-time admin fee (amount or %); the first installment month (default: the next statement, i.e. the open cycle);
   and optionally the bank's stated monthly amount, which then wins and the interest is worked out from it.
   The maths lives in `js/installments.js` (cents rounding goes on the last installment).
-- **Accounting**: the original purchase stays listed, struck through as "In installments", and counts as 0 in every
+- **Accounting**: the original purchase stays listed at its full amount with an "Installments" badge, and counts as 0 in every
   total. Each billed month gets one normal entry `<label> · k/N` (category Installments, sub Installment) on the card,
-  dated the closing day (or the 1st), made by the app up to the current month with fixed ids (`inst-<plan>-<k>`,
+  dated the plan's payment day (default: the closing day, or the 1st), made by the app up to the current month with fixed ids (`inst-<plan>-<k>`,
   `-fee`, `-payoff`), so phones never duplicate them. The admin fee is its own entry (sub "Fees & interest") in the
   first month. Interest + fees (the plan's cost) show on the plan.
 - **Plans card** (Home and Accounts & Budget): x/N paid, principal left, monthly amount, end month; tap for edit,

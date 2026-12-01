@@ -173,10 +173,12 @@ function demoTransport(cfg = {}) {
               if (!(Number(d.principal) > 0)) throw new Error('Amount must be greater than zero.');
               if (!(Number(d.months) >= 2 && Number(d.months) <= 120)) throw new Error('Months must be 2 to 120.');
               if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(d.start || ''))) throw new Error('First month must be YYYY-MM.');
+              const pd = d.payDay === undefined || d.payDay === null || d.payDay === '' ? 0 : Math.round(Number(d.payDay));
+              if (!(pd >= 0 && pd <= 31)) throw new Error('Payment day must be 1 to 31.');
               const accs = s.accounts || [{ name: 'Credit Card' }];
               const acc = d.account ? accs.find((a) => a.name.toLowerCase() === String(d.account).toLowerCase()) : accs[0];
               if (!acc) throw new Error('Unknown account "' + d.account + '".');
-              const row = { id: op.id, ...d, account: acc.name };
+              const row = { id: op.id, ...d, account: acc.name, payDay: pd };
               s.installments = s.installments || [];
               const i = s.installments.findIndex((x) => x.id === op.id);
               if (i >= 0) s.installments[i] = row; else s.installments.push(row);

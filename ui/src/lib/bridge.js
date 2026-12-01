@@ -12,8 +12,8 @@ import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.22.1';
-export const SCRIPT_LATEST = 13;
+export const APP_VERSION = '3.23.0';
+export const SCRIPT_LATEST = 14;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
 /** Sync button: sync, then force an SMS inbox check. */
@@ -213,6 +213,7 @@ const CASH_PALETTE = ['#10B981', '#14B8A6', '#22C55E'];
 
 export function mapAccountUi(a, idx, v, monthKey) {
   const isCash = a.type === 'cash';
+  const credit = isCash ? null : inst.cardCredit(a, v.months.flatMap((k) => v.by[k].entries), v.plans || [], util.todayStr());
   const color = isCash ? CASH_PALETTE[idx % CASH_PALETTE.length] : CARD_PALETTE[idx % CARD_PALETTE.length];
   const m = v.by[monthKey];
   let balance = 0;
@@ -237,7 +238,9 @@ export function mapAccountUi(a, idx, v, monthKey) {
     kineticKey: isCash ? 'cash' : 'card',
     balance: Math.round(balance * 100) / 100,
     // installment principal not billed yet: it holds part of the card's limit
-    planHeld: isCash ? 0 : inst.unpaidPrincipal(a.name, v.plans || [], inst.cycleKeyOf(util.todayStr(), a.closingDay)),
+    planHeld: credit ? credit.held : 0,
+    // credit limit − this statement − the full unpaid principal of running plans (null: no credit limit set)
+    creditAvail: credit ? credit.available : null,
   };
 }
 
@@ -248,7 +251,8 @@ export function mapEntryToUi(e, pendingSet) {
   return {
     ...e,
     raw: e,
-    // converted to an installment plan: still listed (with its own amount struck through) but adds 0 to every total
+    // converted to an installment plan: still listed with its full amount (origAmount, shown with an "Installments"
+    // badge) but `amount` is 0 so it adds nothing to any total; the monthly installment entries count instead
     amount: e.converted ? 0 : e.amount,
     origAmount: e.amount,
     type: isInc ? 'income' : 'expense',
@@ -436,6 +440,16 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
     }
   };
 
+  // A change the sheet refused is dropped from the queue and the next snapshot puts the old value back (e.g. an edited
+  // installment plan snapping back to its old start month): say so instead of failing silently, like js/app.js does.
+  const offRejected = store.onChange(() => {
+    const st = store.getState();
+    if (!st.rejected || !st.rejected.length) return;
+    const rej = store.takeRejected();
+    const what = rej.length > 1 ? `${rej.length} changes were rejected by the sheet` : 'A change was rejected by the sheet';
+    onToast?.(`${what}: ${rej[0].error || 'unknown error'}`, 'error');
+  });
+
   smsCheckRef = checkSmsInbox;
   window.addEventListener('online', autoSync);
   const onVis = () => {
@@ -609,6 +623,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
     window.removeEventListener('online', autoSync);
     document.removeEventListener('visibilitychange', onVis);
     clearInterval(iv);
+    offRejected();
   };
 }
 

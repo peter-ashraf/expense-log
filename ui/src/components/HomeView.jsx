@@ -107,6 +107,7 @@ export default function HomeView({
   let meterShown = effectiveBudget > 0 || !activeAccountObj;
   let budgetPct = 0;
   let heroHeld = 0;   // a card's installment principal not billed yet: shown on its own line, never counted in the monthly budget
+  let heroCredit = null;   // a card with a credit limit: limit − this statement − the full unpaid principal of its plans
 
   if (activeAccountObj) {
     if (isCash) {
@@ -121,6 +122,7 @@ export default function HomeView({
       const lim = Number(activeAccountObj.limit) || 0;
       // the monthly budget counts what is billed this month (installment entries included), not the principal still held
       heroHeld = isCurrentMonth ? Number(activeAccountObj.planHeld) || 0 : 0;
+      heroCredit = isCurrentMonth && Number(activeAccountObj.creditLimit) > 0 && activeAccountObj.creditAvail != null ? Number(activeAccountObj.creditAvail) : null;
       heroLabel = `${activeAccountObj.name} · ${lim > 0 ? 'left this month' : 'spent this month'}`;
       heroAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
       heroSub =
@@ -409,6 +411,15 @@ export default function HomeView({
           >
             <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
+          {heroCredit !== null && (
+            <div
+              className="mt-0.5 text-[11px]"
+              data-testid="hero-available-credit"
+              style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : heroCredit < 0 ? 'var(--negative)' : 'var(--text-secondary)' }}
+            >
+              Available credit: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heroCredit)} of ${formatAmt(activeAccountObj.creditLimit)} ${currency}`}</Priv>
+            </div>
+          )}
           {heroHeld > 0 && (
             <div
               className="mt-0.5 text-[11px]"
@@ -871,6 +882,7 @@ export default function HomeView({
               const limit = isAccCash ? 0 : Number(acc.limit) || 0;
               // installment principal still held: shown on its own line, not counted against the monthly budget
               const heldNow = !isAccCash && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
+              const creditNow = !isAccCash && isCurrentMonth && Number(acc.creditLimit) > 0 && acc.creditAvail != null ? Number(acc.creditAvail) : null;
               const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc;
               const share =
                 limit > 0
@@ -921,8 +933,13 @@ export default function HomeView({
                       style={{ width: `${share}%`, backgroundColor: acc.color }}
                     />
                   </div>
+                  {creditNow !== null && (
+                    <div className="mt-1 text-[10px]" data-testid="account-available-credit" style={{ color: creditNow < 0 ? 'var(--negative)' : 'var(--text-muted)' }}>
+                      Available credit: <Priv on={privacyBlur} mask="••••">{`${formatAmt(creditNow)} of ${formatAmt(acc.creditLimit)} ${currency}`}</Priv>
+                    </div>
+                  )}
                   {heldNow > 0 && (
-                    <div className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <div className={creditNow !== null ? 'text-[10px]' : 'mt-1 text-[10px]'} style={{ color: 'var(--text-muted)' }}>
                       Installment plans: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heldNow)} ${currency}`}</Priv> left
                     </div>
                   )}
