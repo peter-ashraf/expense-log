@@ -12,7 +12,7 @@ import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.22.0';
+export const APP_VERSION = '3.22.1';
 export const SCRIPT_LATEST = 13;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);

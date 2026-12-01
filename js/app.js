@@ -27,7 +27,7 @@ const money = (n, c) => (priv() ? MASK : rawMoney(n, c));
 const dots = (s) => (priv() ? '••' : s);                                   // a percentage or a count
 const maskTxt = (s) => (priv() ? String(s).replace(/\d[\d,.]*/g, '••') : s);   // a sentence with numbers in it
 
-const APP_VERSION = '3.22.0';
+const APP_VERSION = '3.22.1';
 // The Google Sheet script this app expects (same number as SCRIPT_VERSION in apps-script/Api.gs).
 const SCRIPT_LATEST = 13;
 
@@ -802,7 +802,11 @@ function scriptCard(st) {
       <div class="card-h"><h3>Google Sheet script</h3><span class="badge ${v >= SCRIPT_LATEST ? 'synced' : ''}">${v ? 'v' + v : '?'}</span></div>
       <div class="kv"><span>Status</span><b>${esc(state)}</b></div>
       ${v && v < SCRIPT_LATEST && !su.busy && !st.scriptLoader ? `<button class="btn ghost" data-act="su-now">${icon('cloud', 18)}Update the sheet script now</button>` : ''}
-      ${su.error && !st.scriptLoader ? `<p class="warn">${esc(su.error)}</p>` : ''}
+      ${su.error && !st.scriptLoader
+        ? (/usersettings|Apps Script API|has not been used|is disabled|not enabled|default Sheet Cloud/i.test(su.error)
+            ? '<p class="warn">Google’s default Sheet Cloud project blocks in-place script updates even when the Apps Script API is on. <a href="setup.html#upgrade" target="_blank" rel="noopener"><b>Switch to Loader.gs once</b></a> (same URL and key) so future updates happen automatically.</p>'
+            : `<p class="warn">${esc(su.error)}</p>`)
+        : ''}
       ${!v && v !== undefined ? '<p class="muted sm">Paste the newest script into your sheet once (see the setup guide, “Later: updating the script”). From then on it updates itself.</p>' : '<p class="muted sm">The script in your sheet updates itself when the app needs a newer one. Your key and data are never touched.</p>'}
     </section>`;
 }

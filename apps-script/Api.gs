@@ -286,7 +286,8 @@ function selfUpdate_(appUrl) {
     var j = JSON.parse(r.getContentText() || '{}');
     if (r.getResponseCode() >= 300) {
       var msg = (j.error && j.error.message) || ('HTTP ' + r.getResponseCode());
-      if (/has not been used|is disabled|not enabled/i.test(msg)) msg = 'Turn on the Apps Script API at script.google.com/home/usersettings, then try again.';
+      if (/has not been used in project|is disabled/i.test(msg)) msg = 'Google blocks self-update on default Sheet Cloud projects (even with script.google.com/home/usersettings on). Paste Loader.gs once (see /setup#upgrade) so updates run automatically.';
+      else if (/not enabled|usersettings/i.test(msg)) msg = 'Turn on the Apps Script API at script.google.com/home/usersettings, then try again.';
       else if (/insufficient|scope/i.test(msg)) msg = 'The script needs the update permissions: paste the newest appsscript.json and approve once.';
       throw new Error(msg);
     }

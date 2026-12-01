@@ -131,6 +131,8 @@ export default function SettingsView({
   const [vaultNewPass, setVaultNewPass] = useState('');
   const [vaultConfirmPass, setVaultConfirmPass] = useState('');
   const [updatingScript, setUpdatingScript] = useState(false);
+  const [scriptUpdateBlocked, setScriptUpdateBlocked] = useState(false);
+  const [copiedLoader, setCopiedLoader] = useState(false);
   const [armedDisconnect, setArmedDisconnect] = useState(false);
   const [demoOffline, setDemoOffline] = useState(() => {
     try { return localStorage.getItem('el_demo_offline') === '1'; } catch { return false; }
@@ -497,15 +499,36 @@ export default function SettingsView({
     try {
       const r = await store.selfUpdate();
       if (r.updated) {
+        setScriptUpdateBlocked(false);
         toast.success(`Sheet script updated to v${r.version}`);
         store.sync();
       } else {
         toast.info('Latest script is not published on the remote host yet');
       }
     } catch (err) {
-      toast.error(err?.message || 'Could not update script');
+      const msg = err?.message || 'Could not update script';
+      if (/usersettings|Apps Script API|has not been used|is disabled|not enabled|default Sheet Cloud/i.test(msg)) {
+        setScriptUpdateBlocked(true);
+        toast.error('Google blocks in-place updates on default Sheet projects — switch to Loader.gs once below.');
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setUpdatingScript(false);
+    }
+  };
+
+  const handleCopyLoader = async () => {
+    try {
+      const res = await fetch('apps-script/Loader.gs', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const txt = await res.text();
+      await navigator.clipboard.writeText(txt);
+      setCopiedLoader(true);
+      setTimeout(() => setCopiedLoader(false), 2500);
+      toast.success('Loader.gs copied — paste in Extensions → Apps Script');
+    } catch {
+      window.open('apps-script/Loader.gs', '_blank', 'noopener');
     }
   };
 
@@ -2128,6 +2151,48 @@ export default function SettingsView({
                     >
                       {updatingScript ? 'Updating script…' : 'Update the sheet script now'}
                     </button>
+                  )}
+
+                  {scriptUpdateBlocked && scriptVersion && scriptVersion < SCRIPT_LATEST && !state.scriptLoader && (
+                    <div
+                      className="rounded-xl p-3 space-y-2.5 border text-[11.5px] leading-relaxed"
+                      style={{
+                        backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                        borderColor: 'rgba(245, 158, 11, 0.28)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Why this failed even with Apps Script API on
+                      </div>
+                      <p>
+                        Google’s default Sheet Cloud project blocks <code className="px-1 py-0.5 rounded bg-black/20">script.googleapis.com</code>. Replace your sheet’s script once with <b>Loader.gs</b> (<b>Extensions → Apps Script</b>, paste &amp; save, then <b>Deploy → Manage deployments → Edit ✏️ → New version → Deploy</b>). Your URL, saved key, and data stay untouched, and future updates happen automatically.
+                      </p>
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={handleCopyLoader}
+                          className="flex-1 min-w-[140px] py-2 px-3 rounded-lg text-[11.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-amber-500 text-slate-950"
+                        >
+                          {copiedLoader ? <Check size={13} /> : <Copy size={13} />}
+                          <span>{copiedLoader ? 'Copied Loader.gs' : 'Copy Loader.gs'}</span>
+                        </button>
+                        <a
+                          href="setup.html#upgrade"
+                          target="_blank"
+                          rel="noopener"
+                          className="py-2 px-3 rounded-lg border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5"
+                          style={{
+                            backgroundColor: 'var(--bg-pill)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <ExternalLink size={13} />
+                          <span>Full steps</span>
+                        </a>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
