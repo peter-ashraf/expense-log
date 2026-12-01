@@ -427,7 +427,9 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             </span>
           </div>
           <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv> − this statement <Priv on={privacyBlur}>{formatAmt(Math.max(0, s.total))}</Priv>
+            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv>{s.total < 0
+              ? <> + credit <Priv on={privacyBlur}>{formatAmt(-s.total)}</Priv></>
+              : <> − this statement <Priv on={privacyBlur}>{formatAmt(s.total)}</Priv></>}
             {held > 0 ? <> − plans left <Priv on={privacyBlur}>{formatAmt(held)}</Priv></> : null}
           </div>
         </div>

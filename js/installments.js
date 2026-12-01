@@ -174,17 +174,26 @@ export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|set
 
 // ---- "Settle this statement": card charges in the cycle + installments / fees due in it that are not logged yet
 // − refunds and payments credited in it. `entries`: every entry of the app (converted originals carry `converted`).
+// The app has no transfer type: a card payment or a refund is an `Income` entry, exactly like salary, and new entries
+// default to the first account (the card). So an Income entry only credits the statement when it is marked as a refund
+// or a card payment: category 'Refund', or the category / sub / description says refund, reversal, chargeback or
+// (card / statement / bill) payment (the bank SMS logger writes "Card payment" and "Refund"; Arabic سداد / استرجاع too).
+// Plain income (salary, freelance, gifts...) is ignored. A converted original (`converted`, or the entryId of a plan,
+// as monthTotals does) is skipped.
+const CREDIT_RE = /refund|reversal|chargeback|(?:card|credit card|statement|bill)\s+payment|سداد|استرجاع|رد مبلغ/i;
+export const isCardCredit = (e) => e.type === 'Income' && (e.category === 'Refund' || [e.category, e.sub, e.description].some((t) => CREDIT_RE.test(String(t || ''))));
 export function statementFor(accountName, closingDay, entries, plans, today) {
   const key = cycleKeyOf(today, closingDay);
   const { from, to } = cycleRange(key, closingDay);
   const acc = String(accountName).toLowerCase();
   let purchases = 0, installments = 0, fees = 0, credits = 0;
   const have = new Set();
+  const planned = new Set((plans || []).map((p) => String(p.entryId)));
   for (const e of entries) {
     if (String(e.account).toLowerCase() !== acc) continue;
     have.add(e.id);
-    if (e.date < from || e.date > to || e.converted) continue;
-    if (e.type === 'Income') credits += e.amount;
+    if (e.date < from || e.date > to || e.converted || planned.has(String(e.id))) continue;
+    if (e.type === 'Income') { if (isCardCredit(e)) credits += e.amount; }
     else if (e.category === INST_CATEGORY && e.sub === FEE_SUB) fees += e.amount;
     else if (e.category === INST_CATEGORY || planOfEntryId(e.id)) installments += e.amount;
     else purchases += e.amount;
@@ -201,12 +210,12 @@ export function statementFor(accountName, closingDay, entries, plans, today) {
   return { key, from, to, purchases: r2(purchases), installments: r2(installments), fees: r2(fees), credits: r2(credits), pending: r2(pending), total: r2(purchases + installments + fees - credits) };
 }
 
-// "Available credit" on a card with a credit limit: the limit − what is unpaid in the open statement (never below 0;
-// a card in credit frees nothing extra) − installment principal not billed yet. Earlier cycles are taken as settled.
+// "Available credit" on a card with a credit limit: the limit − the open statement's total (a card in credit,
+// i.e. a negative total, ADDS to the available credit) − installment principal not billed yet. Earlier cycles are taken as settled.
 export function availableCredit(creditLimit, statementTotal, held) {
   const lim = Number(creditLimit) || 0;
   if (!(lim > 0)) return null;
-  return r2(lim - Math.max(0, Number(statementTotal) || 0) - (Number(held) || 0));
+  return r2(lim - (Number(statementTotal) || 0) - (Number(held) || 0));
 }
 
 // Principal still owed on a card's running plans after what is billed so far: it holds part of the card's limit.
