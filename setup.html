@@ -38,6 +38,8 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
   <h1>Set up your own sheet</h1>
   <p class="lead">Your own private copy of Credit Card Expenses: your data lives in <b>your</b> Google Sheet, nobody else can see it. About 10 minutes on a computer, once.</p>
 
+  <p class="note warn" style="color:var(--text)"><b>You'll need a computer (or tablet) once.</b> Steps 0–4 happen in Google Sheets and Apps Script, which don't work in the Google Sheets phone app. About 10 minutes. After that, everything is on your phone: installing the app, pasting the URL and key, the optional SMS Shortcut, and daily use. Replacing the key or the web address later also needs the computer.</p>
+
   <section class="step">
     <h2><span class="n">0</span>Allow automatic script updates</h2>
     <ol>
@@ -158,7 +160,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
   <section class="step" id="revoke">
     <h2><span class="n">⟳</span>Lost a key or a link? Revoke it</h2>
     <p class="note">Day to day the key is only pasted into the app (and the Shortcut). Replacing it in the script is only needed if it leaked.</p>
-    <p style="margin:6px 0 4px"><b>Replace the access key</b> (the old one stops working at once)</p>
+    <p style="margin:6px 0 4px"><b>Replace the access key</b> (on a computer; the old one stops working at once)</p>
     <ol>
       <li>On this page tap <b>↻</b> in step 2 to make a new key, and keep it.</li>
       <li>In Apps Script, open the code and look at the line near the top: <code>var API_KEY = '…'</code>.
@@ -168,7 +170,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
         </ul></li>
       <li>Paste the new key into the app (Settings → About → Disconnect, then connect again) and into the Shortcut.</li>
     </ol>
-    <p style="margin:10px 0 4px"><b>Replace the web app URL</b> (the old address stops working)</p>
+    <p style="margin:10px 0 4px"><b>Replace the web app URL</b> (on a computer; the old address stops working)</p>
     <ol>
       <li>Apps Script → <b>Deploy → Manage deployments</b> → choose the deployment → <b>Archive</b>.</li>
       <li><b>Deploy → New deployment</b> as in step 4 (Execute as <b>Me</b>, access <b>Anyone</b>). Copy the new URL.</li>
