@@ -101,3 +101,5 @@ buttons moved off the stacked card fronts; rate a subscription on its opened car
 
 v3.21.2: tab-bar and segmented-control pills slide again when the phone's Reduce Motion is on (a global CSS rule
 added in v3.21.0 had frozen every CSS transition; reduced motion is handled per component instead).
+
+v3.21.3: reopening the app shows "Syncing…" straight away instead of a stale "Synced" while it waits to refresh.

@@ -11,7 +11,7 @@ import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.21.2';
+export const APP_VERSION = '3.21.3';
 export const SCRIPT_LATEST = 12;
 export const VLINK_KEY = 'el_vlink';
 export { store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
@@ -307,6 +307,10 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
   let rescueTimer = setTimeout(() => bootRescue(false), 9000);
 
   const AUTO_PULL_MS = 30 * 60 * 1000;
+  const needsSync = () => {
+    const st = store.getState();
+    return !!(st.queue.length || Date.now() - (st.lastSync || 0) > AUTO_PULL_MS);
+  };
   const autoSync = () => {
     const st = store.getState();
     if (st.queue.length || Date.now() - (st.lastSync || 0) > AUTO_PULL_MS) store.sync();
@@ -403,7 +407,8 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
     if (document.visibilityState === 'visible') {
       setTimeout(() => checkSmsInbox(true), 1500);
       const dropped = store.unstick();
-      setTimeout(dropped ? () => store.sync() : autoSync, 700);
+      if (dropped || needsSync()) store.markChecking(); // show "Syncing…" now, not a stale "Synced"
+      setTimeout(() => { (dropped ? () => store.sync() : autoSync)(); store.endChecking(); }, 700);
     }
   };
   document.addEventListener('visibilitychange', onVis);
