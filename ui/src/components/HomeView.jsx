@@ -24,6 +24,7 @@ import {
 import { computeStreak, util } from '../lib/bridge';
 import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
+import { PlansCard, StatementCard } from './Installments';
 
 function pointsToSmoothPath(pts) {
   if (!pts.length) return '';
@@ -75,6 +76,9 @@ export default function HomeView({
   onFirstSwipe,
   isViewer = false,
   viewerInfo = null,
+  view = null,
+  installmentsOn = false,
+  onOpenPlan,
 }) {
   const heroRef = useRef(null);
   const chartSvgRef = useRef(null);
@@ -102,6 +106,7 @@ export default function HomeView({
   let heroSub = `Opened the month with ${formatAmt(monthStart)} ${currency}`;
   let meterShown = effectiveBudget > 0 || !activeAccountObj;
   let budgetPct = 0;
+  let heroHeld = 0;   // a card's installment principal not billed yet: shown on its own line, never counted in the monthly budget
 
   if (activeAccountObj) {
     if (isCash) {
@@ -114,6 +119,8 @@ export default function HomeView({
       meterShown = false;
     } else {
       const lim = Number(activeAccountObj.limit) || 0;
+      // the monthly budget counts what is billed this month (installment entries included), not the principal still held
+      heroHeld = isCurrentMonth ? Number(activeAccountObj.planHeld) || 0 : 0;
       heroLabel = `${activeAccountObj.name} · ${lim > 0 ? 'left this month' : 'spent this month'}`;
       heroAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
       heroSub =
@@ -402,6 +409,15 @@ export default function HomeView({
           >
             <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
+          {heroHeld > 0 && (
+            <div
+              className="mt-0.5 text-[11px]"
+              data-testid="hero-plans-left"
+              style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : 'var(--text-secondary)' }}
+            >
+              Installment plans: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heroHeld)} ${currency}`}</Priv> left
+            </div>
+          )}
 
           {/* Budget Meter + Daily Safe Spend */}
           {meterShown && (
@@ -826,6 +842,14 @@ export default function HomeView({
         )}
       </div>
 
+      {/* Card statement (a card selected) and installment plans */}
+      {view && installmentsOn && activeAccountObj && !isCash && isCurrentMonth && (
+        <StatementCard view={view} account={activeAccountObj} currency={currency} privacyBlur={privacyBlur} />
+      )}
+      {view && (
+        <PlansCard view={view} account={account} currency={currency} privacyBlur={privacyBlur} onOpen={isViewer ? undefined : onOpenPlan} />
+      )}
+
       {/* Accounts Overview */}
       {accounts.length > 1 && (
         <div className="surface-card p-3.5">
@@ -844,8 +868,10 @@ export default function HomeView({
               const spentInAcc = allEntries
                 .filter((e) => e.type === 'expense' && e.date.slice(0, 7) === month && e.account === acc.name)
                 .reduce((s, e) => s + e.amount, 0);
-              const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc;
               const limit = isAccCash ? 0 : Number(acc.limit) || 0;
+              // installment principal still held: shown on its own line, not counted against the monthly budget
+              const heldNow = !isAccCash && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
+              const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc;
               const share =
                 limit > 0
                   ? Math.max(4, Math.min(100, Math.round((spentInAcc / limit) * 100)))
@@ -895,6 +921,11 @@ export default function HomeView({
                       style={{ width: `${share}%`, backgroundColor: acc.color }}
                     />
                   </div>
+                  {heldNow > 0 && (
+                    <div className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      Installment plans: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heldNow)} ${currency}`}</Priv> left
+                    </div>
+                  )}
                 </button>
               );
             })}

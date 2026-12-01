@@ -27,7 +27,7 @@ function groupBy(list, keyFn) {
  * Returns { enough: boolean, items: [{ id, icon, cat, tone, title, detail, badge, q }] }
  */
 export function computeInsights({ m, prev, today, fmt, monthName, budget = 0, history = [] }) {
-  const exp = m.entries.filter((e) => e.type === 'Expense');
+  const exp = m.entries.filter((e) => (e.type === 'Expense' && !e.converted));
   const income = sum(m.entries.filter((e) => e.type === 'Income'));
   const spent = sum(exp);
   if (exp.length < 3 || spent <= 0) return { enough: false, items: [] };
@@ -39,7 +39,7 @@ export function computeInsights({ m, prev, today, fmt, monthName, budget = 0, hi
   const prevName = prev ? monthName(prev.key) : '';
 
   // the previous month, limited to the same days when the viewed month is still in progress (fair comparison)
-  const prevExp = prev ? prev.entries.filter((e) => e.type === 'Expense' && (!isCurrent || Number(e.date.slice(8, 10)) <= day)) : [];
+  const prevExp = prev ? prev.entries.filter((e) => (e.type === 'Expense' && !e.converted) && (!isCurrent || Number(e.date.slice(8, 10)) <= day)) : [];
   const prevSpent = sum(prevExp);
   const when = isCurrent ? 'so far' : '';
 
@@ -51,7 +51,7 @@ export function computeInsights({ m, prev, today, fmt, monthName, budget = 0, hi
   // 1) pace for the rest of the month
   if (isCurrent && day >= 5 && day < dim) {
     const projected = (spent / day) * dim;
-    const lastTotal = prev ? sum(prev.entries.filter((e) => e.type === 'Expense')) : 0;
+    const lastTotal = prev ? sum(prev.entries.filter((e) => (e.type === 'Expense' && !e.converted))) : 0;
     let tail = `You’ve averaged ${fmt(spent / day)} a day over ${day} days.`;
     let badge = null;
     let tone = 'info';
@@ -203,10 +203,10 @@ export function computeInsights({ m, prev, today, fmt, monthName, budget = 0, hi
  */
 export function computeAllTime({ months, today, fmt, monthName }) {
   const all = months.flatMap((mo) => mo.entries);
-  const exp = all.filter((e) => e.type === 'Expense');
+  const exp = all.filter((e) => (e.type === 'Expense' && !e.converted));
   const income = sum(all.filter((e) => e.type === 'Income'));
   const spent = sum(exp);
-  const active = months.filter((mo) => mo.entries.some((e) => e.type === 'Expense'));
+  const active = months.filter((mo) => mo.entries.some((e) => (e.type === 'Expense' && !e.converted)));
   if (exp.length < 5 || spent <= 0) return { enough: false, items: [] };
 
   const cur = today.slice(0, 7);
@@ -215,7 +215,7 @@ export function computeAllTime({ months, today, fmt, monthName }) {
   const add = (it) => items.push(it);
   const cats = groupBy(exp, (e) => e.category);
   const subs = groupBy(exp, (e) => e.category + '\u0001' + e.sub);
-  const perMonth = active.map((mo) => ({ key: mo.key, amt: sum(mo.entries.filter((e) => e.type === 'Expense')) }));
+  const perMonth = active.map((mo) => ({ key: mo.key, amt: sum(mo.entries.filter((e) => (e.type === 'Expense' && !e.converted))) }));
   const count = perMonth.length;
   const total = (list) => list.reduce((n, x) => n + x.amt, 0);
 
@@ -263,7 +263,7 @@ export function computeAllTime({ months, today, fmt, monthName }) {
     // 6) which categories are behind it
     const catAvg = (ms) => {
       const out = new Map();
-      months.filter((mo) => ms.some((x) => x.key === mo.key)).forEach((mo) => mo.entries.filter((e) => e.type === 'Expense').forEach((e) => out.set(e.category, (out.get(e.category) || 0) + e.amount / ms.length)));
+      months.filter((mo) => ms.some((x) => x.key === mo.key)).forEach((mo) => mo.entries.filter((e) => (e.type === 'Expense' && !e.converted)).forEach((e) => out.set(e.category, (out.get(e.category) || 0) + e.amount / ms.length)));
       return out;
     };
     const rc = catAvg(recent), bc = catAvg(before);
@@ -341,7 +341,7 @@ export function computeStreak(dates, today, ws = 1) {
 /** The 7 days ending on `end`, with what was spent each day, plus the 7 days before for comparison. */
 export function weeklySeries(expenses, end) {
   const byDay = new Map();
-  expenses.forEach((e) => { if (e.type === 'Expense') byDay.set(e.date, (byDay.get(e.date) || 0) + e.amount); });
+  expenses.forEach((e) => { if ((e.type === 'Expense' && !e.converted)) byDay.set(e.date, (byDay.get(e.date) || 0) + e.amount); });
   const days = Array.from({ length: 7 }, (_, i) => { const date = isoShift(end, i - 6); return { date, amt: byDay.get(date) || 0 }; });
   let prev = 0;
   for (let i = 7; i < 14; i++) prev += byDay.get(isoShift(end, -i)) || 0;
@@ -352,7 +352,7 @@ export function weeklySeries(expenses, end) {
 export function topMerchants(expenses, limit = 5) {
   const m = new Map();
   expenses.forEach((e) => {
-    if (e.type !== 'Expense') return;
+    if (e.type !== 'Expense' || e.converted) return;
     const name = String(e.seller || e.description || '').replace(/\s+/g, ' ').trim();
     if (!name) return;
     const k = name.toLowerCase();

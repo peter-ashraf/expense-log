@@ -1,0 +1,196 @@
+// Credit-card installment plans: the plan maths, statement cycles and the monthly entries a plan generates.
+// Pure functions (no store, no DOM) so tests/installments.test.mjs can run them in node.
+//
+// A plan converts one card Expense (the "original") into N monthly installments. The original stays in its month but
+// counts as 0 in every total; each billed month gets one generated entry "<label> · k/N" (category Installments) on the
+// card, with deterministic ids so two phones generating the same month never duplicate it:
+//   inst-<planId>-<k>      the k-th installment (principal + interest)
+//   inst-<planId>-fee      the one-time admin fee, in the first installment's month
+//   inst-<planId>-payoff   early payoff: the remaining principal, dated the payoff day
+// Plan fields (also the "Installments" sheet tab): id, entryId, label, account, principal, months,
+// rateType ('' = 0% | 'flat' = % of the principal per month | 'annual' = APR, reducing balance), rate,
+// feeType ('' = amount | 'pct' = % of the principal), fee, start ('YYYY-MM', the statement cycle of installment 1),
+// monthly (the bank's stated monthly amount, 0 = work it out), closed ('YYYY-MM-DD' of an early payoff, '' = running),
+// paidOff (installments billed before the payoff), settleFee (early settlement fee, % of the principal still owed at
+// payoff; CIB charges 5%, "might vary in some campaigns"; blank = 5, 0 allowed).
+export const DEFAULT_SETTLE_FEE = 5;
+export const settleFeePct = (p) => {
+  const v = p && p.settleFee;
+  if (v === '' || v === null || v === undefined || !Number.isFinite(Number(v))) return DEFAULT_SETTLE_FEE;
+  return Math.min(100, Math.max(0, Number(v)));
+};
+
+export const TERMS = [3, 6, 9, 12, 18, 24, 36];
+export const INST_CATEGORY = 'Installments';
+export const INST_SUB = 'Installment';
+export const FEE_SUB = 'Fees & interest';
+export const DEFAULT_THRESHOLD = 5000;
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const pad = (n) => String(n).padStart(2, '0');
+const dim = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+export function addMonths(key, n) {
+  const [y, m] = String(key).split('-').map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${pad((t % 12) + 1)}`;
+}
+export const monthsBetween = (a, b) => {   // b - a in months
+  const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number);
+  return (yb - ya) * 12 + (mb - ma);
+};
+const validDay = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 0; };
+
+// ---- statement cycles. No closing day: the calendar month. Closing day D: the cycle keyed M ends on day D of month M
+// (or its last day when shorter) and starts the day after the previous cycle closed.
+export function closeDate(key, closingDay) {
+  const [y, m] = key.split('-').map(Number);
+  const d = validDay(closingDay);
+  return `${key}-${pad(d ? Math.min(d, dim(y, m)) : dim(y, m))}`;
+}
+export function cycleKeyOf(date, closingDay) {
+  const key = String(date).slice(0, 7);
+  if (!validDay(closingDay)) return key;
+  return String(date) <= closeDate(key, closingDay) ? key : addMonths(key, 1);
+}
+function dayAfter(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + 1));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
+export function cycleRange(key, closingDay) {
+  if (!validDay(closingDay)) return { from: `${key}-01`, to: closeDate(key, 0) };
+  return { from: dayAfter(closeDate(addMonths(key, -1), closingDay)), to: closeDate(key, closingDay) };
+}
+// The day a cycle's installment entry is dated: the statement's closing day, or the 1st of a calendar month.
+export function billDate(key, closingDay) {
+  return validDay(closingDay) ? closeDate(key, closingDay) : `${key}-01`;
+}
+
+// ---- the maths. Every amount is rounded to cents; the last installment takes the rounding so the parts add up.
+export function planMath(p) {
+  const P = r2(p.principal);
+  const n = Math.round(Number(p.months));
+  const rate = Number(p.rate) || 0;
+  const type = p.rateType === 'flat' || p.rateType === 'annual' ? p.rateType : '';
+  const override = r2(p.monthly);
+  if (!(P > 0)) return { ok: false, error: 'The purchase amount must be more than zero.' };
+  if (!(n >= 2 && n <= 120)) return { ok: false, error: 'Months must be 2 to 120.' };
+  if (rate < 0 || rate > 100) return { ok: false, error: 'The rate must be 0 to 100%.' };
+  const fee = p.feeType === 'pct' ? r2((P * (Number(p.fee) || 0)) / 100) : r2(p.fee);
+  if (fee < 0) return { ok: false, error: 'The fee cannot be negative.' };
+  const evenPrin = r2(P / n);
+  const prinOf = (k) => (k === n ? r2(P - evenPrin * (n - 1)) : evenPrin);
+  const schedule = [];
+  let bal = P;
+  if (override > 0) {
+    if (r2(override * n) < P) return { ok: false, error: 'The monthly amount × months is less than the purchase.' };
+    for (let k = 1; k <= n; k++) {
+      const pr = prinOf(k);
+      bal = r2(bal - pr);
+      schedule.push({ n: k, amount: override, principal: pr, interest: r2(override - pr), balance: bal });
+    }
+  } else if (type === 'annual' && rate > 0) {
+    const i = rate / 1200;
+    const pay = r2((P * i) / (1 - Math.pow(1 + i, -n)));
+    for (let k = 1; k <= n; k++) {
+      const int = r2(bal * i);
+      const pr = k === n ? bal : r2(pay - int);
+      bal = r2(bal - pr);
+      schedule.push({ n: k, amount: k === n ? r2(pr + int) : pay, principal: pr, interest: int, balance: bal });
+    }
+  } else {
+    const int = type === 'flat' ? r2((P * rate) / 100) : 0;
+    for (let k = 1; k <= n; k++) {
+      const pr = prinOf(k);
+      bal = r2(bal - pr);
+      schedule.push({ n: k, amount: r2(pr + int), principal: pr, interest: int, balance: bal });
+    }
+  }
+  const total = r2(schedule.reduce((s, x) => s + x.amount, 0));
+  const interest = r2(total - P);
+  return { ok: true, principal: P, months: n, monthly: schedule[0].amount, schedule, total, interest, fee, cost: r2(interest + fee), totalCost: r2(total + fee) };
+}
+
+// ---- where a plan stands in a given cycle (`nowKey`: the card's current statement cycle)
+export function planStatus(plan, nowKey) {
+  const m = planMath(plan);
+  if (!m.ok) return { ok: false, error: m.error, paid: 0, months: Number(plan.months) || 0, remaining: 0, monthly: 0, endKey: plan.start, done: true };
+  const n = m.months;
+  const endKey = addMonths(plan.start, n - 1);
+  const closed = /^\d{4}-\d{2}-\d{2}$/.test(String(plan.closed || ''));
+  const billed = Math.max(0, Math.min(n, monthsBetween(plan.start, nowKey) + 1));
+  const paid = closed ? Math.min(n, Math.max(0, Math.round(Number(plan.paidOff) || 0))) : billed;
+  const remaining = closed ? 0 : paid ? m.schedule[paid - 1].balance : m.principal;
+  const nextKey = !closed && paid < n ? addMonths(plan.start, paid) : '';
+  const payoff = closed ? r2(m.schedule[paid - 1] ? m.schedule[paid - 1].balance : m.principal) : 0;
+  // what an early payoff costs now (or cost, once closed): the principal still owed + the settlement fee on it
+  const owed = closed ? payoff : remaining;
+  const settleFee = r2((owed * settleFeePct(plan)) / 100);
+  return { ok: true, math: m, paid, months: n, remaining, monthly: m.monthly, endKey, nextKey, closed, done: closed || paid >= n, payoff, settleFee };
+}
+
+// The entries a plan should have produced by cycle `nowKey` (what the store makes sure exist, by id).
+export function expectedEntries(plan, closingDay, nowKey, today) {
+  const st = planStatus(plan, nowKey);
+  if (!st.ok) return [];
+  const label = String(plan.label || 'Installment plan').trim();
+  const base = { type: 'Expense', category: INST_CATEGORY, account: plan.account || '' };
+  const out = [];
+  for (let k = 1; k <= st.paid; k++) {
+    const x = st.math.schedule[k - 1];
+    out.push({ ...base, id: `inst-${plan.id}-${k}`, date: billDate(addMonths(plan.start, k - 1), closingDay), description: `${label} · ${k}/${st.months}`, amount: x.amount, sub: INST_SUB });
+  }
+  if (st.math.fee > 0 && (st.paid >= 1 || st.closed)) {
+    out.push({ ...base, id: `inst-${plan.id}-fee`, date: billDate(plan.start, closingDay), description: `${label} · admin fee`, amount: st.math.fee, sub: FEE_SUB });
+  }
+  if (st.closed && st.payoff > 0) {
+    out.push({ ...base, id: `inst-${plan.id}-payoff`, date: plan.closed || today, description: `${label} · early payoff`, amount: st.payoff, sub: INST_SUB });
+    if (st.settleFee > 0) out.push({ ...base, id: `inst-${plan.id}-settle`, date: plan.closed || today, description: `${label} · early settlement fee`, amount: st.settleFee, sub: FEE_SUB });
+  }
+  return out;
+}
+export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|settle)$/.exec(String(id || '')); return m ? m[1] : ''; };
+
+// ---- "Settle this statement": card charges in the cycle + installments / fees due in it that are not logged yet
+// − refunds and payments credited in it. `entries`: every entry of the app (converted originals carry `converted`).
+export function statementFor(accountName, closingDay, entries, plans, today) {
+  const key = cycleKeyOf(today, closingDay);
+  const { from, to } = cycleRange(key, closingDay);
+  const acc = String(accountName).toLowerCase();
+  let purchases = 0, installments = 0, fees = 0, credits = 0;
+  const have = new Set();
+  for (const e of entries) {
+    if (String(e.account).toLowerCase() !== acc) continue;
+    have.add(e.id);
+    if (e.date < from || e.date > to || e.converted) continue;
+    if (e.type === 'Income') credits += e.amount;
+    else if (e.category === INST_CATEGORY && e.sub === FEE_SUB) fees += e.amount;
+    else if (e.category === INST_CATEGORY || planOfEntryId(e.id)) installments += e.amount;
+    else purchases += e.amount;
+  }
+  let pending = 0;
+  for (const p of plans) {
+    if (String(p.account).toLowerCase() !== acc) continue;
+    for (const x of expectedEntries(p, closingDay, key, today)) {
+      if (have.has(x.id) || cycleKeyOf(x.date, closingDay) !== key) continue;
+      if (x.sub === FEE_SUB) fees += x.amount; else installments += x.amount;
+      pending += x.amount;
+    }
+  }
+  return { key, from, to, purchases: r2(purchases), installments: r2(installments), fees: r2(fees), credits: r2(credits), pending: r2(pending), total: r2(purchases + installments + fees - credits) };
+}
+
+// "Available credit" on a card with a credit limit: the limit − what is unpaid in the open statement (never below 0;
+// a card in credit frees nothing extra) − installment principal not billed yet. Earlier cycles are taken as settled.
+export function availableCredit(creditLimit, statementTotal, held) {
+  const lim = Number(creditLimit) || 0;
+  if (!(lim > 0)) return null;
+  return r2(lim - Math.max(0, Number(statementTotal) || 0) - (Number(held) || 0));
+}
+
+// Principal still owed on a card's running plans after what is billed so far: it holds part of the card's limit.
+export function unpaidPrincipal(accountName, plans, nowKey) {
+  const acc = String(accountName).toLowerCase();
+  return r2(plans.filter((p) => String(p.account).toLowerCase() === acc).reduce((s, p) => s + planStatus(p, nowKey).remaining, 0));
+}

@@ -1,0 +1,407 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { CalendarClock, CreditCard, Layers, Trash2, X, Zap } from 'lucide-react';
+import { toast } from 'sonner';
+import { formatAmt } from '../lib/helpers';
+import { inst, mapPlanUi, store, util } from '../lib/bridge';
+import Priv from './Priv';
+
+const fieldCls = 'w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none';
+const fieldStyle = { borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' };
+const num = (v) => {
+  const n = parseFloat(String(v ?? '').replace(/,/g, '').trim());
+  return Number.isFinite(n) ? n : 0;
+};
+export const ordinal = (d) => `${d}${d % 100 >= 11 && d % 100 <= 13 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[d % 10] || 'th'}`;
+const monthLabel = (k) => (k ? `${util.keyShort(k)} ${k.slice(0, 4)}` : '');
+
+function Seg({ value, onChange, options }) {
+  return (
+    <div className="grid gap-1 p-1 rounded-xl border" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`, backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}>
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={value === o.id}
+          onClick={() => onChange(o.id)}
+          className="py-1.5 rounded-[8px] text-[11px] font-semibold transition-colors"
+          style={{ backgroundColor: value === o.id ? 'var(--accent)' : 'transparent', color: value === o.id ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Label({ children }) {
+  return <div className="text-[11px] font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>{children}</div>;
+}
+
+// Convert a card purchase into a plan, or edit / pay off / delete an existing one.
+export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose }) {
+  // target: { tx } (a UI entry to convert) or { plan } (an existing plan)
+  const existing = target?.plan || (target?.tx && (view.plans || []).find((p) => p.entryId === target.tx.id)) || null;
+  const raw = target?.tx ? target.tx.raw || target.tx : existing ? mapPlanUi(existing, view).orig : null;
+  const accName = existing?.account || raw?.account || '';
+  const acc = (view.accounts || []).find((a) => a.name === accName);
+  const closingDay = acc?.closingDay || 0;
+  const today = util.todayStr();
+  const nextStmt = inst.cycleKeyOf(today, closingDay);
+  const purchaseKey = raw ? inst.cycleKeyOf(raw.date, closingDay) : nextStmt;
+  const defStart = purchaseKey > nextStmt ? purchaseKey : nextStmt;
+
+  const [f, setF] = useState(null);
+  const [confirm, setConfirm] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    setConfirm('');
+    if (existing) {
+      setF({
+        months: [3, 6, 9, 12, 18, 24, 36].includes(existing.months) ? String(existing.months) : 'custom',
+        customMonths: String(existing.months),
+        rateType: existing.rateType || '',
+        rate: existing.rate ? String(existing.rate) : '',
+        feeType: existing.feeType || '',
+        fee: existing.fee ? String(existing.fee) : '',
+        start: existing.start,
+        monthly: existing.monthly ? String(existing.monthly) : '',
+        label: existing.label || '',
+        settleFee: String(inst.settleFeePct(existing)),
+      });
+    } else {
+      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE) });
+    }
+  }, [open, existing?.id, raw?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const principal = existing ? existing.principal : raw ? raw.amount : 0;
+  const months = f ? (f.months === 'custom' ? Math.round(num(f.customMonths)) : Number(f.months)) : 12;
+  const draft = f && {
+    principal,
+    months,
+    rateType: f.rateType,
+    rate: num(f.rate),
+    feeType: f.feeType,
+    fee: num(f.fee),
+    monthly: num(f.monthly),
+    start: f.start,
+    settleFee: String(f.settleFee).trim() === '' ? inst.DEFAULT_SETTLE_FEE : num(f.settleFee),
+  };
+  const math = useMemo(() => (draft ? inst.planMath(draft) : null), [JSON.stringify(draft)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const status = existing ? mapPlanUi(existing, view).st : null;
+  // the settlement fee as typed in the sheet (applies to the payoff even before "Save plan")
+  const payoffFee = status && !status.closed ? Math.round(status.remaining * inst.settleFeePct({ settleFee: draft && draft.settleFee })) / 100 : 0;
+  const startOpts = [0, 1, 2].map((n) => inst.addMonths(defStart, n));
+  if (f && f.start && !startOpts.includes(f.start)) startOpts.unshift(f.start);
+  const endKey = f && months >= 2 ? inst.addMonths(f.start, months - 1) : '';
+
+  const save = () => {
+    if (!math || !math.ok) return toast.error(math?.error || 'Check the plan');
+    try {
+      store.saveInstallment({
+        ...(existing || {}),
+        ...draft,
+        id: existing?.id,
+        entryId: existing ? existing.entryId : raw.id,
+        account: accName,
+        label: f.label || (raw && (raw.seller || raw.description)) || 'Installment plan',
+      });
+      util.haptic(12);
+      toast.success(existing ? 'Plan updated' : `Converted to ${months} × ${formatAmt(math.monthly)} ${currency}`);
+      onClose();
+    } catch (e) {
+      toast.error(e.message || 'Could not save the plan');
+    }
+  };
+  const payoff = () => {
+    if (confirm !== 'payoff') { setConfirm('payoff'); return; }
+    const r = store.payoffInstallment(existing.id, { settleFee: draft.settleFee });
+    toast.success(`Paid off: ${formatAmt(r.principal)}${r.fee ? ` + ${formatAmt(r.fee)} settlement fee` : ''} ${currency} logged today`);
+    onClose();
+  };
+  const del = () => {
+    if (confirm !== 'delete') { setConfirm('delete'); return; }
+    store.deleteInstallment(existing.id);
+    toast('Plan deleted · the purchase counts in full again');
+    onClose();
+  };
+
+  const row = (k, v, strong) => (
+    <div className="flex items-center justify-between text-[12px] py-0.5">
+      <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
+      <span className={`tabular-nums ${strong ? 'font-bold text-[13px]' : 'font-semibold'}`} style={{ color: 'var(--text-primary)' }}>{v}</span>
+    </div>
+  );
+
+  return (
+    <AnimatePresence>
+      {open && f && (
+        <div className="fixed inset-0 z-[60] flex flex-col justify-end items-center">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={onClose} />
+          <motion.div
+            role="dialog"
+            aria-label="Installment plan"
+            initial={{ y: '105%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '105%' }}
+            transition={{ duration: 0.34, ease: [0.32, 0.72, 0, 1] }}
+            className="relative z-10 w-full max-w-[480px] max-h-[92%] rounded-t-[30px] border-t flex flex-col overflow-hidden shadow-2xl"
+            style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
+          >
+            <div className="px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="min-w-0">
+                <h3 className="font-display text-[15px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                  {existing ? 'Installment plan' : 'Convert to installments'}
+                </h3>
+                <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                  {formatAmt(principal)} {currency} · {accName}{raw ? ` · ${util.dateLong(raw.date)}` : ''}
+                </div>
+              </div>
+              <button type="button" onClick={onClose} aria-label="Close" className="p-2 rounded-full" style={{ backgroundColor: 'var(--bg-pill)' }}>
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto px-4 py-3 space-y-3.5" style={{ paddingBottom: 'calc(16px + var(--safe-b, 0px))' }}>
+              {status && (
+                <div className="p-3 rounded-2xl border text-[12px]" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--text-primary)' }}>
+                  {status.closed
+                    ? `Paid off on ${util.dateLong(existing.closed)} after ${status.paid} of ${status.months}.`
+                    : `${status.paid} of ${status.months} paid · ${formatAmt(status.remaining)} ${currency} principal left`}
+                  {status.closed && status.settleFee > 0 ? ` Settlement fee ${formatAmt(status.settleFee)} ${currency}.` : ''}
+                </div>
+              )}
+
+              <div>
+                <Label>Label</Label>
+                <input value={f.label} maxLength={60} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="Seller" className={fieldCls} style={fieldStyle} />
+              </div>
+
+              <div>
+                <Label>Months</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[...inst.TERMS.map(String), 'custom'].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={f.months === m}
+                      onClick={() => setF({ ...f, months: m })}
+                      className="px-3 py-1.5 rounded-full text-[12px] font-bold border"
+                      style={{
+                        backgroundColor: f.months === m ? 'var(--accent)' : 'var(--bg-pill)',
+                        color: f.months === m ? 'var(--accent-fg)' : 'var(--text-primary)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      {m === 'custom' ? 'Custom' : m}
+                    </button>
+                  ))}
+                </div>
+                {f.months === 'custom' && (
+                  <input inputMode="numeric" value={f.customMonths} onChange={(e) => setF({ ...f, customMonths: e.target.value })} placeholder="Number of months" className={`${fieldCls} mt-2`} style={fieldStyle} />
+                )}
+              </div>
+
+              <div>
+                <Label>Interest</Label>
+                <Seg value={f.rateType} onChange={(v) => setF({ ...f, rateType: v })} options={[{ id: '', label: '0%' }, { id: 'flat', label: 'Flat monthly' }, { id: 'annual', label: 'Annual (reducing)' }]} />
+                {f.rateType && (
+                  <div className="flex items-center gap-2 mt-2">
+                    <input inputMode="decimal" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} placeholder={f.rateType === 'flat' ? 'e.g. 1.5' : 'e.g. 24'} className={fieldCls} style={fieldStyle} aria-label="Rate" />
+                    <span className="text-[12px] shrink-0" style={{ color: 'var(--text-muted)' }}>{f.rateType === 'flat' ? '% a month' : '% a year'}</span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <Label>One-time admin fee</Label>
+                <div className="flex items-center gap-2">
+                  <input inputMode="decimal" value={f.fee} onChange={(e) => setF({ ...f, fee: e.target.value })} placeholder="0" className={fieldCls} style={fieldStyle} aria-label="Admin fee" />
+                  <div className="w-[120px] shrink-0">
+                    <Seg value={f.feeType} onChange={(v) => setF({ ...f, feeType: v })} options={[{ id: '', label: currency }, { id: 'pct', label: '%' }]} />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <Label>Early settlement fee</Label>
+                <div className="flex items-center gap-2">
+                  <input inputMode="decimal" value={f.settleFee} onChange={(e) => setF({ ...f, settleFee: e.target.value })} placeholder="5" className={fieldCls} style={fieldStyle} aria-label="Early settlement fee percent" />
+                  <span className="text-[12px] shrink-0" style={{ color: 'var(--text-muted)' }}>% of what&rsquo;s left</span>
+                </div>
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Charged if you pay the plan off early (CIB: 5%, may vary by campaign). 0 = none.</div>
+              </div>
+
+              <div>
+                <Label>First installment</Label>
+                <select value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} className={fieldCls} style={fieldStyle}>
+                  {startOpts.map((k, i) => (
+                    <option key={k} value={k} style={{ color: '#000' }}>
+                      {monthLabel(k)}{k === defStart && i <= 1 ? ' · next statement' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <Label>Bank&rsquo;s monthly amount (optional)</Label>
+                <input inputMode="decimal" value={f.monthly} onChange={(e) => setF({ ...f, monthly: e.target.value })} placeholder={math && math.ok ? `Worked out: ${formatAmt(math.monthly)}` : 'As on the bank statement'} className={fieldCls} style={fieldStyle} />
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>Type the bank&rsquo;s figure and the interest is worked out from it.</div>
+              </div>
+
+              <div className="p-3 rounded-2xl border" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}>
+                {math && math.ok ? (
+                  <>
+                    {row('Monthly', `${formatAmt(math.monthly)} ${currency}`, true)}
+                    {row(`${math.months} months`, `${monthLabel(f.start)} – ${monthLabel(endKey)}`)}
+                    {row('Interest', `${formatAmt(math.interest)} ${currency}`)}
+                    {row('Admin fee', `${formatAmt(math.fee)} ${currency}`)}
+                    <div className="border-t my-1.5" style={{ borderColor: 'var(--border-subtle)' }} />
+                    {row('Cost of the plan', `${formatAmt(math.cost)} ${currency}`, true)}
+                    {row('Total you pay', `${formatAmt(math.totalCost)} ${currency}`)}
+                  </>
+                ) : (
+                  <div className="text-[12px]" style={{ color: 'var(--negative)' }}>{math?.error || 'Fill in the plan'}</div>
+                )}
+              </div>
+
+              {!(existing && existing.closed) && (
+                <button type="button" onClick={save} disabled={!math || !math.ok} className="w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                  {existing ? 'Save plan' : 'Convert to installments'}
+                </button>
+              )}
+
+              {existing && (
+                <div className="grid grid-cols-2 gap-2">
+                  {!status?.done ? (
+                    <button type="button" onClick={payoff} className="py-2.5 rounded-xl text-[12px] font-bold border inline-flex items-center justify-center gap-1" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+                      <Zap size={13} />
+                      {confirm === 'payoff' ? `Pay ${formatAmt(status.remaining)}${payoffFee ? ` + ${formatAmt(payoffFee)} fee` : ''} now?` : 'Early payoff'}
+                    </button>
+                  ) : <span />}
+                  <button type="button" onClick={del} className="py-2.5 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1 text-white" style={{ backgroundColor: confirm === 'delete' ? '#DC2626' : '#F43F5E' }}>
+                    <Trash2 size={13} />
+                    {confirm === 'delete' ? 'Delete plan?' : 'Delete plan'}
+                  </button>
+                </div>
+              )}
+              {existing && confirm === 'delete' && (
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Removes the plan and its installment entries; the purchase counts in full again.</div>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+// Running plans (and recently finished ones, collapsed under a count).
+export function PlansCard({ view, currency = 'EGP', privacyBlur = false, account = 'all', onOpen, title = 'Installment plans' }) {
+  const plans = (view.plans || [])
+    .filter((p) => account === 'all' || p.account === account)
+    .map((p) => mapPlanUi(p, view));
+  const active = plans.filter((p) => !p.st.done);
+  const finished = plans.length - active.length;
+  if (!plans.length) return null;
+  return (
+    <div className="surface-card p-3.5" data-testid="plans-card">
+      <div className="flex items-center justify-between mb-2.5">
+        <h3 className="font-display text-[14px] font-bold inline-flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+          <Layers size={15} /> {title}
+        </h3>
+        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          {active.length} active{finished ? ` · ${finished} done` : ''}
+        </span>
+      </div>
+      <div className="space-y-2">
+        {(active.length ? active : plans).map((p) => {
+          const pct = Math.round((p.st.paid / Math.max(1, p.st.months)) * 100);
+          return (
+            <button key={p.id} type="button" onClick={() => onOpen?.(p)} className="w-full p-2.5 rounded-xl border text-left" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-center justify-between gap-2 text-[12px]">
+                <span className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>{p.label || 'Installment plan'}</span>
+                <span className="font-bold tabular-nums shrink-0" style={{ color: 'var(--text-primary)' }}>
+                  <Priv on={privacyBlur}>{`${formatAmt(p.st.monthly)} ${currency}`}</Priv><span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>/mo</span>
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                <span>{p.st.closed ? 'Paid off' : `${p.st.paid}/${p.st.months} paid`} · ends {monthLabel(p.st.closed ? p.closed.slice(0, 7) : p.st.endKey)}</span>
+                <span className="tabular-nums"><Priv on={privacyBlur}>{`${formatAmt(p.st.remaining)} left`}</Priv></span>
+              </div>
+              <div className="h-1.5 rounded-full overflow-hidden mt-1.5" style={{ backgroundColor: 'var(--bg-pill)' }}>
+                <div className="h-full rounded-full" style={{ width: `${Math.max(3, pct)}%`, backgroundColor: 'var(--accent)' }} />
+              </div>
+              {p.st.math && p.st.math.cost > 0 && (
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <Priv on={privacyBlur}>{`Interest + fees ${formatAmt(p.st.math.cost)} ${currency}`}</Priv>
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// "Settle this statement" for one card.
+export function StatementCard({ view, account, currency = 'EGP', privacyBlur = false }) {
+  if (!account || account.type === 'cash') return null;
+  const all = [];
+  for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
+  const s = inst.statementFor(account.name, account.closingDay || 0, all, view.plans || [], util.todayStr());
+  const held = inst.unpaidPrincipal(account.name, view.plans || [], s.key);
+  const avail = inst.availableCredit(account.creditLimit, s.total, held);
+  const line = (k, v) => (
+    <div className="flex items-center justify-between text-[11px]">
+      <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
+      <span className="tabular-nums font-semibold" style={{ color: 'var(--text-primary)' }}><Priv on={privacyBlur}>{v}</Priv></span>
+    </div>
+  );
+  return (
+    <div className="surface-card p-3.5" data-testid="statement-card">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-wide inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
+            <CreditCard size={11} /> Settle this statement
+          </div>
+          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {util.dateLong(s.from)} – {util.dateLong(s.to)}{account.closingDay ? ` · closes on the ${ordinal(account.closingDay)}` : ' · calendar month'}
+          </div>
+        </div>
+        <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" style={{ color: s.total < 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+          <Priv on={privacyBlur}>{formatAmt(Math.abs(s.total))}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{s.total < 0 ? `${currency} CR` : currency}</span>
+        </div>
+      </div>
+      <div className="mt-2 space-y-0.5">
+        {line('Card purchases', formatAmt(s.purchases))}
+        {(s.installments > 0 || (view.plans || []).length > 0) && line('Installments due', formatAmt(s.installments))}
+        {s.fees > 0 && line('Fees', formatAmt(s.fees))}
+        {s.credits > 0 && line('Refunds & payments', `−${formatAmt(s.credits)}`)}
+      </div>
+      {avail !== null && (
+        <div className="mt-2 pt-2 border-t" data-testid="available-credit" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex items-center justify-between text-[12px]">
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Available credit</span>
+            <span className="font-bold tabular-nums" style={{ color: avail < 0 ? 'var(--negative)' : 'var(--text-primary)' }}>
+              <Priv on={privacyBlur}>{`${formatAmt(avail)} ${currency}`}</Priv>
+            </span>
+          </div>
+          <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv> − this statement <Priv on={privacyBlur}>{formatAmt(Math.max(0, s.total))}</Priv>
+            {held > 0 ? <> − plans left <Priv on={privacyBlur}>{formatAmt(held)}</Priv></> : null}
+          </div>
+        </div>
+      )}
+      {s.total < 0 && (
+        <div className="text-[10px] mt-1.5" style={{ color: 'var(--positive)' }}>Nothing to pay · the card is in credit</div>
+      )}
+      {s.pending > 0 && (
+        <div className="text-[10px] mt-1.5 inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+          <CalendarClock size={10} /> Includes <Priv on={privacyBlur}>{formatAmt(s.pending)}</Priv> not logged yet (billed at the close)
+        </div>
+      )}
+    </div>
+  );
+}

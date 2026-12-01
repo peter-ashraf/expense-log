@@ -27,9 +27,9 @@ const money = (n, c) => (priv() ? MASK : rawMoney(n, c));
 const dots = (s) => (priv() ? '••' : s);                                   // a percentage or a count
 const maskTxt = (s) => (priv() ? String(s).replace(/\d[\d,.]*/g, '••') : s);   // a sentence with numbers in it
 
-const APP_VERSION = '3.21.7';
+const APP_VERSION = '3.22.0';
 // The Google Sheet script this app expects (same number as SCRIPT_VERSION in apps-script/Api.gs).
-const SCRIPT_LATEST = 12;
+const SCRIPT_LATEST = 13;
 
 const ui = { sel: new Set(), selOn: false, selOnly: false, actList: [], settingsPage: null, account: (() => { try { return localStorage.getItem('el_acc') || 'all'; } catch (e) { return 'all'; } })(), insScope: (() => { try { return localStorage.getItem('el_ins') === 'all' ? 'all' : 'month'; } catch (e) { return 'month'; } })(), tab: 'home', month: null, filter: 'all', q: '', animate: true, form: null, armedDelete: false, adding: null, newName: '', menuOpen: false, noClickUntil: 0, picking: false, calMonth: '' };
 
@@ -49,7 +49,7 @@ const isCash = (a) => !!a && a.type === 'cash';
 function cashFlow(a) {
   const v = store.view();
   let spent = 0, income = 0;
-  v.months.forEach((k) => v.by[k].entries.forEach((e) => { if (e.account === a.name) { if (e.type === 'Expense') spent += e.amount; else if (e.type === 'Income') income += e.amount; } }));
+  v.months.forEach((k) => v.by[k].entries.forEach((e) => { if (e.account === a.name && !e.converted) { if (e.type === 'Expense') spent += e.amount; else if (e.type === 'Income') income += e.amount; } }));
   return { spent, income };
 }
 function cashLeft(a) {
@@ -61,7 +61,8 @@ function cashStartFor(a, now) {
   const f = cashFlow(a);
   return Math.max(0.01, Math.round((now + f.spent - f.income) * 100) / 100);
 }
-const sumBy = (list, type) => list.reduce((n, e) => n + (e.type === type ? e.amount : 0), 0);
+// a purchase converted to an installment plan counts as 0 (its monthly installments count instead)
+const sumBy = (list, type) => list.reduce((n, e) => n + (e.type === type && !e.converted ? e.amount : 0), 0);
 
 // A month limited to the selected account (the same shape as a normal month), or the month itself for "All".
 function scoped(m) {
@@ -217,7 +218,7 @@ function entryRow(e, pending, sel) {
     ${sel && sel.on ? `<span class="check" aria-hidden="true">${icon('check', 14, 3)}</span>` : ''}
     <span class="bubble" style="${hueStyle(isInc ? 'Income' : e.category)}">${icon(isInc ? 'income' : e.category, 20)}</span>
     <span class="row-main"><span class="row-t">${seller ? `<span class="row-note">${esc(title)}</span><span class="row-seller">${esc(seller)}</span>` : esc(title)}</span><span class="row-s">${esc(subtitle)}${pending.has(e.id) ? '<i class="pend" title="Waiting to sync"></i>' : ''}</span>${locTag(e.location)}</span>
-    <span class="row-amt">${isInc ? '+' : '−'}${esc(num(e.amount))}</span>
+    <span class="row-amt">${e.converted ? `<s>${esc(num(e.amount))}</s> <small>installments</small>` : `${isInc ? '+' : '−'}${esc(num(e.amount))}`}</span>
   </${tag}>`;
 }
 
@@ -459,7 +460,7 @@ function fillActivity() {
     if (g && g.date === e.date) g.items.push(e); else groups.push({ date: e.date, items: [e] });
   });
   $('#actList').innerHTML = groups.map((g) => {
-    const net = g.items.reduce((s, e) => s + (e.type === 'Income' ? e.amount : -e.amount), 0);
+    const net = g.items.reduce((s, e) => s + (e.converted ? 0 : e.type === 'Income' ? e.amount : -e.amount), 0);
     return `<div class="day"><span>${esc(dayLabel(g.date))}</span><span class="${net < 0 ? 'neg' : 'pos'}">${net < 0 ? '−' : '+'}${esc(num(Math.abs(net)))}</span></div>
       <div class="card flush">${g.items.map((e) => entryRow(e, v.pending, sel)).join('')}</div>`;
   }).join('');
@@ -467,7 +468,7 @@ function fillActivity() {
 }
 
 // ---- Activity total bar: sits above the tab bar while searching, filtering or selecting --------
-function netOf(list) { return list.reduce((s, e) => s + (e.type === 'Income' ? e.amount : -e.amount), 0); }
+function netOf(list) { return list.reduce((s, e) => s + (e.converted ? 0 : e.type === 'Income' ? e.amount : -e.amount), 0); }
 
 function renderTotbar() {
   const bar = $('#totbar');

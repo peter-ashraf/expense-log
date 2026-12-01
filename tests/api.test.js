@@ -12,6 +12,7 @@ class Range {
   setValues(v) { this._each((r, c, i, j) => this.sh.set(r, c, v[i][j])); return this; }
   setValue(v) { this._each((r, c) => this.sh.set(r, c, v)); return this; }
   setFormula(f) { this.sh.set(this.r, this.c, f); return this; }
+  getFormula() { const v = this.sh.get(this.r, this.c); return typeof v === 'string' && v.charAt(0) === '=' ? v : ''; }
   setFormulas(v) { this._each((r, c, i, j) => { this.sh.set(r, c, v[i][j]); }); return this; }
   clearContent() { this._each((r, c) => this.sh.set(r, c, '')); return this; }
   sort({ column }) {
@@ -455,6 +456,74 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   r = call('push', { ops: [{ opId: 'loc3', type: 'update', id: 'loc-1', data: { date: '2026-09-21', description: 'Snack', amount: 12, type: 'Expense', category: 'Food', sub: 'Coffee', location: '30.2,31.3' } }] });
   ok(r.entries.find((x) => x.id === 'loc-1').location === '|30.2,31.3', 'coordinates without a place are normalised');
   ok(call('pull').entries.filter((x) => x.id !== 'loc-1').every((x) => x.location === ''), 'other entries have no location');
+}
+
+// ---- installment plans (script v13): Installments tab, closing day on Accounts, converted purchases left out of B2
+{
+  let r = call('pull');
+  ok(Array.isArray(r.installments) && r.installments.length === 0 && !ss.getSheetByName('Installments'), 'pull sends an empty plan list; no tab until the first save');
+  ok(r.accounts.every((a) => a.closingDay === 0), 'accounts carry closingDay 0 (calendar month) by default');
+  r = call('push', { ops: [{ opId: 'cd1', type: 'updateAccount', id: 'u-cd1', name: 'Credit Card', closingDay: 25 }] });
+  const accSh = ss.getSheetByName('Accounts');
+  ok(r.applied.join() === 'cd1' && r.accounts[0].closingDay === 25 && accSh.get(1, 5) === 'Closing Day', 'closing day saved in column E with its header');
+  r = call('push', { ops: [{ opId: 'cd2', type: 'updateAccount', id: 'u-cd2', name: 'Credit Card', closingDay: 40 }] });
+  ok(r.rejected.length === 1 && /Closing day/.test(r.rejected[0].error) && r.accounts[0].closingDay === 25, 'a closing day of 40 is refused');
+  r = call('push', { ops: [{ opId: 'cd3', type: 'updateAccount', id: 'u-cd3', name: 'Credit Card', closingDay: '' }] });
+  ok(r.accounts[0].closingDay === 0 && accSh.get(2, 5) === '', 'clearing the closing day goes back to the calendar month');
+  r = call('push', { ops: [{ opId: 'cd4', type: 'updateAccount', id: 'u-cd4', name: 'Credit Card', limit: 9000 }] });
+  ok(r.applied.join() === 'cd4' && r.accounts[0].closingDay === 0, 'an older app sending no closingDay leaves it alone');
+  ok(r.accounts.every((a) => a.creditLimit === 0) && accSh.get(1, 6) === '', 'no credit limit by default, no column F header yet');
+  r = call('push', { ops: [{ opId: 'cl1', type: 'updateAccount', id: 'u-cl1', name: 'Credit Card', creditLimit: 150000.555 }] });
+  ok(r.applied.join() === 'cl1' && r.accounts[0].creditLimit === 150000.56 && accSh.get(1, 6) === 'Credit Limit' && r.accounts[0].limit === 9000, 'credit limit saved in column F, apart from the monthly limit');
+  r = call('push', { ops: [{ opId: 'cl2', type: 'updateAccount', id: 'u-cl2', name: 'Credit Card', creditLimit: -5 }, { opId: 'cl3', type: 'updateAccount', id: 'u-cl3', name: 'Credit Card', limit: 8000 }] });
+  ok(r.rejected.length === 1 && /Credit limit/.test(r.rejected[0].error) && r.accounts[0].creditLimit === 150000.56 && r.accounts[0].limit === 8000, 'a negative credit limit is refused; an older app changing the monthly limit keeps it');
+  r = call('push', { ops: [{ opId: 'cl4', type: 'updateAccount', id: 'u-cl4', name: 'Credit Card', creditLimit: 0, limit: 9000 }] });
+  ok(r.accounts[0].creditLimit === 0 && accSh.get(2, 6) === '', 'clearing the credit limit empties the cell');
+
+  r = call('push', { ops: [{ opId: 'ip0', type: 'add', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
+  const sept = ss.getSheetByName('Sept-26');
+  sept.set(2, 2, '=SUMIFS(C5:C,D5:D,"Expense")');   // the fake keeps formulas as text
+  const b2Before = sept.get(2, 2);
+  const plan = { entryId: 'tv-1', label: 'TV', account: 'Credit Card', principal: 12000, months: 12, rateType: '', rate: 0, feeType: 'pct', fee: 1, start: '2026-10', monthly: 0, closed: '', paidOff: 0 };
+  r = call('push', { ops: [{ opId: 'ip1', type: 'saveInstallment', id: 'plan-1', data: plan }] });
+  const ish = ss.getSheetByName('Installments');
+  ok(r.applied.join() === 'ip1' && ish && ish.get(1, 1) === 'ID' && ish.get(1, 14) === 'Paid Off', 'Installments tab created on demand with its headers');
+  let p = r.installments.find((x) => x.id === 'plan-1');
+  ok(p && p.entryId === 'tv-1' && p.principal === 12000 && p.months === 12 && p.start === '2026-10' && p.feeType === 'pct' && p.fee === 1 && p.closed === '' && p.rateType === '', 'plan comes back in the snapshot');
+  const b2 = String(sept.get(2, 2));
+  ok(b2.startsWith('=(' + String(b2Before).slice(1) + ')-SUMPRODUCT(') && b2.includes('Installments!$B$2:$B'), 'the purchase month B2 leaves converted rows out, keeping the old formula');
+  r = call('push', { ops: [{ opId: 'ip2', type: 'saveInstallment', id: 'plan-1', data: { ...plan, rateType: 'annual', rate: 24, closed: '2027-01-15', paidOff: 3 } }] });
+  p = r.installments.find((x) => x.id === 'plan-1');
+  ok(r.installments.length === 1 && p.rateType === 'annual' && p.rate === 24 && p.closed === '2027-01-15' && p.paidOff === 3, 'saving again updates the same row (payoff kept)');
+  ok(String(sept.get(2, 2)) === b2, 'B2 is changed only once');
+  ok(p.settleFee === 5 && ish.get(1, 15) === 'Settle Fee %' && ish.get(2, 15) === 5, 'no settleFee sent: 5% stored in column O');
+  r = call('push', { ops: [{ opId: 'sf1', type: 'saveInstallment', id: 'plan-1', data: { ...plan, settleFee: 0 } }, { opId: 'sf2', type: 'saveInstallment', id: 'plan-1', data: { ...plan, settleFee: 101 } }] });
+  ok(r.applied.join() === 'sf1' && r.rejected.length === 1 && /settlement fee/.test(r.rejected[0].error) && r.installments[0].settleFee === 0, '0% settlement fee kept; over 100% refused');
+  r = call('push', { ops: [{ opId: 'sf3', type: 'saveInstallment', id: 'plan-1', data: { ...plan, settleFee: 2.5, rateType: 'annual', rate: 24, closed: '2027-01-15', paidOff: 3 } }] });
+  p = r.installments.find((x) => x.id === 'plan-1');
+  ok(p.settleFee === 2.5, 'settlement fee % read back');
+  ish.set(2, 15, '');
+  ok(call('pull').installments[0].settleFee === 5, 'a blank Settle Fee % cell (older tab) reads as 5');
+  const aug = ss.getSheetByName('Aug-26');
+  aug.set(2, 2, 1234);
+  call('push', { ops: [{ opId: 'ip2b', type: 'update', id: 'tv-1', data: { date: '2026-08-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
+  ok(aug.get(2, 2) === 1234, 'a typed number in B2 is never replaced');
+  aug.set(2, 2, '=SUMIFS(C5:C,D5:D,"Expense")');
+  call('push', { ops: [{ opId: 'ip2c', type: 'update', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }, { opId: 'ip2d', type: 'update', id: 'tv-1', data: { date: '2026-08-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
+  ok(String(aug.get(2, 2)).includes('Installments!'), 'a converted purchase moved to another month takes the exclusion with it');
+  call('push', { ops: [{ opId: 'ip2e', type: 'update', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
+  r = call('push', { ops: [{ opId: 'ip3', type: 'saveInstallment', id: 'plan-1', data: { ...plan, months: 1 } }, { opId: 'ip4', type: 'saveInstallment', id: 'plan-2', data: { ...plan, start: '2026-13' } }, { opId: 'ip5', type: 'saveInstallment', id: 'plan-3', data: { ...plan, account: 'Nope' } }, { opId: 'ip6', type: 'saveInstallment', id: 'plan-4', data: { ...plan, rateType: 'weird' } }] });
+  ok(r.rejected.length === 4 && r.installments.length === 1, 'bad months / start / account / rate type are refused');
+  // installment entries are ordinary rows; the Installments category is added through the normal ops
+  r = call('push', { ops: [{ opId: 'ic1', type: 'addCategory', id: 'c-i', name: 'Installments' }, { opId: 'ic2', type: 'addSub', id: 's-i', category: 'Installments', name: 'Installment' },
+    { opId: 'ie1', type: 'add', id: 'inst-plan-1-1', data: { date: '2026-10-01', description: 'TV · 1/12', amount: 1000, type: 'Expense', category: 'Installments', sub: 'Installment' } }] });
+  ok(r.applied.length === 3 && r.entries.some((e) => e.id === 'inst-plan-1-1' && e.category === 'Installments'), 'generated installment entry is stored like any entry');
+  r = call('push', { ops: [{ opId: 'ad1', type: 'addAccount', id: 'a-v', name: 'Visa', accType: 'card' }, { opId: 'ip7', type: 'saveInstallment', id: 'plan-v', data: { ...plan, entryId: '', account: 'Visa' } }, { opId: 'ad2', type: 'deleteAccount', id: 'd-v', name: 'Visa' }] });
+  ok(r.rejected.length === 1 && /still has entries/.test(r.rejected[0].error), 'an account with a plan cannot be removed');
+  r = call('push', { ops: [{ opId: 'ip8', type: 'deleteInstallment', id: 'plan-1' }, { opId: 'ip9', type: 'deleteInstallment', id: 'plan-v' }, { opId: 'ip10', type: 'deleteInstallment', id: 'never' }] });
+  ok(r.applied.length === 3 && r.installments.length === 0 && ish.getLastRow() === 1, 'deleting plans removes their rows (unknown id is fine)');
+  ok(r.entries.some((e) => e.id === 'tv-1' && e.amount === 12000), 'the original purchase is untouched');
+  call('push', { ops: [{ opId: 'ad3', type: 'deleteAccount', id: 'd-v2', name: 'Visa' }] });
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');

@@ -125,7 +125,7 @@ export default function SwipeableTxRow({
             ? { role: 'button' }
             : {})}
         tabIndex={selectMode || !isViewer ? 0 : undefined}
-        aria-label={`${tx.title}, ${isIncome ? 'income' : tx.category}, ${privacyBlur ? 'amount hidden' : `${isIncome ? '+' : '-'}${formatAmt(tx.amount)} ${currency}`}${tx.date ? `, ${tx.date}` : ''}${selectMode ? '' : isViewer ? '' : '. Opens the editor'}`}
+        aria-label={`${tx.title}, ${isIncome ? 'income' : tx.category}, ${privacyBlur ? 'amount hidden' : tx.converted ? `${formatAmt(tx.origAmount)} ${currency} converted to installments` : `${isIncome ? '+' : '-'}${formatAmt(tx.amount)} ${currency}`}${tx.date ? `, ${tx.date}` : ''}${selectMode ? '' : isViewer ? '' : '. Opens the editor'}`}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
@@ -237,10 +237,10 @@ export default function SwipeableTxRow({
               color: isIncome ? 'var(--positive)' : 'var(--text-primary)',
             }}
           >
-            <Priv on={privacyBlur} mask="••••">{`${isIncome ? '+' : '-'}${formatAmt(tx.amount)}`}</Priv>
+            <Priv on={privacyBlur} mask="••••">{tx.converted ? <s style={{ color: 'var(--text-muted)' }}>{formatAmt(tx.origAmount)}</s> : `${isIncome ? '+' : '-'}${formatAmt(tx.amount)}`}</Priv>
           </div>
-          <div className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
-            {currency}
+          <div className="text-[10px] font-medium" style={{ color: tx.converted ? 'var(--accent)' : 'var(--text-muted)' }}>
+            {tx.converted ? 'In installments' : currency}
           </div>
         </div>
       </motion.div>
