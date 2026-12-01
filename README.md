@@ -6,7 +6,8 @@ Offline-first expense tracker (PWA) that syncs to a Google Sheet through a small
 - `apps-script/Api.gs` - paste into the Google Sheet's Apps Script project (Extensions > Apps Script), set `API_KEY`,
   run `setupAfterImport` once, then Deploy > Web app (Execute as: Me, Access: Anyone).
 - `tests/api.test.js` - `node tests/api.test.js` checks the Apps Script logic against an in-memory fake of Sheets;
-  `node tests/subs.test.mjs` checks the subscription suggestion rules.
+  `node tests/subs.test.mjs` checks the subscription suggestion rules, `node tests/installments.test.mjs` the
+  installment plan maths and statement cycles.
 
 The app has no secrets. On first launch enter the web-app URL and access key (or open `.../#u=<url>&k=<key>` once).
 Try it without a backend using "Try the demo".
@@ -101,3 +102,35 @@ buttons moved off the stacked card fronts; rate a subscription on its opened car
 
 v3.21.2: tab-bar and segmented-control pills slide again when the phone's Reduce Motion is on (a global CSS rule
 added in v3.21.0 had frozen every CSS transition; reduced motion is handled per component instead).
+
+
+## Credit-card installment plans (v3.22, script v13)
+
+v3.22.0: convert a card purchase into an installment plan, with statement closing days and a "Settle this statement" figure.
+
+- **Convert**: open a card Expense in the editor; "Convert to installments" is highlighted from 5,000 (Settings >
+  Accounts & Budget > "Suggest installments from") and available, quieter, on any card expense. Plan: 3/6/9/12/18/24/36
+  months or custom; interest 0%, flat % a month (on the purchase) or annual % on the reducing balance (amortized);
+  a one-time admin fee (amount or %); the first installment month (default: the next statement, i.e. the open cycle);
+  and optionally the bank's stated monthly amount, which then wins and the interest is worked out from it.
+  The maths lives in `js/installments.js` (cents rounding goes on the last installment).
+- **Accounting**: the original purchase stays listed, struck through as "In installments", and counts as 0 in every
+  total. Each billed month gets one normal entry `<label> · k/N` (category Installments, sub Installment) on the card,
+  dated the closing day (or the 1st), made by the app up to the current month with fixed ids (`inst-<plan>-<k>`,
+  `-fee`, `-payoff`), so phones never duplicate them. The admin fee is its own entry (sub "Fees & interest") in the
+  first month. Interest + fees (the plan's cost) show on the plan.
+- **Plans card** (Home and Accounts & Budget): x/N paid, principal left, monthly amount, end month; tap for edit,
+  **Early payoff** (one entry for the principal still owed, dated today; the plan closes) or **Delete plan** (removes
+  its entries; the purchase counts in full again).
+- **Card limit**: principal not billed yet is held on the card: the card's "left this month" and its meter count it.
+- **Statement**: each card can have a closing day (1-31, empty = calendar month). "Settle this statement" on the card's
+  Home view and in Accounts & Budget = card charges in the open cycle + installments / fees due in it − refunds and
+  payments credited in it ("CR" when the card is in credit).
+- **Sheet**: a new `Installments` tab, made on the first save (`ID | Entry ID | Label | Account | Principal | Months |
+  Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off`), written with queued `saveInstallment` /
+  `deleteInstallment` ops; `Accounts` gains column E `Closing Day`. The installment entries are ordinary month-tab
+  rows. So the sheet's Total Spent agrees with the app, the B2 formula of a tab holding a converted purchase becomes
+  `=(<its formula>)-SUMPRODUCT(...)`, leaving out Expense rows whose ID is on the Installments tab (a typed number in
+  B2 is left alone). Against an older script the feature is hidden (Settings shows a hint to update it).
+- Classic UI: converted purchases are struck through and left out of its totals; plans are managed in the new UI.
+

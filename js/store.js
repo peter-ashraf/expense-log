@@ -1,7 +1,8 @@
 import * as db from './db.js';
 import { makeTransport } from './api.js';
 import * as vault from './vault.js';
-import { uid, monthKeyOf, round2 } from './util.js';
+import { uid, monthKeyOf, round2, todayStr } from './util.js';
+import * as inst from './installments.js';
 
 // ---- state -----------------------------------------------------------------
 // snap  : last known server state (authoritative once synced)
@@ -205,6 +206,14 @@ function enqueue(op) {
     persist(); emit(); scheduleSync();
     return;
   }
+  if (op.type === 'saveInstallment' || op.type === 'deleteInstallment') {
+    // like subscriptions: only the latest pending change per plan matters
+    const known = (S.snap.installments || []).some((x) => x.id === op.id);
+    S.queue = S.queue.filter((o) => !((o.type === 'saveInstallment' || o.type === 'deleteInstallment') && o.id === op.id));
+    if (op.type === 'saveInstallment' || known) S.queue.push(op);
+    persist(); emit(); scheduleSync();
+    return;
+  }
   if (op.type === 'saveSubscription' || op.type === 'deleteSubscription') {
     // only the latest pending change per subscription matters; a never-uploaded one that is deleted just disappears
     const known = (S.snap.subscriptions || []).some((x) => x.id === op.id);
@@ -274,19 +283,20 @@ export function addSub(category, name) {
 // ---- accounts ------------------------------------------------------------------
 // Server list (the first one is the default) + accounts added or changed on this device that have not synced yet.
 // An older server that knows nothing about accounts just gives us the single default one.
-const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false };
+const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0 };
 
 function mergedAccounts() {
-  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a }));
+  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay) }));
   for (const o of S.queue) {
     if (o.type === 'addAccount') {
-      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false });
+      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0 });
     } else if (o.type === 'updateAccount') {
       const a = list.find((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (!a) continue;
       if (o.limit !== undefined) a.limit = Number(o.limit) > 0 ? Number(o.limit) : 0;
       if (o.archived !== undefined) a.archived = !!o.archived;
       if (o.accType !== undefined) a.type = o.accType === 'cash' ? 'cash' : 'card';
+      if (o.closingDay !== undefined) a.closingDay = cleanDay(o.closingDay);
     } else if (o.type === 'deleteAccount') {
       const i = list.findIndex((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (i > 0) list.splice(i, 1);
@@ -294,6 +304,8 @@ function mergedAccounts() {
   }
   return list;
 }
+
+const cleanDay = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 0; };
 
 function resolveAccountName(list, name) {
   if (!name) return '';
@@ -328,6 +340,7 @@ export function deleteAccount(name, moveTo, dropIds = new Set()) {
     moved++;
   }
   for (const x of v.subs) if (String(x.account).toLowerCase() === key) saveSubscription({ ...x, account: moveTo });
+  for (const x of v.plans) if (String(x.account).toLowerCase() === key) saveInstallment({ ...x, account: moveTo }, { generate: false });
   enqueue({ type: 'deleteAccount', id: uid(), name });
   return moved;
 }
@@ -398,20 +411,122 @@ export function deleteSubscription(id) {
   enqueue({ type: 'deleteSubscription', id });
 }
 
+// ---- installment plans (script v13 "Installments" tab; see js/installments.js) -------------
+// Server list + changes made on this device that have not synced yet. An older script sends no list: the feature hides.
+function mergedPlans() {
+  const list = (S.snap.installments || []).map((x) => ({ ...x }));
+  for (const o of S.queue) {
+    if (o.type === 'saveInstallment') {
+      const i = list.findIndex((x) => x.id === o.id);
+      const v = { id: o.id, ...o.data };
+      if (i >= 0) list[i] = v; else list.push(v);
+    } else if (o.type === 'deleteInstallment') {
+      const i = list.findIndex((x) => x.id === o.id);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+  return list;
+}
+
+const findEntry = (v, id) => { for (const k of v.months) { const e = v.by[k].entries.find((x) => x.id === id); if (e) return e; } return null; };
+const cardClosing = (v, name) => { const a = v.accounts.find((x) => x.name.toLowerCase() === String(name || '').toLowerCase()); return a ? a.closingDay || 0 : 0; };
+export const planNowKey = (plan, v = view()) => inst.cycleKeyOf(todayStr(), cardClosing(v, plan.account));
+
+// Saves (adds or edits) a plan and makes the entries it owes. Returns the plan id.
+export function saveInstallment(plan, { generate = true } = {}) {
+  guard();
+  const id = plan.id || uid();
+  const data = {
+    entryId: String(plan.entryId || ''), label: String(plan.label || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+    account: plan.account || '', principal: round2(plan.principal), months: Math.round(Number(plan.months)),
+    rateType: plan.rateType === 'flat' || plan.rateType === 'annual' ? plan.rateType : '', rate: Math.max(0, Number(plan.rate) || 0),
+    feeType: plan.feeType === 'pct' ? 'pct' : '', fee: Math.max(0, Number(plan.fee) || 0),
+    start: /^\d{4}-\d{2}$/.test(String(plan.start || '')) ? plan.start : monthKeyOf(todayStr()),
+    monthly: round2(plan.monthly) > 0 ? round2(plan.monthly) : 0,
+    closed: /^\d{4}-\d{2}-\d{2}$/.test(String(plan.closed || '')) ? plan.closed : '', paidOff: Math.max(0, Math.round(Number(plan.paidOff) || 0)),
+  };
+  const m = inst.planMath(data);
+  if (!m.ok) throw new Error(m.error);
+  // the generated entries need the Installments category on the sheet; queue it first (same push, applied in order)
+  const cats = mergedCategories();
+  if (!cats.map[inst.INST_CATEGORY]) addCategory(inst.INST_CATEGORY);
+  const subsNow = mergedCategories().map[inst.INST_CATEGORY] || [];
+  for (const sname of [inst.INST_SUB, inst.FEE_SUB]) if (!subsNow.some((x) => x.toLowerCase() === sname.toLowerCase())) addSub(inst.INST_CATEGORY, sname);
+  enqueue({ type: 'saveInstallment', id, data });
+  if (generate) generateInstallmentEntries();
+  return id;
+}
+
+// Delete a plan: the original purchase counts again and the entries the plan made are removed.
+export function deleteInstallment(id) {
+  guard();
+  const v = view();
+  const own = [];
+  for (const k of v.months) for (const e of v.by[k].entries) if (e.instPlan === id) own.push(e.id);
+  for (const eid of own) enqueue({ type: 'delete', id: eid });
+  enqueue({ type: 'deleteInstallment', id });
+}
+
+// Early payoff: one final entry for the principal still owed (dated today), and the plan closes.
+export function payoffInstallment(id) {
+  guard();
+  const v = view();
+  const p = v.plans.find((x) => x.id === id);
+  if (!p) return 0;
+  const st = inst.planStatus(p, planNowKey(p, v));
+  if (!st.ok || st.done) return 0;
+  saveInstallment({ ...p, closed: todayStr(), paidOff: st.paid });
+  return st.remaining;
+}
+
+// Makes sure every plan has the entries it owes up to this calendar month (deterministic ids, so it is safe to run on
+// every phone and every sync), with the right amounts; a plan edited after the fact updates its entries.
+export function generateInstallmentEntries() {
+  if (isViewer() || !S.cfg) return 0;
+  const v = view();
+  if (!v.installmentsSupported || !v.plans.length) return 0;
+  const today = todayStr();
+  const thisMonth = monthKeyOf(today);
+  let n = 0;
+  for (const p of v.plans) {
+    const cd = cardClosing(v, p.account);
+    for (const x of inst.expectedEntries(p, cd, inst.cycleKeyOf(today, cd), today)) {
+      if (monthKeyOf(x.date) > thisMonth) continue;   // a cycle that closes next month: its entry comes then (the statement already counts it)
+      const { id, ...data } = x;
+      const have = findEntry(v, id);
+      if (!have) { S.queue.push({ type: 'add', id, opId: uid(), ts: Date.now(), data: clean(data) }); n++; continue; }
+      if (have.amount !== data.amount || have.date !== data.date || have.description !== data.description || String(have.account).toLowerCase() !== String(data.account).toLowerCase()) {
+        enqueue({ type: 'update', id, data: clean({ ...data, location: have.location, seller: have.seller }) });
+      }
+    }
+  }
+  if (n) { persist(); emit(); scheduleSync(); }
+  return n;
+}
+
 // ---- derived view -----------------------------------------------------------
 export function view() {
   if (cache) return cache;
   const map = new Map(S.snap.entries.map((e) => [e.id, e]));
   const pending = new Set();
   for (const o of S.queue) {
-    if (o.type === 'addCategory' || o.type === 'addSub' || o.type === 'addAccount' || o.type === 'updateAccount' || o.type === 'deleteAccount' || o.type === 'saveSubscription' || o.type === 'deleteSubscription' || o.type === 'setPref') continue;
+    if (o.type === 'addCategory' || o.type === 'addSub' || o.type === 'addAccount' || o.type === 'updateAccount' || o.type === 'deleteAccount' || o.type === 'saveSubscription' || o.type === 'deleteSubscription' || o.type === 'setPref' || o.type === 'saveInstallment' || o.type === 'deleteInstallment') continue;
     pending.add(o.id);
     if (o.type === 'delete') map.delete(o.id);
     else map.set(o.id, { id: o.id, ...o.data, amount: Number(o.data.amount) });
   }
   const accounts = mergedAccounts();
   const defAcc = accounts[0].name;
-  for (const e of map.values()) e.account = resolveAccountName(accounts, e.account) || defAcc;
+  const plans = mergedPlans();
+  const convertedBy = new Map(plans.map((p) => [p.entryId, p.id]));
+  for (const [id, e0] of map) {
+    const e = { ...e0, account: resolveAccountName(accounts, e0.account) || defAcc };   // a copy: the flags below never reach the snapshot
+    const cv = e.type === 'Expense' && convertedBy.get(id);
+    if (cv) e.converted = cv;            // turned into an installment plan: still listed, counts as 0 in every total
+    const pl = inst.planOfEntryId(id);
+    if (pl) e.instPlan = pl;             // generated by a plan
+    map.set(id, e);
+  }
   const by = {};
   const keys = new Set(S.snap.months);
   for (const e of map.values()) {
@@ -428,7 +543,7 @@ export function view() {
     m.entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     let spent = 0;
     let income = 0;
-    m.entries.forEach((e) => { if (e.type === 'Income') income += e.amount; else spent += e.amount; });
+    m.entries.forEach((e) => { if (e.converted) return; if (e.type === 'Income') income += e.amount; else spent += e.amount; });
     m.spent = round2(spent);
     m.income = round2(income);
     m.start = prev === null ? (serverFirst && k >= serverFirst ? S.snap.firstStart : 0) : prev;
@@ -436,7 +551,8 @@ export function view() {
     prev = m.available;
     months[k] = m;
   });
-  cache = { months: sorted, by: months, categories: mergedCategories(), accounts, pending, accountsSupported: S.snap.accounts.length > 0 || !S.lastSync, subs: mergedSubs(), subsSupported: Array.isArray(S.snap.subscriptions) || !S.lastSync };
+  cache = { months: sorted, by: months, categories: mergedCategories(), accounts, pending, accountsSupported: S.snap.accounts.length > 0 || !S.lastSync, subs: mergedSubs(), subsSupported: Array.isArray(S.snap.subscriptions) || !S.lastSync,
+    plans, installmentsSupported: Array.isArray(S.snap.installments) || !S.lastSync };
   return cache;
 }
 
@@ -519,13 +635,14 @@ export async function sync() {
     S.queue = S.queue.filter((o) => !done.has(o.opId));
     S.scriptLoader = !!r.loader;
     S.scriptVersion = Number(r.scriptVersion) || 0;   // 0 = an older script that cannot update itself yet
-    S.snap = { categories: r.categories, accounts: r.accounts || [], subscriptions: r.subscriptions, ...(r.prefs && typeof r.prefs === 'object' ? { prefs: r.prefs } : {}), firstStart: r.firstStart, months: r.months, entries: r.entries, ...(r.viewer ? { viewer: r.viewer } : {}) };
+    S.snap = { categories: r.categories, accounts: r.accounts || [], subscriptions: r.subscriptions, ...(Array.isArray(r.installments) ? { installments: r.installments } : {}), ...(r.prefs && typeof r.prefs === 'object' ? { prefs: r.prefs } : {}), firstStart: r.firstStart, months: r.months, entries: r.entries, ...(r.viewer ? { viewer: r.viewer } : {}) };
     S.lastSync = Date.now();
     retries = 0;
     S.status = 'synced';
     S.error = '';
     db.set(k('lastSync'), S.lastSync).catch(() => {});
     try { migrateLocalPrefs(); } catch (e) { /* view only */ }
+    try { generateInstallmentEntries(); } catch (e) { /* view only / nothing to do */ }
   } catch (e) {
     if (inflight !== ctl) return;
     const msg = (e && e.message) || String(e);

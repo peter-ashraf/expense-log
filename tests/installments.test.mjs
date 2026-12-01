@@ -1,0 +1,82 @@
+// node tests/installments.test.mjs: installment plan maths, statement cycles and generated entries (js/installments.js)
+const m = await import(new URL('../js/installments.js', import.meta.url));
+let fails = 0;
+const ok = (c, msg) => { if (!c) { fails++; console.log('FAIL:', msg); } else console.log('ok  :', msg); };
+const sum = (a, f) => Math.round(a.reduce((s, x) => s + f(x), 0) * 100) / 100;
+
+// 0%
+let r = m.planMath({ principal: 12000, months: 12 });
+ok(r.ok && r.monthly === 1000 && r.total === 12000 && r.interest === 0 && r.cost === 0, '0%: 12,000 over 12 months is 1,000 a month, no interest');
+ok(r.schedule[11].balance === 0 && r.schedule[5].balance === 6000, '0%: balance after 6 is 6,000 and ends at 0');
+r = m.planMath({ principal: 10000, months: 3 });
+ok(r.schedule.map((x) => x.amount).join() === '3333.33,3333.33,3333.34' && r.total === 10000, '0%: cents rounding goes on the last installment');
+
+// flat monthly rate (on the original principal)
+r = m.planMath({ principal: 12000, months: 12, rateType: 'flat', rate: 1.5 });
+ok(r.ok && r.monthly === 1180 && r.interest === 2160 && r.total === 14160, 'flat 1.5%/month: 1,180 a month, 2,160 interest');
+ok(sum(r.schedule, (x) => x.principal) === 12000, 'flat: principal parts add up to the purchase');
+
+// annual rate, reducing balance (amortized)
+r = m.planMath({ principal: 12000, months: 12, rateType: 'annual', rate: 24 });
+ok(r.ok && r.monthly === 1134.72, `amortized 24% APR: monthly ${r.monthly} = 1,134.72 (PMT)`);
+ok(r.schedule[0].interest === 240 && r.schedule[11].balance === 0 && sum(r.schedule, (x) => x.principal) === 12000, 'amortized: first interest 240 (2% of 12,000), balance ends at 0');
+ok(Math.abs(r.interest - 1616.5) < 0.1 && r.total === sum(r.schedule, (x) => x.amount), `amortized: total interest ${r.interest} ≈ 1,616.5`);
+ok(r.schedule[1].interest < r.schedule[0].interest, 'amortized: interest falls as the balance falls');
+
+// admin fee: amount or % of the purchase
+r = m.planMath({ principal: 12000, months: 6, feeType: 'pct', fee: 2 });
+ok(r.fee === 240 && r.cost === 240 && r.totalCost === 12240, 'fee 2% of 12,000 = 240, total cost of the plan 240');
+r = m.planMath({ principal: 12000, months: 6, fee: 300, rateType: 'flat', rate: 1 });
+ok(r.fee === 300 && r.interest === 720 && r.cost === 1020, 'fee 300 + flat 1% x 6 = 1,020 cost');
+
+// bank-stated monthly amount
+r = m.planMath({ principal: 12000, months: 12, monthly: 1100, rateType: 'annual', rate: 30 });
+ok(r.ok && r.monthly === 1100 && r.total === 13200 && r.interest === 1200, 'override 1,100 x 12: interest derived as 1,200 (rate ignored)');
+ok(sum(r.schedule, (x) => x.principal) === 12000 && r.schedule[11].balance === 0, 'override: principal still runs down to 0');
+ok(!m.planMath({ principal: 12000, months: 12, monthly: 900 }).ok, 'override below the purchase is refused');
+ok(!m.planMath({ principal: 0, months: 12 }).ok && !m.planMath({ principal: 100, months: 1 }).ok, 'bad principal / months refused');
+
+// statement cycles
+ok(m.cycleKeyOf('2026-12-20', 20) === '2026-12' && m.cycleKeyOf('2026-12-21', 20) === '2027-01', 'closing day 20: the 21st starts the next cycle');
+ok(m.cycleKeyOf('2026-12-31', 0) === '2026-12', 'no closing day: calendar month');
+let cr = m.cycleRange('2027-03', 30);
+ok(cr.from === '2027-03-01' && cr.to === '2027-03-30', `closing day 30 after a short February: ${cr.from}..${cr.to}`);
+cr = m.cycleRange('2027-02', 30);
+ok(cr.from === '2027-01-31' && cr.to === '2027-02-28', `closing day 30 in February clamps to the 28th: ${cr.from}..${cr.to}`);
+ok(m.addMonths('2026-12', 1) === '2027-01' && m.addMonths('2026-01', -1) === '2025-12' && m.monthsBetween('2026-11', '2027-02') === 3, 'month arithmetic');
+
+// plan status, generated entries, payoff
+const plan = { id: 'p1', entryId: 'e1', label: 'Laptop Store', account: 'Credit Card', principal: 12000, months: 12, start: '2026-12', fee: 100 };
+let st = m.planStatus(plan, '2027-02');
+ok(st.paid === 3 && st.remaining === 9000 && st.endKey === '2027-11' && st.nextKey === '2027-03', 'status in Feb: 3/12 billed, 9,000 left, ends Nov 2027');
+let ex = m.expectedEntries(plan, 0, '2027-02', '2027-02-10');
+ok(ex.length === 4 && ex[0].id === 'inst-p1-1' && ex[2].description === 'Laptop Store · 3/12' && ex[2].date === '2027-02-01', 'three installment entries, dated the 1st, "label · k/N"');
+ok(ex[3].id === 'inst-p1-fee' && ex[3].amount === 100 && ex[3].date === '2026-12-01' && ex[3].sub === m.FEE_SUB, 'admin fee is its own entry in the first month');
+ok(m.expectedEntries(plan, 25, '2026-12', '2026-12-05')[0].date === '2026-12-25', 'with a closing day the installment is dated on it');
+ok(m.expectedEntries(plan, 0, '2026-11', '2026-11-30').length === 0, 'nothing before the first month');
+const closed = { ...plan, closed: '2027-02-10', paidOff: 3 };
+st = m.planStatus(closed, '2027-06');
+ok(st.done && st.remaining === 0 && st.paid === 3 && st.payoff === 9000, 'early payoff after 3: closes the plan, pays the 9,000 left');
+ex = m.expectedEntries(closed, 0, '2027-06', '2027-06-01');
+ok(ex.length === 5 && ex.some((x) => x.id === 'inst-p1-payoff' && x.amount === 9000 && x.date === '2027-02-10'), 'payoff entry for the remaining principal, no installments after it');
+ok(m.unpaidPrincipal('credit card', [plan, closed], '2027-02') === 9000, 'unpaid principal per card (closed plans hold none)');
+ok(m.planOfEntryId('inst-p1-3') === 'p1' && m.planOfEntryId('inst-a-b-fee') === 'a-b' && m.planOfEntryId('x') === '', 'plan id from a generated entry id');
+
+// settle this statement
+const entries = [
+  { id: 'e1', date: '2026-12-02', amount: 12000, type: 'Expense', category: 'Shopping', account: 'Credit Card', converted: 'p1' },
+  { id: 'a', date: '2026-12-05', amount: 500, type: 'Expense', category: 'Food', account: 'Credit Card' },
+  { id: 'b', date: '2026-12-07', amount: 200, type: 'Income', category: 'Income', account: 'Credit Card' },
+  { id: 'c', date: '2026-12-08', amount: 999, type: 'Expense', category: 'Food', account: 'Cash' },
+  { id: 'd', date: '2026-11-30', amount: 70, type: 'Expense', category: 'Food', account: 'Credit Card' },
+];
+let s = m.statementFor('Credit Card', 0, entries, [plan], '2026-12-10');
+ok(s.key === '2026-12' && s.purchases === 500 && s.credits === 200 && s.installments === 1000 && s.fees === 100 && s.pending === 1100 && s.total === 1400, `statement: 500 + installment 1,000 + fee 100 − 200 = ${s.total}`);
+entries.push({ id: 'inst-p1-1', date: '2026-12-01', amount: 1000, type: 'Expense', category: 'Installments', sub: 'Installment', account: 'Credit Card' });
+s = m.statementFor('Credit Card', 0, entries, [plan], '2026-12-10');
+ok(s.installments === 1000 && s.pending === 100 && s.total === 1400, 'a logged installment is not counted twice');
+s = m.statementFor('Credit Card', 4, entries, [plan], '2026-12-10');
+ok(s.key === '2027-01' && s.from === '2026-12-05' && s.to === '2027-01-04' && s.purchases === 500 && s.installments === 1000 && s.fees === 0 && s.total === 1300, 'closing day 4: Dec 5 .. Jan 4 cycle, January installment due in it');
+
+console.log(fails ? `\n${fails} FAILED` : '\nall passed');
+process.exit(fails ? 1 : 0);

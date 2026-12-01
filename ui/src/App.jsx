@@ -6,6 +6,8 @@ import {
   FUEL_BIG_FILL,
   hexMixColor,
   initAppRuntime,
+  installmentsOn as instOnFor,
+  instThreshold as instThresholdFor,
   mapAccountUi,
   mapEntryToUi,
   mapSubToUi,
@@ -26,6 +28,7 @@ import InsightsView from './components/InsightsView';
 import SettingsView from './components/SettingsView';
 import EntrySheet from './components/EntrySheet';
 import HeroFlipModal from './components/HeroFlipModal';
+import { InstallmentSheet } from './components/Installments';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
 
@@ -98,6 +101,7 @@ export default function App() {
   // Sheets & Modals
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingTx, setEditingTx] = useState(null);
+  const [instTarget, setInstTarget] = useState(null);   // { tx } to convert, or { plan } to manage
   const [initialQuickText, setInitialQuickText] = useState('');
   const [breakdownState, setBreakdownState] = useState({
     open: false,
@@ -134,6 +138,9 @@ export default function App() {
   const monthlyBudget = Number(settings.budget) || 0;
   const locCapture = settings.locCapture !== false;
   const voiceLang = settings.voiceLang || 'ar-EG';
+  const installmentsOn = !isViewer && instOnFor(state, view);
+  const instThreshold = instThresholdFor(settings);
+  const openPlan = (plan) => setInstTarget({ plan });
 
   useEffect(() => {
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -669,6 +676,9 @@ export default function App() {
                   onFirstSwipe={() => setHasSwipedHint(true)}
                   isViewer={isViewer}
                   viewerInfo={state.snap?.viewer || null}
+                  view={view}
+                  installmentsOn={installmentsOn}
+                  onOpenPlan={openPlan}
                 />
               )}
 
@@ -769,6 +779,10 @@ export default function App() {
                     toast('Trash emptied');
                   }}
                   onDisconnect={handleDisconnect}
+                  installmentsOn={installmentsOn}
+                  instThreshold={instThreshold}
+                  setInstThreshold={(n) => store.saveSettings({ instThreshold: n })}
+                  onOpenPlan={openPlan}
                 />
               )}
                   </motion.div>
@@ -815,6 +829,23 @@ export default function App() {
             onAddMultipleTx={handleAddMultipleTx}
             onDuplicateTx={handleCopyTx}
             onDeleteTx={handleDeleteTx}
+            installmentsOn={installmentsOn}
+            instThreshold={instThreshold}
+            onConvertInstallments={(tx) => {
+              setSheetOpen(false);
+              setEditingTx(null);
+              setInstTarget({ tx });
+            }}
+          />
+        )}
+
+        {!isViewer && (
+          <InstallmentSheet
+            open={Boolean(instTarget)}
+            target={instTarget}
+            view={view}
+            currency={currency}
+            onClose={() => setInstTarget(null)}
           />
         )}
 

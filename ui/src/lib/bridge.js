@@ -9,12 +9,13 @@ import { parseMessages, suggestNote, FUEL_BIG_FILL } from '../../../js/quick.js'
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from '../../../js/insights.js';
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
+import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.21.2';
-export const SCRIPT_LATEST = 12;
+export const APP_VERSION = '3.22.0';
+export const SCRIPT_LATEST = 13;
 export const VLINK_KEY = 'el_vlink';
-export { store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
+export { inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -153,7 +154,7 @@ export function cashFlow(v, accName) {
   let income = 0;
   for (const k of v.months) {
     for (const e of v.by[k].entries) {
-      if (e.account === accName) {
+      if (e.account === accName && !e.converted) {
         if (e.type === 'Expense') spent += e.amount;
         else if (e.type === 'Income') income += e.amount;
       }
@@ -180,6 +181,7 @@ export function scopedMonth(v, monthKey, accountFilter) {
   let spent = 0;
   let income = 0;
   for (const e of entries) {
+    if (e.converted) continue;
     if (e.type === 'Income') income += e.amount;
     else spent += e.amount;
   }
@@ -215,12 +217,12 @@ export function mapAccountUi(a, idx, v, monthKey) {
     if (left !== null) balance = left;
     else if (m) {
       for (const e of m.entries) {
-        if (e.account === a.name) balance += e.type === 'Income' ? e.amount : -e.amount;
+        if (e.account === a.name && !e.converted) balance += e.type === 'Income' ? e.amount : -e.amount;
       }
     }
   } else if (m) {
     for (const e of m.entries) {
-      if (e.account === a.name) balance += e.type === 'Income' ? e.amount : -e.amount;
+      if (e.account === a.name && !e.converted) balance += e.type === 'Income' ? e.amount : -e.amount;
     }
   }
   return {
@@ -230,6 +232,8 @@ export function mapAccountUi(a, idx, v, monthKey) {
     color,
     kineticKey: isCash ? 'cash' : 'card',
     balance: Math.round(balance * 100) / 100,
+    // installment principal not billed yet: it holds part of the card's limit
+    planHeld: isCash ? 0 : inst.unpaidPrincipal(a.name, v.plans || [], inst.cycleKeyOf(util.todayStr(), a.closingDay)),
   };
 }
 
@@ -240,6 +244,9 @@ export function mapEntryToUi(e, pendingSet) {
   return {
     ...e,
     raw: e,
+    // converted to an installment plan: still listed (with its own amount struck through) but adds 0 to every total
+    amount: e.converted ? 0 : e.amount,
+    origAmount: e.amount,
     type: isInc ? 'income' : 'expense',
     rawType: e.type,
     title,
@@ -288,6 +295,26 @@ export function mapSubToUi(s, v) {
 export function subsV12(st = store.getState()) {
   const v = Number(st.scriptVersion);
   return !(v > 0 && v < 12) || Boolean(st.cfg && st.cfg.demo);
+}
+
+// Installment plans need script v13 (the Installments tab); the demo and a never-synced setup are treated as new.
+export function installmentsOn(st = store.getState(), v = store.view()) {
+  const ver = Number(st.scriptVersion);
+  return Boolean(v.installmentsSupported) && (!(ver > 0 && ver < 13) || Boolean(st.cfg && st.cfg.demo));
+}
+export const instThreshold = (settings) => {
+  const n = Number(settings && settings.instThreshold);
+  return n > 0 ? n : inst.DEFAULT_THRESHOLD;
+};
+// A plan as the screens show it: maths, where it stands in the card's current cycle, and its original purchase.
+export function mapPlanUi(p, v) {
+  const acc = (v.accounts || []).find((a) => a.name.toLowerCase() === String(p.account).toLowerCase());
+  const cd = acc ? acc.closingDay || 0 : 0;
+  const nowKey = inst.cycleKeyOf(util.todayStr(), cd);
+  const st = inst.planStatus(p, nowKey);
+  let orig = null;
+  for (const k of v.months) { orig = v.by[k].entries.find((e) => e.id === p.entryId); if (orig) break; }
+  return { ...p, st, nowKey, closingDay: cd, orig };
 }
 
 // Runtime bootstrap (call once on app mount)

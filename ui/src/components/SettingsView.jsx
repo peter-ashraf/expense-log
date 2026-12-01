@@ -50,6 +50,7 @@ import SlidingHighlight from './SlidingHighlight';
 import WalletStack3D from './WalletStack3D';
 import ArcWalletStack from './ArcWalletStack';
 import { SubForm, SubLogo, CancelSheet, fmtDate } from './SubParts';
+import { PlansCard, StatementCard, ordinal } from './Installments';
 
 export default function SettingsView({
   concept,
@@ -94,6 +95,10 @@ export default function SettingsView({
   onRestoreTrash,
   onEmptyTrash,
   onDisconnect,
+  installmentsOn = false,
+  instThreshold = 5000,
+  setInstThreshold,
+  onOpenPlan,
 }) {
   const [focusedSubId, setFocusedSubId] = useState(null);
   const [showSubForm, setShowSubForm] = useState(false);
@@ -1027,6 +1032,16 @@ export default function SettingsView({
             <div className="space-y-3.5">
               <h2 className="font-display text-[18px] font-bold">Accounts & Budget</h2>
 
+              {installmentsOn ? (
+                <PlansCard view={viewData} currency={currency} privacyBlur={privacyBlur} onOpen={onOpenPlan} />
+              ) : (
+                !isViewer && (
+                  <p className="text-[11px] px-1" style={{ color: 'var(--text-muted)' }}>
+                    Credit-card installment plans and statement closing days need the sheet script v13. Update it from About, then sync.
+                  </p>
+                )
+              )}
+
               {/* Real Accounts Management */}
               <div className="surface-card p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1070,6 +1085,47 @@ export default function SettingsView({
                         />
                       </div>
 
+                      {!isCashAcc && installmentsOn && (
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor={`cd-${i}`} className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            Statement closes on day
+                            <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              {acc.closingDay ? `Cycle ends on the ${ordinal(acc.closingDay)}` : 'Empty = calendar month'}
+                            </span>
+                          </label>
+                          <input
+                            id={`cd-${i}`}
+                            key={`cd-${acc.name}-${acc.closingDay || ''}`}
+                            type="number"
+                            inputMode="numeric"
+                            min="1"
+                            max="31"
+                            defaultValue={acc.closingDay || ''}
+                            placeholder="1–31"
+                            disabled={isViewer}
+                            onBlur={(e) => {
+                              const raw = e.target.value.trim();
+                              const n = Math.round(Number(raw));
+                              if (raw && !(n >= 1 && n <= 31)) {
+                                toast.error('Closing day must be 1 to 31');
+                                e.target.value = acc.closingDay || '';
+                                return;
+                              }
+                              const next = raw ? n : 0;
+                              if (next === (acc.closingDay || 0)) return;
+                              store.updateAccount(acc.name, { closingDay: next });
+                              toast.success(next ? `Statement closes on the ${ordinal(next)}` : 'Statement follows the calendar month');
+                            }}
+                            className="w-20 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
+                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                          />
+                        </div>
+                      )}
+
+                      {!isCashAcc && installmentsOn && !acc.archived && (
+                        <StatementCard view={viewData} account={acc} currency={currency} privacyBlur={privacyBlur} />
+                      )}
+
                       {i > 0 && (
                         <div className="flex justify-end gap-2">
                           <button
@@ -1098,6 +1154,31 @@ export default function SettingsView({
                     </div>
                   );
                 })}
+
+                {installmentsOn && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <label htmlFor="inst-threshold" className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Suggest installments from
+                      <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>Card purchases at or above this show &ldquo;Convert to installments&rdquo;</span>
+                    </label>
+                    <input
+                      id="inst-threshold"
+                      key={`thr-${instThreshold}`}
+                      type="number"
+                      inputMode="decimal"
+                      defaultValue={instThreshold}
+                      onBlur={(e) => {
+                        const n = Math.round(Number(e.target.value) * 100) / 100;
+                        if (n > 0 && n !== instThreshold) {
+                          setInstThreshold?.(n);
+                          toast.success('Saved');
+                        }
+                      }}
+                      className="w-28 px-2.5 py-1.5 rounded-lg border bg-transparent text-[16px] text-right font-bold outline-none"
+                      style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                )}
 
                 <form onSubmit={handleAddAccount} className="pt-2 space-y-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                   <div className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>

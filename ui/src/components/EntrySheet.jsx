@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Mic,
   ClipboardPaste,
+  Layers,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAmt, formatEGP, safeEvalMath } from '../lib/helpers';
@@ -57,6 +58,9 @@ export default function EntrySheet({
   onAddMultipleTx,
   onDuplicateTx,
   onDeleteTx,
+  installmentsOn = false,
+  instThreshold = 5000,
+  onConvertInstallments,
 }) {
   const dragControls = useDragControls();
   const recRef = useRef(null);
@@ -128,7 +132,7 @@ export default function EntrySheet({
     if (editingTx) {
       setMode('details');
       setTxType(editingTx.type === 'income' ? 'income' : 'expense');
-      setExpr(String(editingTx.amount));
+      setExpr(String(editingTx.origAmount ?? editingTx.amount));
       setCategory(editingTx.category || defCat);
       setSubCategory(editingTx.subCategory || editingTx.sub || '');
       setAccount(editingTx.account || defAcc);
@@ -942,6 +946,31 @@ export default function EntrySheet({
                       )}
                     </div>
                   </div>
+
+                  {/* Card purchase: convert to an installment plan (prominent from the threshold up), or open its plan */}
+                  {activeEditTarget && installmentsOn && onConvertInstallments && (() => {
+                    const t = activeEditTarget;
+                    const accObj = accounts.find((a) => a.name === t.account);
+                    if (t.type !== 'expense' || t.instPlan || !accObj || accObj.type === 'cash') return null;
+                    const amt = t.origAmount ?? t.amount;
+                    const big = amt >= instThreshold;
+                    return (
+                      <button
+                        type="button"
+                        data-testid="convert-installments"
+                        onClick={() => onConvertInstallments(t)}
+                        className={`w-full py-2.5 rounded-xl text-[12px] font-bold border inline-flex items-center justify-center gap-1.5 ${big || t.converted ? '' : 'opacity-80'}`}
+                        style={{
+                          backgroundColor: big || t.converted ? 'var(--accent-soft)' : 'var(--bg-pill)',
+                          borderColor: big || t.converted ? 'var(--accent)' : 'var(--border-subtle)',
+                          color: big || t.converted ? 'var(--accent)' : 'var(--text-primary)',
+                        }}
+                      >
+                        <Layers size={13} />
+                        <span>{t.converted ? 'Installment plan · manage' : 'Convert to installments'}</span>
+                      </button>
+                    );
+                  })()}
 
                   {/* Edit Mode: Duplicate & 2-Tap Delete */}
                   {activeEditTarget && (

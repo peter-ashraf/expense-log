@@ -11,14 +11,14 @@
  * column G "ID" so edits, deletes and retried uploads can never duplicate or misplace a row, and a hidden
  * column H "Account" (blank = the default account), and a column I "Seller" (the shop from a bank SMS, kept apart
  * from the note in B), and a hidden column J "Location" (where it was bought: "place|lat,lon"). Spending accounts and their monthly limits live on a
- * separate "Accounts" tab, recurring subscriptions on a "Subscriptions" tab. Nothing that existed before is
- * moved, renamed or removed.
+ * separate "Accounts" tab, recurring subscriptions on a "Subscriptions" tab, credit-card installment plans on an
+ * "Installments" tab. Nothing that existed before is moved, renamed or removed.
  */
 
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 12;
+var SCRIPT_VERSION = 13;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -29,6 +29,8 @@ var SUBS_SHEET = 'Subscriptions';
 var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferences such as ignoredSuggestions
 var PREF_KEYS = { ignoredSuggestions: true };
 var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
+var INST_SHEET = 'Installments';
+var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off'];
 var BALANCE_LABELS = ['Starting Balance', 'Total Spent', 'Available Balance'];
 var HEADER_ROW = 4;
 var FIRST_ROW = 5;
@@ -328,6 +330,7 @@ function snapshot_() {
     categories: { order: cats.order, map: cats.map },
     accounts: readAccounts_(),
     subscriptions: readSubs_(),
+    installments: readInstallments_(),
     prefs: readPrefs_(),
     firstStart: firstStart,
     months: sheets.map(function (m) { return m.key; }),
@@ -366,6 +369,8 @@ function applyOp_(op) {
   if (op.type === 'saveSubscription') return saveSub_(op);
   if (op.type === 'deleteSubscription') return deleteSub_(op);
   if (op.type === 'setPref') return setPref_(op);
+  if (op.type === 'saveInstallment') return saveInstallment_(op);
+  if (op.type === 'deleteInstallment') return deleteInstallment_(op);
   var loc = findById_(op.id);
   if (op.type === 'delete') {
     if (loc) loc.sheet.deleteRow(loc.row);
@@ -385,6 +390,7 @@ function applyOp_(op) {
   writeRow_(ws, lastDataRow_(ws) + 1, v, op.id);
   if (loc) loc.sheet.deleteRow(loc.row);
   sortSheet_(ws);
+  if (loc && readInstallments_().some(function (p) { return p.entryId === String(op.id); })) excludeConverted_(ws);   // a converted purchase moved month
 }
 
 // ------------------------------------------------------------------ month sheets
@@ -763,8 +769,9 @@ function validate_(t) {
 }
 
 // ------------------------------------------------------------------ accounts (credit card, cash, ...)
-// "Accounts" tab: Account | Type | Monthly Limit | Archived.  The first row is the default account, which is what
-// every older row (blank Account cell) belongs to.
+// "Accounts" tab: Account | Type | Monthly Limit | Archived | Closing Day.  The first row is the default account, which
+// is what every older row (blank Account cell) belongs to. "Closing Day" (script v13, 1-31, blank = calendar month) is the
+// card's statement closing day; an older tab gets the header cell the first time one is set.
 
 var _accCache = null;
 
@@ -773,11 +780,13 @@ function readAccounts_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(ACCOUNTS_SHEET);
   var out = [];
   if (sh && sh.getLastRow() >= 2) {
-    sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (r) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(5, sh.getMaxColumns())).getValues().forEach(function (r) {
       var name = String(r[0]).trim();
       if (!name) return;
+      var cd = Math.round(Number(r[4]) || 0);
       out.push({ name: name, type: String(r[1]).trim().toLowerCase() === 'cash' ? 'cash' : 'card',
-                 limit: Number(r[2]) > 0 ? Number(r[2]) : 0, archived: String(r[3]).trim().toLowerCase() === 'yes' });
+                 limit: Number(r[2]) > 0 ? Number(r[2]) : 0, archived: String(r[3]).trim().toLowerCase() === 'yes',
+                 closingDay: cd >= 1 && cd <= 31 ? cd : 0 });
     });
   }
   if (!out.length) out.push({ name: DEFAULT_ACCOUNT, type: 'card', limit: 0, archived: false });
@@ -831,6 +840,12 @@ function updateAccount_(op) {
       sh.getRange(row, 4).setValue(op.archived ? 'yes' : '');
     }
     if (op.accType !== undefined) sh.getRange(row, 2).setValue(op.accType === 'cash' ? 'cash' : 'card');
+    if (op.closingDay !== undefined) {
+      var cd = Math.round(Number(op.closingDay) || 0);
+      if (op.closingDay !== '' && op.closingDay !== 0 && op.closingDay !== null && !(cd >= 1 && cd <= 31)) throw new Error('Closing day must be 1 to 31.');
+      if (!String(sh.getRange(1, 5).getValue() || '').trim()) sh.getRange(1, 5).setValue('Closing Day').setFontWeight('bold');
+      sh.getRange(row, 5).setValue(cd >= 1 && cd <= 31 ? cd : '');
+    }
     _accCache = null;
     return;
   }
@@ -849,7 +864,8 @@ function deleteAccount_(op) {
     if (i === 0) throw new Error('The main account cannot be removed.');
     var used = listMonthSheets_().some(function (m) {
       return readEntries_(m.sheet).some(function (e) { return String(e.account).toLowerCase() === key; });
-    }) || readSubs_().some(function (x) { return String(x.account).toLowerCase() === key; });
+    }) || readSubs_().some(function (x) { return String(x.account).toLowerCase() === key; })
+      || readInstallments_().some(function (x) { return String(x.account).toLowerCase() === key; });
     if (used) throw new Error('"' + op.name + '" still has entries. Move them to another account first.');
     sh.deleteRow(i + 2);
     _accCache = null;
@@ -945,6 +961,102 @@ function deleteSub_(op) {
   if (!sh || sh.getLastRow() < 2) return;
   var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
   for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === String(op.id)) sh.deleteRow(i + 2);
+}
+
+// ------------------------------------------------------------------ installment plans (script v13)
+// "Installments" tab, made on the first save, one row per plan: ID | Entry ID | Label | Account | Principal | Months |
+// Rate Type | Rate | Fee Type | Fee | Start | Monthly | Closed | Paid Off.  "Entry ID" is the original purchase (it stays
+// on its month tab and the app counts it as 0); the app logs one normal entry per month (category Installments) with
+// ids inst-<plan>-<n>, inst-<plan>-fee and inst-<plan>-payoff. Rate Type: blank = 0%, "flat" = % of the purchase per
+// month, "annual" = yearly rate on the reducing balance. Fee Type: blank = amount, "pct" = % of the purchase.
+// Monthly = the bank's stated monthly amount (blank = worked out). Closed = early payoff day, Paid Off = installments
+// billed before it. So the month tab's "Total Spent" matches the app, its B2 formula leaves out rows whose ID is on
+// this tab (see excludeConverted_).
+
+function readInstallments_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(INST_SHEET);
+  var out = [];
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, INST_HEADERS.length).getValues().forEach(function (r) {
+    var id = String(r[0]).trim();
+    if (!id) return;
+    var start = r[10] instanceof Date ? Utilities.formatDate(r[10], 'UTC', 'yyyy-MM') : String(r[10] || '').trim();
+    var closed = r[12] instanceof Date ? Utilities.formatDate(r[12], 'UTC', 'yyyy-MM-dd') : String(r[12] || '').trim();
+    var rt = String(r[6] || '').trim().toLowerCase();
+    out.push({ id: id, entryId: String(r[1] || '').trim(), label: String(r[2] || ''), account: String(r[3] || ''),
+               principal: Number(r[4]) || 0, months: Math.round(Number(r[5]) || 0), rateType: rt === 'flat' || rt === 'annual' ? rt : '',
+               rate: Number(r[7]) || 0, feeType: String(r[8] || '').trim().toLowerCase() === 'pct' ? 'pct' : '', fee: Number(r[9]) || 0,
+               start: /^\d{4}-\d{2}$/.test(start) ? start : '', monthly: Number(r[11]) || 0,
+               closed: /^\d{4}-\d{2}-\d{2}$/.test(closed) ? closed : '', paidOff: Math.round(Number(r[13]) || 0) });
+  });
+  return out;
+}
+
+function ensureInstallmentsSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(INST_SHEET);
+  if (sh) return sh;
+  sh = ss.insertSheet(INST_SHEET);
+  sh.getRange(1, 1, 1, INST_HEADERS.length).setValues([INST_HEADERS]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange(1, 2, sh.getMaxRows(), 1).setNumberFormat('@');    // entry ids stay text
+  sh.getRange(1, 11, sh.getMaxRows(), 1).setNumberFormat('@');   // "2026-12" stays text, not a date
+  sh.getRange(1, 13, sh.getMaxRows(), 1).setNumberFormat('@');
+  return sh;
+}
+
+function saveInstallment_(op) {
+  var d = op.data || {};
+  var principal = Math.round(Number(d.principal) * 100) / 100;
+  if (!(principal > 0)) throw new Error('Amount must be greater than zero.');
+  var months = Math.round(Number(d.months));
+  if (!(months >= 2 && months <= 120)) throw new Error('Months must be 2 to 120.');
+  var rateType = String(d.rateType || '').trim().toLowerCase();
+  if (rateType && rateType !== 'flat' && rateType !== 'annual') throw new Error('Interest type must be blank, flat or annual.');
+  var rate = Number(d.rate) || 0;
+  if (rate < 0 || rate > 100) throw new Error('Rate must be 0 to 100.');
+  var feeType = String(d.feeType || '').trim().toLowerCase() === 'pct' ? 'pct' : '';
+  var fee = Number(d.fee) || 0;
+  if (fee < 0) throw new Error('Fee cannot be negative.');
+  var start = String(d.start || '').trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(start)) throw new Error('First month must be YYYY-MM.');
+  var closed = String(d.closed || '').trim();
+  if (closed && !/^\d{4}-\d{2}-\d{2}$/.test(closed)) throw new Error('Payoff date must be YYYY-MM-DD.');
+  var monthly = Math.round((Number(d.monthly) || 0) * 100) / 100;
+  if (monthly < 0) throw new Error('Monthly amount cannot be negative.');
+  var account = resolveAccount_(d.account);
+  var entryId = String(d.entryId || '').trim();
+  var row = [op.id, entryId, String(d.label || '').replace(/\s+/g, ' ').trim().slice(0, 60), account, principal, months,
+             rateType, rate || '', feeType, fee || '', start, monthly || '', closed, closed ? Math.max(0, Math.round(Number(d.paidOff) || 0)) : ''];
+  var sh = ensureInstallmentsSheet_();
+  var last = sh.getLastRow();
+  var done = false;
+  if (last >= 2) {
+    var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(op.id)) { sh.getRange(i + 2, 1, 1, row.length).setValues([row]); done = true; break; }
+  }
+  if (!done) sh.appendRow(row);
+  if (entryId) { var loc = findById_(entryId); if (loc) excludeConverted_(loc.sheet); }
+}
+
+function deleteInstallment_(op) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(INST_SHEET);
+  if (!sh || sh.getLastRow() < 2) return;
+  var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === String(op.id)) sh.deleteRow(i + 2);
+}
+
+// A month tab holding a converted purchase: its "Total Spent" (B2) leaves out Expense rows whose ID is on the
+// Installments tab, so the sheet agrees with the app (the monthly installment rows count instead). The formula keeps
+// whatever was there and only subtracts; it is added once per tab, and removing a plan needs no change (its ID is gone).
+function convertedTerm_() {
+  return "SUMPRODUCT((D" + FIRST_ROW + ":D=\"Expense\")*(G" + FIRST_ROW + ":G<>\"\")*ISNUMBER(MATCH(G" + FIRST_ROW + ":G," + INST_SHEET + "!$B$2:$B,0)),C" + FIRST_ROW + ":C)";
+}
+function excludeConverted_(ws) {
+  var cell = ws.getRange('B2');
+  var f = String(cell.getFormula() || '');
+  if (!f || f.charAt(0) !== '=' || f.indexOf(INST_SHEET + '!') >= 0) return;   // a typed number, or already done
+  cell.setFormula('=(' + f.slice(1) + ')-' + convertedTerm_());
 }
 
 // ------------------------------------------------------------------ synced preferences (script v12)

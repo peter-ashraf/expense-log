@@ -96,6 +96,7 @@ function demoTransport(cfg = {}) {
     categories: { order: Object.keys(s.cats || CATS), map: s.cats || CATS },
     accounts: s.accounts || [{ name: 'Credit Card', type: 'card', limit: 0, archived: false }],
     subscriptions: s.subscriptions || [],
+    installments: s.installments || [],
     prefs: s.prefs || {},
     // like the real server, a blank account means the default (first) account
     entries: s.entries.map((x) => ({ ...x, account: x.account || (s.accounts || [{ name: 'Credit Card' }])[0].name })),
@@ -157,13 +158,32 @@ function demoTransport(cfg = {}) {
               if (op.limit !== undefined) a.limit = Number(op.limit) > 0 ? Number(op.limit) : 0;
               if (op.archived !== undefined) { if (a === s.accounts[0] && op.archived) throw new Error('The main account cannot be archived.'); a.archived = !!op.archived; }
               if (op.accType !== undefined) a.type = op.accType === 'cash' ? 'cash' : 'card';
+              if (op.closingDay !== undefined) {
+                const cd = Math.round(Number(op.closingDay) || 0);
+                if (op.closingDay !== '' && op.closingDay !== 0 && op.closingDay !== null && !(cd >= 1 && cd <= 31)) throw new Error('Closing day must be 1 to 31.');
+                a.closingDay = cd >= 1 && cd <= 31 ? cd : 0;
+              }
+            } else if (op.type === 'saveInstallment') {
+              const d = op.data || {};
+              if (!(Number(d.principal) > 0)) throw new Error('Amount must be greater than zero.');
+              if (!(Number(d.months) >= 2 && Number(d.months) <= 120)) throw new Error('Months must be 2 to 120.');
+              if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(d.start || ''))) throw new Error('First month must be YYYY-MM.');
+              const accs = s.accounts || [{ name: 'Credit Card' }];
+              const acc = d.account ? accs.find((a) => a.name.toLowerCase() === String(d.account).toLowerCase()) : accs[0];
+              if (!acc) throw new Error('Unknown account "' + d.account + '".');
+              const row = { id: op.id, ...d, account: acc.name };
+              s.installments = s.installments || [];
+              const i = s.installments.findIndex((x) => x.id === op.id);
+              if (i >= 0) s.installments[i] = row; else s.installments.push(row);
+            } else if (op.type === 'deleteInstallment') {
+              s.installments = (s.installments || []).filter((x) => x.id !== op.id);
             } else if (op.type === 'deleteAccount') {
               const accs = s.accounts || [];
               const i = accs.findIndex((x) => x.name.toLowerCase() === String(op.name).toLowerCase());
               if (i === 0) throw new Error('The main account cannot be removed.');
               if (i > 0) {
                 const k = accs[i].name.toLowerCase();
-                if (s.entries.some((e) => String(e.account || '').toLowerCase() === k) || (s.subscriptions || []).some((x) => String(x.account).toLowerCase() === k)) throw new Error('"' + op.name + '" still has entries. Move them to another account first.');
+                if (s.entries.some((e) => String(e.account || '').toLowerCase() === k) || (s.subscriptions || []).some((x) => String(x.account).toLowerCase() === k) || (s.installments || []).some((x) => String(x.account).toLowerCase() === k)) throw new Error('"' + op.name + '" still has entries. Move them to another account first.');
                 accs.splice(i, 1);
               }
             } else if (op.type === 'saveSubscription') {

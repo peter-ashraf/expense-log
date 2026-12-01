@@ -23,6 +23,7 @@ import {
 import { computeStreak, util } from '../lib/bridge';
 import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
+import { PlansCard, StatementCard } from './Installments';
 
 function pointsToSmoothPath(pts) {
   if (!pts.length) return '';
@@ -74,6 +75,9 @@ export default function HomeView({
   onFirstSwipe,
   isViewer = false,
   viewerInfo = null,
+  view = null,
+  installmentsOn = false,
+  onOpenPlan,
 }) {
   const heroRef = useRef(null);
   const chartSvgRef = useRef(null);
@@ -101,6 +105,7 @@ export default function HomeView({
   let heroSub = `Opened the month with ${formatAmt(monthStart)} ${currency}`;
   let meterShown = effectiveBudget > 0 || !activeAccountObj;
   let budgetPct = 0;
+  let meterUsed = monthSpent;   // a card's meter also counts installment principal still held on it
 
   if (activeAccountObj) {
     if (isCash) {
@@ -113,16 +118,22 @@ export default function HomeView({
       meterShown = false;
     } else {
       const lim = Number(activeAccountObj.limit) || 0;
+      // installment principal not billed yet still holds part of the card's limit (only for the current month)
+      const held = isCurrentMonth ? Number(activeAccountObj.planHeld) || 0 : 0;
+      const used = monthSpent + held;
+      meterUsed = used;
       heroLabel = `${activeAccountObj.name} · ${lim > 0 ? 'left this month' : 'spent this month'}`;
-      heroAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
+      heroAmount = lim > 0 ? Math.max(0, lim - used) : monthSpent;
       heroSub =
         lim > 0
-          ? monthSpent > lim
-            ? `Over ${formatAmt(lim)} limit by ${formatAmt(monthSpent - lim)} ${currency}`
-            : `Monthly limit ${formatAmt(lim)} ${currency}`
+          ? used > lim
+            ? `Over ${formatAmt(lim)} limit by ${formatAmt(used - lim)} ${currency}${held ? ' incl. plans' : ''}`
+            : held
+              ? `Limit ${formatAmt(lim)} · ${formatAmt(held)} held by installment plans`
+              : `Monthly limit ${formatAmt(lim)} ${currency}`
           : 'No limit set · Add one in Accounts & Budget';
       meterShown = lim > 0;
-      budgetPct = lim > 0 ? Math.min(100, Math.round((monthSpent / lim) * 100)) : 0;
+      budgetPct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 0;
     }
   } else {
     const funds = effectiveBudget > 0 ? effectiveBudget : monthStart + monthIncome;
@@ -414,7 +425,7 @@ export default function HomeView({
                 >
                   {effectiveBudget > 0 ? 'Budget: ' : 'Spent: '}
                   <strong className={privacyBlur ? 'privacy-mask' : ''}>
-                    {privacyBlur ? '••••' : <NumberFlow value={monthSpent} format={{ maximumFractionDigits: 0 }} />}
+                    {privacyBlur ? '••••' : <NumberFlow value={meterUsed} format={{ maximumFractionDigits: 0 }} />}
                   </strong>
                   {effectiveBudget > 0 ? (
                     <>
@@ -837,6 +848,14 @@ export default function HomeView({
         )}
       </div>
 
+      {/* Card statement (a card selected) and installment plans */}
+      {view && installmentsOn && activeAccountObj && !isCash && isCurrentMonth && (
+        <StatementCard view={view} account={activeAccountObj} currency={currency} privacyBlur={privacyBlur} />
+      )}
+      {view && (
+        <PlansCard view={view} account={account} currency={currency} privacyBlur={privacyBlur} onOpen={isViewer ? undefined : onOpenPlan} />
+      )}
+
       {/* Accounts Overview */}
       {accounts.length > 1 && (
         <div className="surface-card p-3.5">
@@ -857,9 +876,10 @@ export default function HomeView({
                 .reduce((s, e) => s + e.amount, 0);
               const val = isAccCash && acc.limit > 0 ? acc.balance : spentInAcc;
               const limit = isAccCash ? 0 : Number(acc.limit) || 0;
+              const heldNow = !isAccCash && isCurrentMonth ? Number(acc.planHeld) || 0 : 0;
               const share =
                 limit > 0
-                  ? Math.max(4, Math.min(100, Math.round((spentInAcc / limit) * 100)))
+                  ? Math.max(4, Math.min(100, Math.round(((spentInAcc + heldNow) / limit) * 100)))
                   : 18;
               const isActive = account === acc.id;
 
