@@ -39,7 +39,7 @@ function Label({ children }) {
 }
 
 // Convert a card purchase into a plan, or edit / pay off / delete an existing one.
-export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose }) {
+export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose, onOpenWallets }) {
   // target: { tx } (a UI entry to convert) or { plan } (an existing plan)
   const existing = target?.plan || (target?.tx && (view.plans || []).find((p) => p.entryId === target.tx.id)) || null;
   const raw = target?.tx ? target.tx.raw || target.tx : existing ? mapPlanUi(existing, view).orig : null;
@@ -68,9 +68,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
         monthly: existing.monthly ? String(existing.monthly) : '',
         label: existing.label || '',
         settleFee: String(inst.settleFeePct(existing)),
+        payDay: String(inst.planPayDay(existing, closingDay)),
       });
     } else {
-      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE) });
+      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE), payDay: String(inst.planPayDay(null, closingDay)) });
     }
   }, [open, existing?.id, raw?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -86,6 +87,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
     monthly: num(f.monthly),
     start: f.start,
     settleFee: String(f.settleFee).trim() === '' ? inst.DEFAULT_SETTLE_FEE : num(f.settleFee),
+    payDay: Math.min(31, Math.max(1, Math.round(num(f.payDay)) || inst.planPayDay(null, closingDay))),
   };
   const math = useMemo(() => (draft ? inst.planMath(draft) : null), [JSON.stringify(draft)]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = existing ? mapPlanUi(existing, view).st : null;
@@ -125,6 +127,16 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
     toast('Plan deleted · the purchase counts in full again');
     onClose();
   };
+
+  // credit check (a warning, never a block): only when the card has a credit limit. The purchase already sits in the
+  // open statement (or in a plan's held principal), so converting does not change what is left: warn when it is over.
+  const hasLimit = Boolean(acc) && Number(acc.creditLimit) > 0;
+  let creditLeft = null;
+  if (hasLimit && !existing) {
+    const all = [];
+    for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
+    creditLeft = inst.cardCredit(acc, all, view.plans || [], today).available;
+  }
 
   const row = (k, v, strong) => (
     <div className="flex items-center justify-between text-[12px] py-0.5">
@@ -169,6 +181,20 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                     ? `Paid off on ${util.dateLong(existing.closed)} after ${status.paid} of ${status.months}.`
                     : `${status.paid} of ${status.months} paid · ${formatAmt(status.remaining)} ${currency} principal left`}
                   {status.closed && status.settleFee > 0 ? ` Settlement fee ${formatAmt(status.settleFee)} ${currency}.` : ''}
+                </div>
+              )}
+
+              {creditLeft !== null && creditLeft < 0 && (
+                <div data-testid="credit-warning" role="alert" className="p-3 rounded-2xl border text-[12px]" style={{ borderColor: 'var(--negative)', color: 'var(--negative)', backgroundColor: 'transparent' }}>
+                  This purchase takes {accName} over its credit limit by {formatAmt(-creditLeft)} {currency}. You can still convert it.
+                </div>
+              )}
+              {!existing && acc && !hasLimit && (
+                <div data-testid="credit-limit-hint" className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  No credit limit set for {accName}, so available credit is not checked.{' '}
+                  {onOpenWallets ? (
+                    <button type="button" onClick={onOpenWallets} className="font-semibold underline" style={{ color: 'var(--accent)' }}>Set it in Wallets &amp; cards</button>
+                  ) : 'Set it in Settings › Wallets & cards.'}
                 </div>
               )}
 
@@ -241,6 +267,20 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <Label>Payment day</Label>
+                <select value={f.payDay} onChange={(e) => setF({ ...f, payDay: e.target.value })} className={fieldCls} style={fieldStyle} aria-label="Payment day of the month">
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={String(d)} style={{ color: '#000' }}>
+                      {ordinal(d)} of the month{d === (closingDay || 1) ? (closingDay ? ' · closing day' : ' · default') : ''}
+                    </option>
+                  ))}
+                </select>
+                <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  Each installment is logged on this day{f.start ? ` · first on ${util.dateLong(inst.billDate(f.start, closingDay, draft.payDay))}` : ''}.
+                </div>
               </div>
 
               <div>
@@ -350,9 +390,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   if (!account || account.type === 'cash') return null;
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
-  const s = inst.statementFor(account.name, account.closingDay || 0, all, view.plans || [], util.todayStr());
-  const held = inst.unpaidPrincipal(account.name, view.plans || [], s.key);
-  const avail = inst.availableCredit(account.creditLimit, s.total, held);
+  const { statement: s, held, available: avail } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>

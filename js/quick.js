@@ -1,7 +1,7 @@
 // Quick add: turns pasted bank SMS or a line of typed / spoken text into transactions.
 // Pure functions (no DOM) so they can be tested on their own. English and Arabic (including Egyptian wording).
 //
-//   parseMessages(text, { today, categories, accounts, history, fuelCutoff }) -> rows
+//   parseMessages(text, { today, categories, accounts, history, fuelCutoff, fuelVehicles }) -> rows
 //   row = { source, raw, type, amount, currency, date, time, description, seller, category, sub, account,
 //           confidence: 'high' | 'medium' | 'low', ready, dup, why, suggested }
 //
@@ -192,13 +192,53 @@ function decide(text, ctx, h) {
 }
 
 // ------------------------------------------------------------------ notes: what to call an entry
-// The note used last time for the same seller and the exact same amount wins. Otherwise fuel is named after the car by
-// the size of the fill: the Haval has the bigger tank, so the cutoff and over is the Haval, anything less the Verna.
-// The cutoff can be changed in Settings (fuel prices move); FUEL_BIG_FILL is the default.
+// The note used last time for the same seller and the exact same amount wins. Otherwise fuel is named after the user's own
+// vehicle (Settings > Budget & rules > Vehicles; none = no fuel suggestion). One vehicle: "Fuel - <name>". Two: the first
+// is the bigger-tank one, so a fill at the cutoff or over is the first, anything less the second. Three or more: the vehicle
+// whose past fills (noted "Fuel - <name>") are closest in size. The cutoff is in Settings (fuel prices move); FUEL_BIG_FILL
+// is the default.
 export const FUEL_BIG_FILL = 550;
 const nameKey = (s) => norm(s).replace(/\s+/g, ' ').trim();
 
-export function suggestNote({ seller, amount, sub, fuelCutoff }, history) {
+// Clean a vehicle list: trimmed, one space between words, no blanks or duplicates (any case), short.
+export function cleanVehicles(list) {
+  const seen = new Set();
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const v = String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, 30);
+    const k = v.toLowerCase();
+    if (v && !seen.has(k)) { seen.add(k); out.push(v); }
+  }
+  return out.slice(0, 8);
+}
+
+// Before the vehicle list existed the app assumed a Haval (big tank) and a Verna. Whoever set a fuel cutoff or already has
+// notes like "Fuel - Haval" keeps exactly that; everybody else starts with no vehicles (the feature is off).
+export const LEGACY_VEHICLES = ['Haval', 'Verna'];
+export function legacyVehicles(fuelCutoff, history) {
+  if (Number(fuelCutoff) > 0) return LEGACY_VEHICLES.slice();
+  for (const e of history || []) if (/^fuel\s*-\s*(haval|verna)\s*$/i.test(String(e.description || ''))) return LEGACY_VEHICLES.slice();
+  return [];
+}
+// stored = the saved list (undefined when the user never chose one yet)
+export function resolveVehicles(stored, fuelCutoff, history) {
+  return Array.isArray(stored) ? cleanVehicles(stored) : legacyVehicles(fuelCutoff, history);
+}
+
+const fuelNote = (v) => 'Fuel - ' + v;
+function fuelByHistory(vehicles, amount, history) {
+  let best = null;
+  for (const v of vehicles) {
+    const key = nameKey(fuelNote(v));
+    const amts = (history || []).filter((e) => e.type === 'Expense' && nameKey(e.description) === key).map((e) => Number(e.amount));
+    if (!amts.length) continue;
+    const d = Math.abs(amts.reduce((a, b) => a + b, 0) / amts.length - amount);
+    if (!best || d < best.d) best = { v, d };
+  }
+  return best && { note: fuelNote(best.v), why: 'closest to the fills you noted for it' };
+}
+
+export function suggestNote({ seller, amount, sub, fuelCutoff, fuelVehicles }, history) {
   const cut = Number(fuelCutoff) > 0 ? Number(fuelCutoff) : FUEL_BIG_FILL;
   const s = nameKey(seller);
   const amt = Number(amount).toFixed(2);
@@ -211,12 +251,56 @@ export function suggestNote({ seller, amount, sub, fuelCutoff }, history) {
     }
     if (best) return { note: best.description, why: 'same seller and amount as before' };
   }
-  if (nameKey(sub) === 'fuel' && Number(amount) > 0) {
-    return Number(amount) >= cut
-      ? { note: 'Fuel - Haval', why: `fuel ${cut} and over` }
-      : { note: 'Fuel - Verna', why: `fuel under ${cut}` };
+  const cars = cleanVehicles(fuelVehicles);
+  if (cars.length && nameKey(sub) === 'fuel' && Number(amount) > 0) {
+    if (cars.length === 1) return { note: fuelNote(cars[0]), why: 'your vehicle' };
+    if (cars.length === 2) {
+      return Number(amount) >= cut
+        ? { note: fuelNote(cars[0]), why: `fuel ${cut} and over` }
+        : { note: fuelNote(cars[1]), why: `fuel under ${cut}` };
+    }
+    return fuelByHistory(cars, Number(amount), history);
   }
   return null;
+}
+
+// Vehicle names to offer: what the user keeps typing in Transport > Fuel entries (the note, "Fuel - Haval" gives "Haval",
+// or the seller). Station names, generic words and vehicles already added are left out. Needs 3 uses to be offered.
+const FUEL_WORDS = new Set(['fuel', 'petrol', 'gas', 'gasoline', 'benzine', 'diesel', 'refill', 'fill', 'full', 'tank', 'car', 'cash', 'card', 'the', 'my', 'for', 'of', 'at', 'in', 'بنزين', 'بنزينه', 'وقود', 'سولار', 'عربية', 'العربية', 'تفويل']);
+const STATION_RE = /\b(mobil|shell|totalenergies|total|wataniya|misr petroleum|chillout|cairo oil|coop petrol|petrotrade|emarat misr|station|gas station)\b|موبيل|وطنيه/;
+function vehicleCandidates(e) {
+  const out = [];
+  const desc = String(e.description || '').replace(/\s+/g, ' ').trim();
+  if (desc) {
+    const parts = desc.split(/\s*(?:[-–—:|\/,])\s*/).filter(Boolean);
+    for (const p of parts) out.push(p);
+  }
+  const sel = String(e.seller || '').replace(/\s+/g, ' ').trim();
+  if (sel) out.push(sel);
+  return out;
+}
+export function suggestVehicles(history, existing, limit = 4) {
+  const have = new Set(cleanVehicles(existing).map((v) => v.toLowerCase()));
+  const counts = new Map();   // lower -> { n, forms: Map(form -> n) }
+  for (const e of history || []) {
+    if (e.type !== 'Expense' || nameKey(e.category) !== 'transport' || nameKey(e.sub) !== 'fuel') continue;
+    const seen = new Set();   // one entry counts once per name
+    for (const raw of vehicleCandidates(e)) {
+      const name = raw.replace(/[^\p{L}\p{N} .'&+]/gu, '').replace(/\s+/g, ' ').trim();
+      const k = name.toLowerCase();
+      const words = k.split(' ');
+      if (name.length < 2 || name.length > 24 || words.length > 3 || /^[\d .]+$/.test(k) || seen.has(k)) continue;
+      if (words.every((w) => FUEL_WORDS.has(w)) || have.has(k) || STATION_RE.test(nameKey(name))) continue;
+      seen.add(k);
+      const c = counts.get(k) || { n: 0, forms: new Map() };
+      c.n++; c.forms.set(name, (c.forms.get(name) || 0) + 1);
+      counts.set(k, c);
+    }
+  }
+  return [...counts.values()].filter((c) => c.n >= 3)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, limit)
+    .map((c) => ({ name: [...c.forms.entries()].sort((a, b) => b[1] - a[1])[0][0], count: c.n }));
 }
 
 // ------------------------------------------------------------------ number words ("forty five", "two hundred and fifty")
@@ -226,9 +310,22 @@ const W_UNITS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, s
 const W_TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 
 // ------------------------------------------------------------------ accounts
+// The card digits a bank SMS mentions: "ending with#1234", "ending 1234", "# 1234", "*1234", "المنتهية بـ 1234".
+export function smsLast4(text) {
+  const t = softAr(text);
+  const m = /المنتهي(?:ه)?\s*(?:ب|برقم)?\s*(\d{4})(?!\d)/.exec(t) || /ending\s*(?:with|in)?\s*[#*x]*\s*(\d{4})(?!\d)/i.exec(t) || /(?:[*#]|\bx)\s*(\d{4})(?!\d)/i.exec(t);
+  return m ? m[1] : '';
+}
+// A card account for those digits: its own "Card last 4 digits" first, else a card whose name contains them.
+export function accountForLast4(accounts, l4) {
+  if (!l4) return null;
+  const cards = (accounts || []).filter((a) => !a.archived && a.type !== 'cash');
+  return cards.find((a) => String(a.last4 || '') === l4) || cards.find((a) => String(a.name || '').includes(l4)) || null;
+}
 function pickAccount(text, ctx, source) {
   const live = (ctx.accounts || []).filter((a) => !a.archived);
   if (!live.length) return '';
+  if (source === 'sms') { const hit = accountForLast4(live, smsLast4(text)); if (hit) return hit.name; }
   const t = norm(text);
   for (const a of live) {
     const n = norm(a.name);
@@ -290,9 +387,58 @@ function parseSms(chunk, ctx, h) {
   if (refundRequest) row.refundRequest = true;
   if (type === 'Income') { Object.assign(row, { category: 'Income', sub: 'Income', confidence: 'high', why: payment ? 'card payment' : refundRequest ? 'refund requested' : 'money coming in' }); return row; }
   Object.assign(row, decide(merchant || flat, ctx, h));
-  const note = suggestNote({ seller: merchant, amount, sub: row.sub, fuelCutoff: ctx.fuelCutoff }, ctx.history);
+  const note = suggestNote({ seller: merchant, amount, sub: row.sub, fuelCutoff: ctx.fuelCutoff, fuelVehicles: ctx.fuelVehicles }, ctx.history);
   if (note) { row.description = note.note; row.suggested = note.why; }
   return row;
+}
+
+// ------------------------------------------------------------------ CIB installment approval (not a new expense)
+// "لقد تم تقسيط مبلغ 15199.00 جم من ZANUSSI - OBOUR على بطاقتكم الائتمانية المنتهية بـ 4029 بقسط شهري 1266.58 جم على 12
+//  شهر / أشهر على أن يتم سداد أول قسط يوم 15/01/2027." It arrives after the purchase SMS was logged: the app turns that
+// entry into an installment plan (see matchInstallmentEntries in installments.js) instead of logging anything new.
+// Returns { principal, merchant, last4, monthly, months, firstDate, currency } or null.
+const NUM = '([\\d,]+(?:\\.\\d{1,2})?)';
+function softAr(s) {   // like norm() but keeps the case of the shop name
+  return String(s || '')
+    .replace(/[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/٫/g, '.').replace(/٬/g, ',')
+    .replace(/\s+/g, ' ').trim();
+}
+const INST_AR = [
+  new RegExp('تقسيط\\s+(?:مبلغ\\s*)?(?:' + CUR + '\\s*)?' + NUM + '\\s*(' + CUR + ')?\\s*(?:من|لدي|في|فى)\\s+(.+?)\\s+(?:علي|عن)\\s+بطاق', 'i'),
+];
+const INST_EN = [
+  new RegExp('(?:amount|purchase)\\s+(?:of\\s+)?(?:' + CUR + '\\s*)?' + NUM + '\\s*(' + CUR + ')?\\s*(?:from|at)\\s+(.+?)\\s+(?:on|using)\\s+(?:your\\s+)?(?:credit\\s+)?card', 'i'),
+  new RegExp('(?:' + CUR + '\\s*)?' + NUM + '\\s*(' + CUR + ')?\\s*(?:from|at)\\s+(.+?)\\s+(?:has been|was|is)\\s+(?:converted|transferred|split)', 'i'),
+];
+const toNum = (x) => Number(String(x || '').replace(/,/g, ''));
+export function parseInstallmentSms(text, today) {
+  const t = softAr(text);
+  const ar = /تقسيط/.test(t);
+  if (!ar && !/\b(?:install?ments?|instal?ment\s+plan|easy\s+payment)\b/i.test(t)) return null;
+  let m = null;
+  for (const re of ar ? INST_AR : INST_EN) { m = re.exec(t); if (m) break; }
+  if (!m) return null;
+  const principal = toNum(m[1]);
+  const tc = t.replace(new RegExp(CUR, 'gi'), ' CUR ');
+  const mm = ar ? /بقسط\s+(?:شهري\s*)?(?:بقيمه\s*)?(?:CUR\s*)?([\d,]+(?:\.\d{1,2})?)/.exec(tc)
+    : /(?:monthly\s+install?ment|install?ment\s+of|monthly\s+amount)\s*(?:of\s*)?(?:CUR\s*)?([\d,]+(?:\.\d{1,2})?)/i.exec(tc);
+  const monthly = toNum((mm || [])[1]);
+  const mo = ar ? /(?:علي|لمده|مده)\s+(\d{1,3})\s*(?:شهر|اشهر|شهور)/.exec(t) : /(?:for|over|in)\s+(\d{1,3})\s*(?:monthly\s+install?ments|months?)/i.exec(t);
+  const months = Math.round(toNum((mo || [])[1]));
+  const last4 = smsLast4(t);
+  const dm = (ar ? /اول\s+قسط\s+(?:في\s+|يوم\s+|بتاريخ\s+)*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/.exec(t)
+    : /first\s+install?ment\s+(?:\w+\s+){0,4}?(?:on|date)?\s*:?\s*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/i.exec(t)) || [];
+  const firstDate = dm[1] ? parseDate(dm[1], today || '2000-01-01') : '';
+  if (!(principal > 0) || !(months >= 2)) return null;
+  return {
+    principal, merchant: m[3].replace(/\s+/g, ' ').trim(), last4, monthly: monthly > 0 ? monthly : 0, months,
+    firstDate: firstDate || '', currency: currencyOf(m[0], m[2]),
+  };
 }
 
 // ------------------------------------------------------------------ spoken / typed text: tokens, number words, several purchases in one sentence
@@ -639,6 +785,12 @@ export function parseMessages(text, ctx) {
   const h = buildHistory(ctx.history);
   const rows = [];
   for (const chunk of splitChunks(text)) {
+    const ins = parseInstallmentSms(chunk, ctx.today);
+    if (ins) {
+      rows.push({ source: 'sms', raw: chunk.trim(), type: 'Installment', amount: ins.principal, currency: ins.currency, date: ctx.today, time: '',
+        description: ins.merchant, seller: ins.merchant, account: '', installment: ins, confidence: 'high', why: 'installment approval' });
+      continue;
+    }
     const sms = parseSms(chunk, ctx, h);
     if (sms) { rows.push(sms); continue; }
     // not a bank message: every non-empty line is its own entry
@@ -654,6 +806,7 @@ export function parseMessages(text, ctx) {
     seen.set(k, (seen.get(k) || 0) + 1);
   }
   for (const r of rows) {
+    if (r.installment) { r.dup = false; r.ready = false; continue; }   // never logged as an entry: it converts one
     const k = [r.date, Number(r.amount).toFixed(2), r.type].join('|');
     r.dup = (seen.get(k) || 0) > 0;
     if (r.dup) seen.set(k, seen.get(k) - 1);   // two identical SMS only match two existing entries

@@ -136,12 +136,20 @@ export default function App() {
   const subsStyle = settings.subsStyle === 'pass' || settings.subsStyle === 'arc' ? 'arc' : 'flip';
   const privacyBlur = Boolean(settings.hideBalance);
   const fuelCutoff = Number(settings.fuelCutoff) || FUEL_BIG_FILL;
+  // [] = fuel notes by vehicle are off; saved list, else the old Haval / Verna setup for those who had it (see store.fuelVehicles)
+  const fuelVehicles = store.fuelVehicles();
+  const fuelVehiclesKey = fuelVehicles.join('\u0001');
   const monthlyBudget = Number(settings.budget) || 0;
   const locCapture = settings.locCapture !== false;
   const voiceLang = settings.voiceLang || 'ar-EG';
   const installmentsOn = !isViewer && instOnFor(state, view);
   const instThreshold = instThresholdFor(settings);
   const openPlan = (plan) => setInstTarget({ plan });
+  // a card expense: its plan when converted already, else the convert sheet (works on a queued, not yet synced entry)
+  const handleInstallmentsTx = (tx) => {
+    const plan = (view.plans || []).find((p) => p.entryId === tx.id);
+    setInstTarget(plan ? { plan } : { tx });
+  };
 
   useEffect(() => {
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -171,6 +179,17 @@ export default function App() {
         setSheetOpen(true);
       },
       onOpenUrlConnect: ({ url, key }) => setUrlPrefill({ url, key }),
+      onInstallmentConverted: ({ id, info }) => {
+        toast.success(`Converted ${info.merchant} to ${info.months} × ${Number(info.monthly || info.principal / info.months).toFixed(2)}`, {
+          duration: 8000,
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              try { store.deleteInstallment(id); toast('Installment plan removed'); } catch (e) { toast.error(e.message || 'Could not undo'); }
+            },
+          },
+        });
+      },
     });
     return cleanup;
   }, []);
@@ -343,6 +362,13 @@ export default function App() {
       toast.success(`Updated "${payload.description || payload.sub}"`);
     } else {
       const newId = store.addEntry(data);
+      if (payload.convertAfter) {
+        // saved from "Convert to installments" on the new-entry sheet: open the convert sheet for it right away. The
+        // entry is only in the queue until the next sync, and view() already merges the queue, so it is found offline.
+        const v = store.view();
+        const hit = v.by[util.monthKeyOf(payload.date)]?.entries.find((x) => x.id === newId);
+        if (hit) setInstTarget({ tx: mapEntryToUi(hit, v.pending) });
+      }
       if (payload.shouldAutoLocate) {
         util.currentLoc(6000).then((fix) => {
           if (!fix) return;
@@ -357,7 +383,7 @@ export default function App() {
           }
         });
       }
-      toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
+      if (!payload.convertAfter) toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
     }
     setMonth(util.monthKeyOf(payload.date));
   };
@@ -604,7 +630,7 @@ export default function App() {
               <TopBar
                 activeTab={activeTab}
                 settingsPage={settingsPage}
-                onBackSettings={() => setSettingsPage('home')}
+                onBackSettings={() => setSettingsPage((p) => (p.startsWith('card:') ? 'wallets' : 'home'))}
                 month={activeMonthKey}
                 setMonth={setMonth}
                 months={monthsList}
@@ -664,6 +690,7 @@ export default function App() {
                   }}
                   onCopyTx={handleCopyTx}
                   onDeleteTx={handleDeleteTx}
+                  onInstallmentsTx={installmentsOn ? handleInstallmentsTx : undefined}
                   onNavigateActivity={navigateToActivity}
                   onNavigateSubscriptions={() => {
                     setActiveTab('settings');
@@ -705,6 +732,7 @@ export default function App() {
                   }}
                   onCopyTx={handleCopyTx}
                   onDeleteTx={handleDeleteTx}
+                  onInstallmentsTx={installmentsOn ? handleInstallmentsTx : undefined}
                   onBulkDelete={handleBulkDelete}
                   onBulkMoveAccount={handleBulkMoveAccount}
                   onBulkChangeCategory={handleBulkChangeCategory}
@@ -758,6 +786,8 @@ export default function App() {
                   setMonthlyBudget={(b) => store.saveSettings({ budget: b })}
                   fuelCutoff={fuelCutoff}
                   setFuelCutoff={(f) => store.saveSettings({ fuelCutoff: f })}
+                  fuelVehicles={fuelVehicles}
+                  setFuelVehicles={(l) => store.setFuelVehicles(l)}
                   locCapture={locCapture}
                   setLocCapture={(v) => store.saveSettings({ locCapture: v })}
                   privacyBlur={privacyBlur}
@@ -823,6 +853,8 @@ export default function App() {
             categories={view.categories || { order: [], map: {} }}
             allEntries={allEntriesUi}
             fuelCutoff={fuelCutoff}
+            fuelVehicles={fuelVehicles}
+            fuelVehiclesKey={fuelVehiclesKey}
             currency={currency}
             locCapture={locCapture}
             voiceLang={voiceLang}
@@ -847,6 +879,11 @@ export default function App() {
             view={view}
             currency={currency}
             onClose={() => setInstTarget(null)}
+            onOpenWallets={() => {
+              setInstTarget(null);
+              setActiveTab('settings');
+              setSettingsPage('wallets');
+            }}
           />
         )}
 

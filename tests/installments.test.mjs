@@ -94,5 +94,82 @@ ok(m.availableCredit(150000, 1400, 11000) === 137600, 'available credit = 150,00
 ok(m.availableCredit(150000, -8333.62, 11000) === 139000, 'a card in credit does not add to it');
 ok(m.availableCredit(10000, 2000, 11000) === -3000, 'over the limit goes negative');
 
+
+// card credit on the home screen: limit − statement − the FULL unpaid principal (15,199 converted, nothing billed yet)
+{
+  const card = { name: 'Visa', closingDay: 0, creditLimit: 50000 };
+  const big = { id: 'pb', entryId: 'tv', account: 'Visa', principal: 15199, months: 12, start: '2027-01' };
+  const es = [
+    { id: 'tv', date: '2026-12-03', amount: 15199, type: 'Expense', category: 'Shopping', account: 'Visa', converted: 'pb' },
+    { id: 'f', date: '2026-12-04', amount: 800, type: 'Expense', category: 'Food', account: 'Visa' },
+  ];
+  let c = m.cardCredit(card, es, [big], '2026-12-10');
+  ok(c.held === 15199 && c.statement.total === 800 && c.available === 34001, `converted 15,199 starting next month holds all of it: available ${c.available} = 50,000 − 800 − 15,199`);
+  // January: installment 1 billed (in the statement) and the held principal drops by its principal part: no double count
+  es.push({ id: 'inst-pb-1', date: '2027-01-01', amount: 1266.58, type: 'Expense', category: 'Installments', sub: 'Installment', account: 'Visa' });
+  c = m.cardCredit(card, es, [big], '2027-01-10');
+  ok(c.statement.total === 1266.58 && c.held === 13932.42 && c.available === r2(50000 - 15199), `Jan: statement 1,266.58 + held 13,932.42 = the 15,199 once (available ${c.available})`);
+  ok(m.cardCredit({ name: 'Visa' }, es, [big], '2027-01-10').available === null, 'no credit limit: available is null');
+}
+function r2(n) { return Math.round(n * 100) / 100; }
+
+// payment day
+ok(m.billDate('2027-01', 0, 15) === '2027-01-15' && m.billDate('2027-02', 0, 31) === '2027-02-28', 'payDay without closing day: that day of the month, clamped');
+ok(m.billDate('2027-01', 20, 10) === '2027-01-10' && m.billDate('2027-01', 20, 25) === '2026-12-25', 'payDay with closing day 20 stays inside the Dec 21 – Jan 20 cycle');
+ok(m.billDate('2027-01', 20, 0) === '2027-01-20' && m.billDate('2027-01', 0, '') === '2027-01-01', 'no payDay: closing day, or the 1st (unchanged)');
+ok(m.planPayDay({}, 20) === 20 && m.planPayDay({}, 0) === 1 && m.planPayDay({ payDay: 7 }, 20) === 7, 'default payment day: the closing day, else the 1st');
+{
+  const pp = { id: 'pp', account: 'Visa', principal: 1200, months: 3, start: '2026-11', payDay: 12, fee: 30 };
+  const ex = m.expectedEntries(pp, 0, '2026-12', '2026-12-15');
+  ok(ex.find((x) => x.id === 'inst-pp-1').date === '2026-11-12' && ex.find((x) => x.id === 'inst-pp-2').date === '2026-12-12' && ex.find((x) => x.id === 'inst-pp-fee').date === '2026-11-12', 'a plan with payDay 12 dates its entries and fee on the 12th');
+}
+
+// editing a plan removes the entries it no longer makes
+{
+  const ed = { id: 'q', account: 'Visa', principal: 12000, months: 12, start: '2026-12', fee: 120 };
+  const made = m.expectedEntries(ed, 0, '2026-12', '2026-12-10').map((x) => ({ id: x.id, date: x.date }));
+  ok(made.map((x) => x.id).join() === 'inst-q-1,inst-q-fee', 'Dec start: 1/12 and the fee logged');
+  ok(m.staleEntryIds(ed, 0, '2026-12', '2026-12-10', made).length === 0, 'nothing stale while the plan is unchanged');
+  const moved = { ...ed, start: '2027-01' };
+  ok(m.staleEntryIds(moved, 0, '2026-12', '2026-12-10', made).sort().join() === 'inst-q-1,inst-q-fee', 'start moved Dec -> Jan: the Dec 1/12 and fee are removed');
+  ok(m.staleEntryIds({ ...ed, fee: 0 }, 0, '2026-12', '2026-12-10', made).join() === 'inst-q-fee', 'fee removed: only the fee entry goes');
+  const many = Array.from({ length: 6 }, (_, i) => ({ id: `inst-q-${i + 1}` }));
+  ok(m.staleEntryIds({ ...ed, start: '2026-07', months: 4 }, 0, '2026-12', '2026-12-10', many).join() === 'inst-q-5,inst-q-6', 'fewer months: entries past the new end go');
+  // closing day 20 on Dec 25: cycle 2027-01 billed Jan 20 is expected but not logged yet (next month) and must stay
+  const cd = { id: 'z', account: 'Visa', principal: 1200, months: 3, start: '2027-01' };
+  const ex = m.expectedEntries(cd, 20, m.cycleKeyOf('2026-12-25', 20), '2026-12-25');
+  ok(ex.some((x) => x.id === 'inst-z-1' && x.date === '2027-01-20'), 'closing day 20: Jan cycle entry expected, dated next month');
+  ok(m.staleEntryIds(cd, 20, '2027-01', '2026-12-25', [{ id: 'inst-z-1' }]).length === 0, 'an entry for a future month that is only skipped is never deleted');
+  ok(m.staleEntryIds({ ...cd, months: 1 }, 20, '2027-01', '2026-12-25', [{ id: 'inst-z-1' }, { id: 'inst-other-1' }]).length === 0, 'a plan whose maths fail removes nothing; other plans\' entries are ignored');
+}
+
+// running balance vs. budget: a converted purchase takes its FULL amount off the running balance in its month; the
+// plan's entries only take interest / fees there; the budget ("spent") counts the billed installments only
+{
+  const plan = { id: 'p1', entryId: 'e1', account: 'Card', principal: 20000, months: 10, rateType: 'flat', rate: 1, fee: 100, start: '2026-12' };
+  const plans = [plan];
+  const t = m.monthTotals([
+    { id: 'e1', type: 'Expense', amount: 20000, converted: 'p1' },
+    { id: 'inst-p1-1', type: 'Expense', amount: 2200 },
+    { id: 'inst-p1-fee', type: 'Expense', amount: 100 },
+    { id: 'x', type: 'Expense', amount: 50 },
+    { id: 'i', type: 'Income', amount: 1000 },
+  ], plans);
+  ok(t.spent === 2350, 'budget counts the installment + fee + other spending, not the converted purchase');
+  ok(t.income === 1000, 'income unchanged');
+  ok(t.outflow === 20350, 'running balance: full purchase + interest + fee + other, principal not twice');
+  const jan = m.monthTotals([{ id: 'inst-p1-2', type: 'Expense', amount: 2200 }], plans);
+  ok(jan.spent === 2200 && jan.outflow === 200, 'later months: budget the installment, balance only its interest');
+  const byId = new Map([['p1', plan]]);
+  ok(m.principalOfEntry({ id: 'inst-p1-payoff', type: 'Expense', amount: 16000 }, byId) === 16000, 'early payoff is all principal');
+  ok(m.principalOfEntry({ id: 'inst-p1-settle', type: 'Expense', amount: 800 }, byId) === 0, 'settlement fee counts in full');
+  ok(m.monthTotals([{ id: 'inst-zz-1', type: 'Expense', amount: 500 }], plans).outflow === 500, 'an entry whose plan is gone counts in full');
+  let out = 20000 + 100;
+  for (let k = 1; k <= 10; k++) out += m.monthTotals([{ id: `inst-p1-${k}`, type: 'Expense', amount: 2200 }], plans).outflow;
+  ok(out === 22100, 'over the whole plan the balance drops by principal + interest + fee exactly once');
+  const unconverted = m.monthTotals([{ id: 'e1', type: 'Expense', amount: 20000 }], []);
+  ok(unconverted.spent === 20000 && unconverted.outflow === 20000, 'no plan: spent = outflow');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

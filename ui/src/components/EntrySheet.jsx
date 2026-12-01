@@ -21,7 +21,10 @@ import { formatAmt, formatEGP, safeEvalMath } from '../lib/helpers';
 import {
   FUEL_BIG_FILL,
   holdMic,
+  installmentCandidates,
+  convertFromInstallmentSms,
   parseMessages,
+  accountForLast4,
   scheduleMicRelease,
   store,
   suggestNote,
@@ -41,6 +44,20 @@ const MIC_ERRORS = {
   network: 'Voice input needs an internet connection.',
 };
 
+function useDesktopInput() {
+  const q = '(pointer: fine) and (hover: hover)';
+  const [on, setOn] = useState(() => typeof matchMedia === 'function' && matchMedia(q).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return undefined;
+    const m = matchMedia(q);
+    const h = () => setOn(m.matches);
+    h();
+    m.addEventListener?.('change', h);
+    return () => m.removeEventListener?.('change', h);
+  }, []);
+  return on;
+}
+
 export default function EntrySheet({
   open,
   onClose,
@@ -51,6 +68,8 @@ export default function EntrySheet({
   categories = { order: [], map: {} },
   allEntries = [],
   fuelCutoff = FUEL_BIG_FILL,
+  fuelVehicles = [],
+  fuelVehiclesKey = '',
   currency = 'EGP',
   locCapture = true,
   voiceLang = 'ar-EG',
@@ -180,7 +199,7 @@ export default function EntrySheet({
   const evaluatedAmount = useMemo(() => safeEvalMath(expr), [expr]);
   const hasOperator = /[+\-×÷*/]/.test(expr.slice(1));
 
-  // Real smart note suggestion (Fuel Haval/Verna + merchant history via quick.js)
+  // Real smart note suggestion (fuel by vehicle + merchant history via quick.js)
   useEffect(() => {
     if (!open || noteEdited || isEditingLatched || txType !== 'expense') {
       setSuggestedReason('');
@@ -194,7 +213,7 @@ export default function EntrySheet({
       description: e.note,
     });
     const sug = suggestNote(
-      { seller, amount: evaluatedAmount, sub: subCategory, fuelCutoff },
+      { seller, amount: evaluatedAmount, sub: subCategory, fuelCutoff, fuelVehicles },
       rawHistory
     );
     if (sug) {
@@ -203,7 +222,7 @@ export default function EntrySheet({
     } else {
       setSuggestedReason('');
     }
-  }, [open, noteEdited, isEditingLatched, txType, subCategory, seller, evaluatedAmount, fuelCutoff, allEntries]);
+  }, [open, noteEdited, isEditingLatched, txType, subCategory, seller, evaluatedAmount, fuelCutoff, fuelVehiclesKey, allEntries]);
 
   const catNames = categories.order || [];
   const subList = (category && categories.map[category]) || [];
@@ -240,6 +259,24 @@ export default function EntrySheet({
     setExpr((prev) => (prev === '0' ? key : prev + key));
   };
 
+  // Desktop: real keyboard instead of the on-screen keypad.
+  const sanitizeExpr = (raw) => {
+    let v = String(raw).replace(/\*|x/gi, '×').replace(/\//g, '÷').replace(/[^0-9.+\-×÷]/g, '');
+    // collapse repeated operators (keep the last) and repeated dots within a number
+    v = v.replace(/[+\-×÷]{2,}/g, (m) => m.slice(-1));
+    v = v.split(/([+\-×÷])/).map((t) => (/^[0-9.]*$/.test(t) ? t.replace(/\.(?=.*\.)/g, '') : t)).join('');
+    return v === '' ? '0' : v.replace(/^0+(?=\d)/, '');
+  };
+
+  const handleAmountEnter = () => {
+    if (evaluatedAmount <= 0) return;
+    if (txType === 'expense' && (!category || !subCategory)) {
+      setMode('details');
+      return;
+    }
+    handleSave();
+  };
+
   const handleUseMyLocation = async () => {
     util.resetGeoDenied();
     toast('Finding your location…');
@@ -265,8 +302,8 @@ export default function EntrySheet({
     );
   };
 
-  const handleSave = (e) => {
-    if (e) e.preventDefault();
+  const handleSave = (e, opts = {}) => {
+    if (e && e.preventDefault) e.preventDefault();
     if (evaluatedAmount <= 0) {
       toast.error(`Amount must be greater than 0 ${currency}`);
       return;
@@ -278,7 +315,17 @@ export default function EntrySheet({
     const targetTx = editingTx || latchedEditingTx;
     const isInc = txType === 'income';
     const finalLoc = locationRaw || (placeText.trim() ? util.fmtLoc({ place: placeText.trim() }) : '');
+    // a card expense bigger than what is left of the card's credit limit: warn, never block (only with a limit set)
+    const accNow = accounts.find((a) => a.name === (account || accounts[0]?.name));
+    if (!isInc && accNow && accNow.type !== 'cash' && Number(accNow.creditLimit) > 0 && accNow.creditAvail !== null && accNow.creditAvail !== undefined) {
+      const prev = targetTx && targetTx.account === accNow.name && targetTx.type === 'expense' && !targetTx.converted ? Number(targetTx.origAmount ?? targetTx.amount) || 0 : 0;
+      const extra = Math.round(evaluatedAmount * 100) / 100 - prev;
+      if (extra > 0 && extra > accNow.creditAvail) {
+        toast.warning(`Over the credit limit: ${accNow.name} has ${Math.max(0, accNow.creditAvail).toLocaleString('en-US')} ${currency} of credit left`, { duration: 6000 });
+      }
+    }
     onSaveTx({
+      convertAfter: Boolean(opts.convertAfter),
       id: targetTx?.id,
       type: isInc ? 'Income' : 'Expense',
       amount: Math.round(evaluatedAmount * 100) / 100,
@@ -293,6 +340,49 @@ export default function EntrySheet({
     });
     onClose();
   };
+
+  // "Convert to installments": a card Expense from the installment threshold up (new entries), or any card expense being
+  // edited (prominent from the threshold up). A new entry is saved first, then the convert sheet opens for it.
+  const activeEditTarget = editingTx || (isEditingLatched ? latchedEditingTx : null);
+  const convertOffer = (() => {
+    if (!installmentsOn || !onConvertInstallments || txType !== 'expense') return null;
+    const t = activeEditTarget;
+    if (t) {
+      const accObj = accounts.find((a) => a.name === t.account);
+      if (t.type !== 'expense' || t.instPlan || !accObj || accObj.type === 'cash') return null;
+      const amt = t.origAmount ?? t.amount;
+      return { edit: true, big: amt >= instThreshold || Boolean(t.converted), converted: Boolean(t.converted) };
+    }
+    const accObj = accounts.find((a) => a.name === (account || accounts[0]?.name));
+    if (!accObj || accObj.type === 'cash' || !(evaluatedAmount >= instThreshold)) return null;
+    return { edit: false, big: true, converted: false };
+  })();
+  const handleConvertTap = () => {
+    if (!convertOffer) return;
+    if (convertOffer.edit) { onConvertInstallments(activeEditTarget); return; }
+    if (!category || !subCategory) {
+      setMode('details');
+      toast('Pick a category, then tap Convert to installments');
+      return;
+    }
+    handleSave(null, { convertAfter: true });
+  };
+  const convertChip = (compact) => convertOffer && (
+    <button
+      type="button"
+      data-testid={convertOffer.edit ? 'convert-installments' : 'convert-installments-new'}
+      onClick={handleConvertTap}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-full border font-bold active:scale-95 transition-transform ${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-[12px]'} ${convertOffer.big ? '' : 'opacity-80'}`}
+      style={{
+        backgroundColor: convertOffer.big ? 'var(--accent-soft)' : 'var(--bg-pill)',
+        borderColor: convertOffer.big ? 'var(--accent)' : 'var(--border-subtle)',
+        color: convertOffer.big ? 'var(--accent)' : 'var(--text-secondary)',
+      }}
+    >
+      <Layers size={compact ? 12 : 13} />
+      <span>{convertOffer.converted ? 'Installment plan' : convertOffer.edit ? 'Installments' : 'Convert to installments'}</span>
+    </button>
+  );
 
   const handleAddCatSubmit = () => {
     const err = store.nameError(newCatName, catNames, ['Income', 'Categories']);
@@ -362,8 +452,9 @@ export default function EntrySheet({
       accounts,
       history: rawHistory,
       fuelCutoff,
+      fuelVehicles,
     });
-  }, [quickText, today, categories, accounts, allEntries, fuelCutoff]);
+  }, [quickText, today, categories, accounts, allEntries, fuelCutoff, fuelVehiclesKey]);
 
   useEffect(() => {
     setSelectedQuickIdx(
@@ -432,6 +523,49 @@ export default function EntrySheet({
     }
   };
 
+  const isDesktop = useDesktopInput();
+  const amountInputRef = useRef(null);
+  const keyStateRef = useRef({});
+  keyStateRef.current = { mode, handleSave, handleAmountEnter, onClose };
+
+  useEffect(() => {
+    if (open && isDesktop && mode === 'keypad') {
+      const t = setTimeout(() => amountInputRef.current?.focus(), 60);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [open, isDesktop, mode]);
+
+  useEffect(() => {
+    if (!open || !isDesktop) return undefined;
+    const onKey = (e) => {
+      const st = keyStateRef.current;
+      const el = document.activeElement;
+      const typing =
+        el && (el.tagName === 'TEXTAREA' || el.isContentEditable ||
+          (el.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit'].includes(el.type)));
+      if (e.key === 'Escape') {
+        if (typing && el !== amountInputRef.current && el.tagName !== 'INPUT') return;
+        e.preventDefault();
+        st.onClose();
+        return;
+      }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && st.mode === 'details') {
+        e.preventDefault();
+        st.handleSave();
+        return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Enter' && el && el.tagName === 'BUTTON') return;
+      if (e.key === 'Enter' && st.mode === 'details') {
+        e.preventDefault();
+        st.handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, isDesktop]);
+
   const headerTitle =
     mode === 'calendar'
       ? 'Select Date'
@@ -447,7 +581,6 @@ export default function EntrySheet({
     else if (mode === 'details' && !isEditingLatched) setMode('keypad');
   };
 
-  const activeEditTarget = editingTx || (isEditingLatched ? latchedEditingTx : null);
 
   return (
     <AnimatePresence>
@@ -572,6 +705,35 @@ export default function EntrySheet({
                     })}
                   </SlidingHighlight>
 
+                  {isDesktop && (
+                    <div className="py-2 text-center">
+                      <input
+                        ref={amountInputRef}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        aria-label="Amount"
+                        value={expr === '0' ? '' : expr}
+                        placeholder="0"
+                        onChange={(e) => setExpr(sanitizeExpr(e.target.value))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAmountEnter();
+                          }
+                        }}
+                        className="w-full max-w-[280px] text-center bg-transparent outline-none font-display text-[42px] font-extrabold tabular-nums border-b-2"
+                        style={{
+                          color: txType === 'income' ? 'var(--positive)' : 'var(--text-primary)',
+                          borderColor: 'var(--border-strong)',
+                        }}
+                      />
+                      <div className="h-5 mt-1 text-[13px] font-medium tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {hasOperator ? `= ${evaluatedAmount} ${currency}` : `${currency} · type amount or math (900/3), Enter to save`}
+                      </div>
+                    </div>
+                  )}
+                  {!isDesktop && (
                   <div className="py-2 text-center">
                     <div className="h-5 text-[13px] font-medium tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {hasOperator ? expr : 'Enter amount or math (e.g. 900 ÷ 3)'}
@@ -591,7 +753,12 @@ export default function EntrySheet({
                     </div>
                   </div>
 
-                  {/* Tactile Calculator Keypad */}
+                  )}
+
+                  {convertOffer && <div className="flex justify-center -mt-1">{convertChip(false)}</div>}
+
+                  {/* Tactile Calculator Keypad (touch devices only) */}
+                  {!isDesktop && (
                   <div className="grid grid-cols-4 gap-2 pt-1">
                     {[
                       '7', '8', '9', '÷',
@@ -617,13 +784,14 @@ export default function EntrySheet({
                       );
                     })}
                   </div>
+                  )}
                 </div>
               )}
 
               {/* MODE 2: DETAILS */}
               {mode === 'details' && (
                 <form id="entry-details-form" onSubmit={handleSave} className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setMode('keypad')}
@@ -641,6 +809,8 @@ export default function EntrySheet({
                       </span>
                     </button>
 
+                    <div className="flex items-center gap-1.5 shrink-0">
+                    {convertChip(true)}
                     <button
                       type="button"
                       onClick={() =>
@@ -656,6 +826,7 @@ export default function EntrySheet({
                     >
                       {txType === 'income' ? 'Income' : 'Expense'}
                     </button>
+                    </div>
                   </div>
 
                   {/* Category & Sub-category (Expenses only) */}
@@ -947,31 +1118,6 @@ export default function EntrySheet({
                     </div>
                   </div>
 
-                  {/* Card purchase: convert to an installment plan (prominent from the threshold up), or open its plan */}
-                  {activeEditTarget && installmentsOn && onConvertInstallments && (() => {
-                    const t = activeEditTarget;
-                    const accObj = accounts.find((a) => a.name === t.account);
-                    if (t.type !== 'expense' || t.instPlan || !accObj || accObj.type === 'cash') return null;
-                    const amt = t.origAmount ?? t.amount;
-                    const big = amt >= instThreshold;
-                    return (
-                      <button
-                        type="button"
-                        data-testid="convert-installments"
-                        onClick={() => onConvertInstallments(t)}
-                        className={`w-full py-2.5 rounded-xl text-[12px] font-bold border inline-flex items-center justify-center gap-1.5 ${big || t.converted ? '' : 'opacity-80'}`}
-                        style={{
-                          backgroundColor: big || t.converted ? 'var(--accent-soft)' : 'var(--bg-pill)',
-                          borderColor: big || t.converted ? 'var(--accent)' : 'var(--border-subtle)',
-                          color: big || t.converted ? 'var(--accent)' : 'var(--text-primary)',
-                        }}
-                      >
-                        <Layers size={13} />
-                        <span>{t.converted ? 'Installment plan · manage' : 'Convert to installments'}</span>
-                      </button>
-                    );
-                  })()}
-
                   {/* Edit Mode: Duplicate & 2-Tap Delete */}
                   {activeEditTarget && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
@@ -1124,6 +1270,19 @@ export default function EntrySheet({
                       </div>
                     ) : (
                       parsedQuickItems.map((item, idx) => {
+                        if (item.installment) {
+                          return (
+                            <InstallmentSmsCard
+                              key={`${item.raw}-${idx}`}
+                              info={item.installment}
+                              today={today}
+                              accounts={accounts}
+                              categories={categories}
+                              currency={currency}
+                              onDone={() => setQuickText((t) => t.replace(item.raw, '').trim())}
+                            />
+                          );
+                        }
                         const checked = selectedQuickIdx.includes(idx);
                         const can = canQuickAddRow(item);
                         return (
@@ -1316,5 +1475,63 @@ export default function EntrySheet({
         </div>
       )}
     </AnimatePresence>
+  );
+}
+
+// A bank "installment approved" SMS in Quick Add: it is never logged as an entry. Pick the logged card expense it
+// converts (or log the purchase and convert it in one go when it was never logged).
+function InstallmentSmsCard({ info, today, accounts, categories, currency, onDone }) {
+  const cands = installmentCandidates(info, today);
+  const undoToast = (id) =>
+    toast.success(`Converted ${info.merchant} to ${info.months} installments`, {
+      duration: 8000,
+      action: { label: 'Undo', onClick: () => { try { store.deleteInstallment(id); } catch { /* gone */ } } },
+    });
+  const convert = (entry) => {
+    try { undoToast(convertFromInstallmentSms(info, entry)); onDone(); } catch (e) { toast.error(e.message || 'Could not convert'); }
+  };
+  const logAndConvert = () => {
+    const live = (accounts || []).filter((a) => !a.archived);
+    const acc = accountForLast4(live, info.last4) || live.find((a) => a.type === 'card') || live[0];
+    const [y, m, d] = today.split('-');
+    const guess = parseMessages(`Purchase of EGP ${info.principal} at ${info.merchant} on ${d}/${m}/${y}`, { today, categories, accounts, history: [] })[0] || {};
+    const cat = guess.category || categories.order[0] || '';
+    const sub = guess.sub || (categories.map[cat] || [])[0] || '';
+    try {
+      const data = { date: today, description: info.merchant, seller: info.merchant, amount: info.principal, type: 'Expense', category: cat, sub, account: acc ? acc.name : '' };
+      const id = store.addEntry(data);
+      convert({ id, ...data });
+    } catch (e) { toast.error(e.message || 'Could not log it'); }
+  };
+  return (
+    <div className="p-2.5 rounded-2xl border space-y-2" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}>
+      <div className="flex items-center gap-2.5">
+        <Layers size={16} />
+        <div className="flex-1 min-w-0">
+          <div className="text-[13px] font-bold truncate">Installments · {info.merchant}</div>
+          <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+            {info.months} × {formatAmt(info.monthly || info.principal / info.months)}
+            {info.firstDate ? ` from ${info.firstDate}` : ''}{info.last4 ? ` · card ${info.last4}` : ''}
+          </div>
+        </div>
+        <div className="text-[14px] font-extrabold tabular-nums shrink-0">{formatAmt(info.principal)} {info.currency || currency}</div>
+      </div>
+      <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+        {cands.length ? 'Not a new expense. Pick the purchase it converts:' : 'No matching card purchase in the last 30 days.'}
+      </div>
+      {cands.map((e) => (
+        <button key={e.id} type="button" onClick={() => convert(e)}
+          className="w-full p-2 rounded-xl border text-left text-[12px] flex justify-between gap-2"
+          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}>
+          <span className="truncate">{e.date} · {e.seller || e.description} · {e.account}</span>
+          <span className="font-bold shrink-0">Convert</span>
+        </button>
+      ))}
+      <button type="button" onClick={logAndConvert}
+        className="w-full p-2 rounded-xl text-[12px] font-bold"
+        style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-primary)' }}>
+        Log the purchase and convert it
+      </button>
+    </div>
   );
 }

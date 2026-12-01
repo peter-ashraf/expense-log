@@ -3,6 +3,7 @@ import { makeTransport } from './api.js';
 import * as vault from './vault.js';
 import { uid, monthKeyOf, round2, todayStr } from './util.js';
 import * as inst from './installments.js';
+import { cleanVehicles, resolveVehicles } from './quick.js';
 
 // ---- state -----------------------------------------------------------------
 // snap  : last known server state (authoritative once synced)
@@ -286,10 +287,10 @@ export function addSub(category, name) {
 const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0, creditLimit: 0 };
 
 function mergedAccounts() {
-  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0 }));
+  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0, last4: clean4(a.last4) }));
   for (const o of S.queue) {
     if (o.type === 'addAccount') {
-      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0 });
+      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0, last4: '' });
     } else if (o.type === 'updateAccount') {
       const a = list.find((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (!a) continue;
@@ -298,6 +299,7 @@ function mergedAccounts() {
       if (o.accType !== undefined) a.type = o.accType === 'cash' ? 'cash' : 'card';
       if (o.closingDay !== undefined) a.closingDay = cleanDay(o.closingDay);
       if (o.creditLimit !== undefined) a.creditLimit = Number(o.creditLimit) > 0 ? round2(o.creditLimit) : 0;
+      if (o.last4 !== undefined) a.last4 = clean4(o.last4);
     } else if (o.type === 'deleteAccount') {
       const i = list.findIndex((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (i > 0) list.splice(i, 1);
@@ -306,6 +308,7 @@ function mergedAccounts() {
   return list;
 }
 
+const clean4 = (v) => { const t = String(v == null ? '' : v).replace(/\D/g, ''); return t.length === 4 ? t : ''; };
 const cleanDay = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 0; };
 
 function resolveAccountName(list, name) {
@@ -400,6 +403,22 @@ export function setIgnoredSuggestions(list) {
   enqueue({ type: 'setPref', id: 'pref-ignoredSuggestions', key: 'ignoredSuggestions', value: v });
   if (S.settings.ignoredSuggestions && S.settings.ignoredSuggestions.length) saveSettings({ ignoredSuggestions: [] });
 }
+// Vehicles for the fuel cutoff (script v15 pref "fuelVehicles"; an older script keeps them on this device only).
+// Nothing saved yet: whoever had the old Haval / Verna setup (a cutoff, or notes like "Fuel - Haval") keeps it, everyone else has none.
+const VEHICLES_SYNC_V = 15;
+const canSyncVehicles = () => prefsSynced() && !isViewer() && Number(S.scriptVersion) >= VEHICLES_SYNC_V;
+export function fuelVehicles() {
+  const synced = prefsSynced() ? getPref('fuelVehicles') : undefined;
+  const stored = Array.isArray(synced) ? synced : S.settings && S.settings.fuelVehicles;
+  if (Array.isArray(stored)) return cleanVehicles(stored);
+  const v = view();
+  return resolveVehicles(undefined, S.settings && S.settings.fuelCutoff, v.months.flatMap((k) => v.by[k].entries));
+}
+export function setFuelVehicles(list) {
+  const v = cleanVehicles(list);
+  if (canSyncVehicles()) { guard(); enqueue({ type: 'setPref', id: 'pref-fuelVehicles', key: 'fuelVehicles', value: v }); }
+  return saveSettings({ fuelVehicles: v });
+}
 // keys hidden on this device before the sheet could hold them: union them up once the script supports it
 function migrateLocalPrefs() {
   const local = (S.settings && S.settings.ignoredSuggestions) || [];
@@ -446,6 +465,7 @@ export function saveInstallment(plan, { generate = true } = {}) {
     monthly: round2(plan.monthly) > 0 ? round2(plan.monthly) : 0,
     closed: /^\d{4}-\d{2}-\d{2}$/.test(String(plan.closed || '')) ? plan.closed : '', paidOff: Math.max(0, Math.round(Number(plan.paidOff) || 0)),
     settleFee: inst.settleFeePct(plan),
+    payDay: Math.round(Number(plan.payDay)) >= 1 && Math.round(Number(plan.payDay)) <= 31 ? Math.round(Number(plan.payDay)) : 0,   // 0 = the card's closing day / the 1st
   };
   const m = inst.planMath(data);
   if (!m.ok) throw new Error(m.error);
@@ -494,7 +514,14 @@ export function generateInstallmentEntries() {
   let n = 0;
   for (const p of v.plans) {
     const cd = cardClosing(v, p.account);
-    for (const x of inst.expectedEntries(p, cd, inst.cycleKeyOf(today, cd), today)) {
+    const nowKey = inst.cycleKeyOf(today, cd);
+    const expected = inst.expectedEntries(p, cd, nowKey, today);
+    // a plan edited after the fact (start moved later, fewer months, fee removed...): the entries it no longer makes go.
+    // Only ids missing from the full expected list: an entry it still makes but dated next month is kept as it is.
+    const own = [];
+    for (const k of v.months) for (const e of v.by[k].entries) if (e.instPlan === p.id) own.push(e);
+    for (const id of inst.staleEntryIds(p, cd, nowKey, today, own)) { enqueue({ type: 'delete', id }); n++; }
+    for (const x of expected) {
       if (monthKeyOf(x.date) > thisMonth) continue;   // a cycle that closes next month: its entry comes then (the statement already counts it)
       const { id, ...data } = x;
       const have = findEntry(v, id);
@@ -523,10 +550,11 @@ export function view() {
   const defAcc = accounts[0].name;
   const plans = mergedPlans();
   const convertedBy = new Map(plans.map((p) => [p.entryId, p.id]));
+  const plansById = new Map(plans.map((p) => [String(p.id), p]));
   for (const [id, e0] of map) {
     const e = { ...e0, account: resolveAccountName(accounts, e0.account) || defAcc };   // a copy: the flags below never reach the snapshot
     const cv = e.type === 'Expense' && convertedBy.get(id);
-    if (cv) e.converted = cv;            // turned into an installment plan: still listed, counts as 0 in every total
+    if (cv) e.converted = cv;            // turned into an installment plan: still listed; out of the budget, in full in the running balance
     const pl = inst.planOfEntryId(id);
     if (pl) e.instPlan = pl;             // generated by a plan
     map.set(id, e);
@@ -545,13 +573,14 @@ export function view() {
   sorted.forEach((k) => {
     const m = by[k] || { key: k, entries: [] };
     m.entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    let spent = 0;
-    let income = 0;
-    m.entries.forEach((e) => { if (e.converted) return; if (e.type === 'Income') income += e.amount; else spent += e.amount; });
-    m.spent = round2(spent);
-    m.income = round2(income);
+    // spent: the budget (converted originals out, billed installments in). outflow: what the running balance takes
+    // (converted originals in FULL in their month, plan entries only beyond their principal). See inst.monthTotals.
+    const t = inst.monthTotals(m.entries, plansById);
+    m.spent = t.spent;
+    m.income = t.income;
+    m.outflow = t.outflow;
     m.start = prev === null ? (serverFirst && k >= serverFirst ? S.snap.firstStart : 0) : prev;
-    m.available = round2(m.start - m.spent + m.income);
+    m.available = round2(m.start - m.outflow + m.income);
     prev = m.available;
     months[k] = m;
   });

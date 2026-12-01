@@ -25,6 +25,7 @@ export default function ActivityView({
   onEditTx,
   onCopyTx,
   onDeleteTx,
+  onInstallmentsTx,
   onBulkDelete,
   onBulkMoveAccount,
   onBulkChangeCategory,
@@ -331,6 +332,7 @@ export default function ActivityView({
                     onEdit={onEditTx}
                     onCopy={onCopyTx}
                     onDelete={onDeleteTx}
+                    onInstallments={onInstallmentsTx}
                     privacyBlur={privacyBlur}
                     selectMode={selectMode}
                     isSelected={selectedSet.has(tx.id)}
@@ -382,6 +384,7 @@ export default function ActivityView({
                       onEdit={onEditTx}
                       onCopy={onCopyTx}
                       onDelete={onDeleteTx}
+                      onInstallments={onInstallmentsTx}
                       privacyBlur={privacyBlur}
                       selectMode={selectMode}
                       isSelected={selectedSet.has(tx.id)}

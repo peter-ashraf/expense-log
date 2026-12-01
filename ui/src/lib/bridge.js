@@ -5,21 +5,21 @@ import * as vault from '../../../js/vault.js';
 import { promptUnlock } from '../../../js/vaultui.js';
 import * as lk from '../../../js/lockui.js';
 import { hardReload } from '../../../js/refresh.js';
-import { parseMessages, suggestNote, FUEL_BIG_FILL } from '../../../js/quick.js';
+import { parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, parseInstallmentSms, accountForLast4 } from '../../../js/quick.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from '../../../js/insights.js';
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.22.1';
-export const SCRIPT_LATEST = 13;
+export const APP_VERSION = '3.25.0';
+export const SCRIPT_LATEST = 16;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
-export { inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
+export { parseInstallmentSms, accountForLast4, inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -182,16 +182,8 @@ export function scopedMonth(v, monthKey, accountFilter) {
   const m = v.by[monthKey] || { key: monthKey, entries: [], spent: 0, income: 0, start: 0, available: 0 };
   if (!accountFilter || accountFilter === 'all') return m;
   const entries = m.entries.filter((e) => e.account === accountFilter);
-  let spent = 0;
-  let income = 0;
-  for (const e of entries) {
-    if (e.converted) continue;
-    if (e.type === 'Income') income += e.amount;
-    else spent += e.amount;
-  }
-  spent = Math.round(spent * 100) / 100;
-  income = Math.round(income * 100) / 100;
-  return { key: m.key, entries, spent, income, start: 0, available: Math.round((income - spent) * 100) / 100, scoped: true };
+  const t = inst.monthTotals(entries, v.plans || []);
+  return { key: m.key, entries, spent: t.spent, income: t.income, outflow: t.outflow, start: 0, available: Math.round((t.income - t.outflow) * 100) / 100, scoped: true };
 }
 
 export function budgetForAccount(v, settings, accountFilter) {
@@ -213,6 +205,7 @@ const CASH_PALETTE = ['#10B981', '#14B8A6', '#22C55E'];
 
 export function mapAccountUi(a, idx, v, monthKey) {
   const isCash = a.type === 'cash';
+  const credit = isCash ? null : inst.cardCredit(a, v.months.flatMap((k) => v.by[k].entries), v.plans || [], util.todayStr());
   const color = isCash ? CASH_PALETTE[idx % CASH_PALETTE.length] : CARD_PALETTE[idx % CARD_PALETTE.length];
   const m = v.by[monthKey];
   let balance = 0;
@@ -237,7 +230,9 @@ export function mapAccountUi(a, idx, v, monthKey) {
     kineticKey: isCash ? 'cash' : 'card',
     balance: Math.round(balance * 100) / 100,
     // installment principal not billed yet: it holds part of the card's limit
-    planHeld: isCash ? 0 : inst.unpaidPrincipal(a.name, v.plans || [], inst.cycleKeyOf(util.todayStr(), a.closingDay)),
+    planHeld: credit ? credit.held : 0,
+    // credit limit − this statement − the full unpaid principal of running plans (null: no credit limit set)
+    creditAvail: credit ? credit.available : null,
   };
 }
 
@@ -248,7 +243,8 @@ export function mapEntryToUi(e, pendingSet) {
   return {
     ...e,
     raw: e,
-    // converted to an installment plan: still listed (with its own amount struck through) but adds 0 to every total
+    // converted to an installment plan: still listed with its full amount (origAmount, shown with an "Installments"
+    // badge) but `amount` is 0 so it adds nothing to any total; the monthly installment entries count instead
     amount: e.converted ? 0 : e.amount,
     origAmount: e.amount,
     type: isInc ? 'income' : 'expense',
@@ -325,7 +321,20 @@ export function mapPlanUi(p, v) {
 let runtimeStarted = false;
 let storeHydrated = false;
 const hydrationSubs = new Set();
-export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) {
+// A bank "installment approved" SMS: the matching logged card expense(s) for it (see inst.matchInstallmentEntries).
+export function installmentCandidates(info, smsDate = util.todayStr()) {
+  const v = store.view();
+  const entries = v.months.flatMap((k) => v.by[k].entries);
+  return inst.matchInstallmentEntries(info, entries, v.accounts, v.plans, smsDate);
+}
+// Converts `entry` into the plan the SMS describes. Returns the plan id (undo: store.deleteInstallment(id)).
+export function convertFromInstallmentSms(info, entry) {
+  const v = store.view();
+  const acc = v.accounts.find((a) => a.name.toLowerCase() === String(entry.account || '').toLowerCase());
+  return store.saveInstallment(inst.planFromInstallmentSms(info, entry, acc ? acc.closingDay || 0 : 0));
+}
+
+export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInstallmentConverted } = {}) {
   if (runtimeStarted) return () => {};
   runtimeStarted = true;
 
@@ -383,6 +392,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
         accounts: v.accounts,
         history: v.months.flatMap((k) => v.by[k].entries),
         fuelCutoff: st.settings.fuelCutoff,
+        fuelVehicles: store.fuelVehicles(),
       };
       const done = [];
       const logged = [];
@@ -399,7 +409,10 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
         account: r.account || defAcc,
         location: r.location || msgLoc || '',
       });
+      const instMsgs = [];
       for (const m of list) {
+        const info = parseInstallmentSms(m.text, ctx.today);
+        if (info) { instMsgs.push({ m, info }); continue; }   // converts a logged entry; handled after this batch is logged
         const rows = parseMessages(m.text, ctx).filter((r) => r.source === 'sms');
         if (m.location) rows.forEach((r) => { r.location = m.location; });
         if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) {
@@ -425,6 +438,25 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
             'success'
           );
         }
+        // installment approvals: exactly one matching card expense converts at once (toast with Undo); several go to
+        // the quick-add sheet to pick from; none stays in the inbox for 3 days (the purchase SMS may still be on its
+        // way), then goes to the sheet too, where it can be logged and converted in one go
+        for (const { m, info } of instMsgs) {
+          const got = String(m.received || '').slice(0, 10);
+          const smsDate = /^\d{4}-\d{2}-\d{2}$/.test(got) ? got : ctx.today;
+          const cands = installmentCandidates(info, smsDate);
+          if (cands.length === 1) {
+            try {
+              const id = convertFromInstallmentSms(info, cands[0]);
+              done.push(m.id);
+              util.haptic(14);
+              if (onInstallmentConverted) onInstallmentConverted({ id, info, entry: cands[0] });
+              else onToast?.(`Converted ${info.merchant} to ${info.months} installments`, 'success');
+            } catch { review.push(m); done.push(m.id); }
+          } else if (cands.length > 1 || (Date.now() - Date.parse(m.received || 0) > 3 * 86400000)) {
+            review.push(m); done.push(m.id);
+          }
+        }
         smsRemember(done);
         store.smsDone(done).catch(() => {});
         if (review.length) {
@@ -435,6 +467,16 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
       smsBusy = false;
     }
   };
+
+  // A change the sheet refused is dropped from the queue and the next snapshot puts the old value back (e.g. an edited
+  // installment plan snapping back to its old start month): say so instead of failing silently, like js/app.js does.
+  const offRejected = store.onChange(() => {
+    const st = store.getState();
+    if (!st.rejected || !st.rejected.length) return;
+    const rej = store.takeRejected();
+    const what = rej.length > 1 ? `${rej.length} changes were rejected by the sheet` : 'A change was rejected by the sheet';
+    onToast?.(`${what}: ${rej[0].error || 'unknown error'}`, 'error');
+  });
 
   smsCheckRef = checkSmsInbox;
   window.addEventListener('online', autoSync);
@@ -609,6 +651,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
     window.removeEventListener('online', autoSync);
     document.removeEventListener('visibilitychange', onVis);
     clearInterval(iv);
+    offRejected();
   };
 }
 

@@ -12,7 +12,8 @@
 // feeType ('' = amount | 'pct' = % of the principal), fee, start ('YYYY-MM', the statement cycle of installment 1),
 // monthly (the bank's stated monthly amount, 0 = work it out), closed ('YYYY-MM-DD' of an early payoff, '' = running),
 // paidOff (installments billed before the payoff), settleFee (early settlement fee, % of the principal still owed at
-// payoff; CIB charges 5%, "might vary in some campaigns"; blank = 5, 0 allowed).
+// payoff; CIB charges 5%, "might vary in some campaigns"; blank = 5, 0 allowed), payDay (day of the month the plan's
+// installments are billed on, 1-31; blank/0 = the card's closing day, or the 1st without one).
 export const DEFAULT_SETTLE_FEE = 5;
 export const settleFeePct = (p) => {
   const v = p && p.settleFee;
@@ -62,10 +63,19 @@ export function cycleRange(key, closingDay) {
   if (!validDay(closingDay)) return { from: `${key}-01`, to: closeDate(key, 0) };
   return { from: dayAfter(closeDate(addMonths(key, -1), closingDay)), to: closeDate(key, closingDay) };
 }
-// The day a cycle's installment entry is dated: the statement's closing day, or the 1st of a calendar month.
-export function billDate(key, closingDay) {
-  return validDay(closingDay) ? closeDate(key, closingDay) : `${key}-01`;
+// The day a cycle's installment entry is dated: the plan's payment day when it has one, else the statement's closing
+// day, or the 1st of a calendar month. A payment day always lands inside the cycle: with closing day 20, payment day 25
+// of the cycle keyed 2027-01 is 2026-12-25 (the cycle runs Dec 21 – Jan 20); a short month clamps to its last day.
+export function billDate(key, closingDay, payDay) {
+  const pd = validDay(payDay);
+  if (!pd) return validDay(closingDay) ? closeDate(key, closingDay) : `${key}-01`;
+  const on = (k) => { const [y, m] = k.split('-').map(Number); return `${k}-${pad(Math.min(pd, dim(y, m)))}`; };
+  if (!validDay(closingDay)) return on(key);
+  const d = on(key);
+  return d <= closeDate(key, closingDay) ? d : on(addMonths(key, -1));
 }
+// The payment day a plan uses (what the convert sheet shows as its default too): its own, else the closing day, else 1.
+export const planPayDay = (plan, closingDay) => validDay(plan && plan.payDay) || validDay(closingDay) || 1;
 
 // ---- the maths. Every amount is rounded to cents; the last installment takes the rounding so the parts add up.
 export function planMath(p) {
@@ -84,11 +94,13 @@ export function planMath(p) {
   const schedule = [];
   let bal = P;
   if (override > 0) {
-    if (r2(override * n) < P) return { ok: false, error: 'The monthly amount × months is less than the purchase.' };
+    // a bank rounds its monthly amount, so it may fall short by up to a cent a month: the last one takes the rest
+    if (r2(override * n) < r2(P - n * 0.01)) return { ok: false, error: 'The monthly amount × months is less than the purchase.' };
     for (let k = 1; k <= n; k++) {
       const pr = prinOf(k);
       bal = r2(bal - pr);
-      schedule.push({ n: k, amount: override, principal: pr, interest: r2(override - pr), balance: bal });
+      const amt = k === n ? Math.max(override, pr) : override;
+      schedule.push({ n: k, amount: amt, principal: pr, interest: r2(amt - pr), balance: bal });
     }
   } else if (type === 'annual' && rate > 0) {
     const i = rate / 1200;
@@ -139,16 +151,24 @@ export function expectedEntries(plan, closingDay, nowKey, today) {
   const out = [];
   for (let k = 1; k <= st.paid; k++) {
     const x = st.math.schedule[k - 1];
-    out.push({ ...base, id: `inst-${plan.id}-${k}`, date: billDate(addMonths(plan.start, k - 1), closingDay), description: `${label} · ${k}/${st.months}`, amount: x.amount, sub: INST_SUB });
+    out.push({ ...base, id: `inst-${plan.id}-${k}`, date: billDate(addMonths(plan.start, k - 1), closingDay, plan.payDay), description: `${label} · ${k}/${st.months}`, amount: x.amount, sub: INST_SUB });
   }
   if (st.math.fee > 0 && (st.paid >= 1 || st.closed)) {
-    out.push({ ...base, id: `inst-${plan.id}-fee`, date: billDate(plan.start, closingDay), description: `${label} · admin fee`, amount: st.math.fee, sub: FEE_SUB });
+    out.push({ ...base, id: `inst-${plan.id}-fee`, date: billDate(plan.start, closingDay, plan.payDay), description: `${label} · admin fee`, amount: st.math.fee, sub: FEE_SUB });
   }
   if (st.closed && st.payoff > 0) {
     out.push({ ...base, id: `inst-${plan.id}-payoff`, date: plan.closed || today, description: `${label} · early payoff`, amount: st.payoff, sub: INST_SUB });
     if (st.settleFee > 0) out.push({ ...base, id: `inst-${plan.id}-settle`, date: plan.closed || today, description: `${label} · early settlement fee`, amount: st.settleFee, sub: FEE_SUB });
   }
   return out;
+}
+// Entries a plan made earlier that it no longer makes (the plan was edited: start moved later, fewer months, fee taken
+// off...): their ids, to delete. Only ids missing from the FULL expected list count, so an entry the plan still makes
+// (even one dated next month, which the store does not log yet) is never removed. A plan whose maths fail removes nothing.
+export function staleEntryIds(plan, closingDay, nowKey, today, entries) {
+  if (!planStatus(plan, nowKey).ok) return [];
+  const want = new Set(expectedEntries(plan, closingDay, nowKey, today).map((x) => x.id));
+  return entries.filter((e) => planOfEntryId(e.id) === String(plan.id) && !want.has(e.id)).map((e) => e.id);
 }
 export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|settle)$/.exec(String(id || '')); return m ? m[1] : ''; };
 
@@ -193,4 +213,96 @@ export function availableCredit(creditLimit, statementTotal, held) {
 export function unpaidPrincipal(accountName, plans, nowKey) {
   const acc = String(accountName).toLowerCase();
   return r2(plans.filter((p) => String(p.account).toLowerCase() === acc).reduce((s, p) => s + planStatus(p, nowKey).remaining, 0));
+}
+
+// A card's credit picture for the home screen and the statement card: the open statement, the installment principal
+// still held (the FULL unpaid principal of every running plan, not just this month's installment) and what is left of
+// the credit limit (null without one). The statement already counts this cycle's installment and `held` is the
+// balance after it, so nothing is counted twice.
+export function cardCredit(account, entries, plans, today) {
+  const cd = (account && account.closingDay) || 0;
+  const statement = statementFor(account.name, cd, entries, plans, today);
+  const held = unpaidPrincipal(account.name, plans, statement.key);
+  return { statement, held, available: availableCredit(account.creditLimit, statement.total, held) };
+}
+
+// ---- running balance vs. budget. A converted purchase is money that left the card in its month, so the running
+// "Available" balance (carried month to month) takes the FULL original amount when it is bought. The plan's generated
+// entries then must not take that principal again: each counts only what goes beyond principal (interest inside an
+// installment, the admin fee, the early settlement fee). The budget ("spent") is the other way round: it counts the
+// installments billed that month and never the converted original.
+//   spent   = Σ expenses, converted originals excluded               (budget meter, "Spent")
+//   outflow = spent + converted originals − principal inside plan entries   (running balance / carry-forward)
+// Principal inside a plan entry: inst-<p>-k → schedule[k-1].principal, inst-<p>-payoff → its whole amount (it is the
+// principal still owed), -fee / -settle → 0. An entry whose plan is gone counts in full (its original counts in full
+// again too, so nothing is lost or doubled). Never more than the entry's own amount.
+export function principalOfEntry(e, plansById) {
+  const m = /^inst-(.+)-(\d+|fee|payoff|settle)$/.exec(String((e && e.id) || ''));
+  if (!m || e.type === 'Income') return 0;
+  const p = plansById.get(m[1]);
+  if (!p) return 0;
+  const amt = Number(e.amount) || 0;
+  if (m[2] === 'payoff') return amt;
+  if (m[2] === 'fee' || m[2] === 'settle') return 0;
+  const pm = planMath(p);
+  const x = pm.ok && pm.schedule[Number(m[2]) - 1];
+  return x ? Math.max(0, Math.min(amt, x.principal)) : 0;
+}
+export function monthTotals(entries, plans) {
+  const byId = plans instanceof Map ? plans : new Map((plans || []).map((p) => [String(p.id), p]));
+  const converted = new Set([...byId.values()].map((p) => String(p.entryId)));
+  let spent = 0, income = 0, outflow = 0;
+  for (const e of entries) {
+    const a = Number(e.amount) || 0;
+    if (e.type === 'Income') { if (!e.converted) income += a; continue; }
+    if (e.converted || converted.has(String(e.id))) { outflow += a; continue; }
+    spent += a;
+    outflow += a - principalOfEntry(e, byId);
+  }
+  return { spent: r2(spent), income: r2(income), outflow: r2(outflow) };
+}
+
+// ---- a bank's "installment approved" SMS (parseInstallmentSms in quick.js) arrives after the purchase was logged.
+// Which logged card expense does it convert? Same amount (±0.01), a card account (the one whose Card last 4 digits, else whose name, carries the
+// digits when any does), dated in the 30 days up to the SMS, not already converted; a seller / note matching the shop
+// narrows several candidates down. Returns the candidates, best first.
+const words = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+export function merchantMatches(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length) return false;
+  const ja = x.join(' '), jb = y.join(' ');
+  return ja.includes(jb) || jb.includes(ja) || x.some((w) => y.some((v) => w === v || (w.length >= 4 && v.length >= 4 && (w.startsWith(v) || v.startsWith(w)))));
+}
+const dayNum = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') / 86400000;
+export function matchInstallmentEntries(info, entries, accounts, plans, smsDate) {
+  const live = (accounts || []).filter((a) => !a.archived);
+  const cards = live.filter((a) => a.type === 'card');
+  const exact = info.last4 ? cards.filter((a) => String(a.last4 || '') === info.last4) : [];
+  const byName = info.last4 && !exact.length ? cards.filter((a) => String(a.name || '').includes(info.last4)) : [];
+  const allowed = new Set((exact.length ? exact : byName.length ? byName : cards).map((a) => String(a.name).toLowerCase()));
+  const used = new Set((plans || []).map((p) => String(p.entryId || '')).filter(Boolean));
+  const end = dayNum(smsDate);
+  const cands = (entries || []).filter((e) => {
+    if (!e || e.type !== 'Expense' || used.has(String(e.id)) || e.instPlan || planOfEntryId(e.id)) return false;
+    if (Math.abs((Number(e.amount) || 0) - info.principal) > 0.011) return false;
+    if (allowed.size && !allowed.has(String(e.account || '').toLowerCase())) return false;
+    const gap = end - dayNum(e.date);
+    return gap >= -1 && gap <= 30;
+  });
+  const named = cands.filter((e) => merchantMatches(info.merchant, e.seller) || merchantMatches(info.merchant, e.description));
+  const pool = named.length ? named : cands;
+  return pool.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+// The plan an installment SMS describes, converting `entry`. The first installment date picks the statement cycle the
+// plan starts in (the card's closing day when it has one) and its day of the month is the payment day.
+export function planFromInstallmentSms(info, entry, closingDay) {
+  const first = info.firstDate || '';
+  const start = first ? cycleKeyOf(first, closingDay) : addMonths(String(entry.date).slice(0, 7), 1);
+  return {
+    entryId: String(entry.id), label: info.merchant || entry.seller || entry.description || 'Installment plan', account: entry.account,
+    principal: info.principal, months: info.months, monthly: info.monthly || 0, start,
+    payDay: first ? Number(first.slice(8, 10)) : 0,
+  };
 }

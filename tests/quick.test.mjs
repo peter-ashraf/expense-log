@@ -1,5 +1,5 @@
 // node tests/quick.test.mjs
-import { parseMessages, parseDate, norm, wordsToDigits, suggestNote } from '../js/quick.js';
+import { parseMessages, parseDate, norm, wordsToDigits, suggestNote, suggestVehicles, resolveVehicles, cleanVehicles } from '../js/quick.js';
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } else console.log('ok  :', m); };
@@ -17,7 +17,8 @@ const categories = {
 const accounts = [{ name: 'Credit Card', type: 'card', archived: false }, { name: 'Cash', type: 'cash', archived: false }];
 const E = (date, description, amount, category, sub, type = 'Expense') => ({ id: date + description, date, description, amount, type, category, sub, account: 'Credit Card' });
 const today = '2026-10-04';
-const run = (text, history = []) => parseMessages(text, { today, categories, accounts, history });
+const HV = ['Haval', 'Verna'];
+const run = (text, history = [], extra = { fuelVehicles: HV }) => parseMessages(text, { today, categories, accounts, history, ...extra });
 
 // ---- the five real CIB messages, pasted together
 const SMS = `Your credit card ending with#6262 using Apple Pay was charged for EGP 1405.00 at MAHMOUD A MAHMO on 03/10/26  at 19:56. Card available limit is EGP  144263.10. For more details, please visit https://cib.eg/mb
@@ -197,6 +198,18 @@ ok(rows[0].description.length > 0, 'the note keeps the original (Arabic) words')
   ok(parseMessages('قهوة بخمسين', { today, categories, accounts: [{ name: 'Visa Gold', type: 'card', archived: false }, { name: 'Cash', type: 'cash', archived: false }], history: [] })[0].account === 'Visa Gold', 'the "credit card" default is whichever card account comes first');
   ok(parseMessages('قهوة بخمسين', { today, categories, accounts: [], history: [] })[0].account === '', 'no accounts at all: nothing invented');
 
+  // two cards: bank SMS go to the card whose "Card last 4 digits" matches, else a card named with them, else the default
+  const two = [{ name: 'Credit Card', type: 'card', archived: false }, { name: 'Visa Gold', type: 'card', archived: false, last4: '4029' }, { name: 'Cash', type: 'cash', archived: false }];
+  const sms2 = (t, accs = two) => parseMessages(t, { today, categories, accounts: accs, history: [] })[0];
+  ok(sms2('Your credit card ending with#4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02').account === 'Visa Gold', 'SMS "ending with#4029" goes to the card with that last 4');
+  ok(sms2('Your credit card ending with 4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02').account === 'Visa Gold', 'SMS "ending with 4029" too');
+  ok(sms2('Your credit card ending with#1111 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02').account === 'Credit Card', 'unknown digits fall back to the default card');
+  ok(sms2('Your credit card ending with#4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02', [two[0], { name: 'CIB 4029', type: 'card', archived: false }, two[2]]).account === 'CIB 4029', 'no last4 field: a card named with the digits');
+  ok(sms2('Your credit card ending with#4029 was charged for EGP 150.00 at CARREFOUR on 28/11/26 at 14:02', [{ name: 'CIB 4029', type: 'card', archived: false }, { ...two[1], name: 'Other' }]).account === 'Other', 'the last4 field beats a name that merely contains the digits');
+  ok(sms2('تم سداد مبلغ 15940.41 جم فى بطاقتكم الائتمانية المنتهية بـ 4029 بتاريخ 30-09-26').account === 'Visa Gold', 'Arabic "المنتهية بـ 4029" routes');
+  ok(sms2('تم استلام الطلب لرد مبلغ من Jumia Mall بقيمة EGP -686.25 وسيتم اضافته للبطاقة الائتمانية # 4029 بمجرد استلام المبلغ من التاجر.').account === 'Visa Gold', 'refund request "# 4029" routes');
+  ok(sms2('قهوة بخمسين').account === 'Credit Card', 'typed text ignores last 4 routing');
+
   // Egyptian vocabulary
   const sub = (t) => { const r = run(t)[0]; return r.category + '>' + r.sub; };
   ok(sub('شاي بعشرين') === 'Food>Coffee' && sub('فطار بتلاتين') === 'Food>Dining Out' && sub('عيش وخضار بستين') === 'Food>Groceries', 'food words: شاي, فطار, عيش وخضار');
@@ -229,8 +242,8 @@ ok(rows[0].description.length > 0, 'the note keeps the original (Arabic) words')
   ok(by(889).seller === 'Amazon Marketpl' && by(889).description === 'Amazon Marketpl' && !by(889).suggested, 'no suggestion: the note stays the seller, as before');
   const big = run('Your credit card ending with#6262 was charged for EGP 890.00 at CHILLOUT OBOUR on 05/10/26  at 10:00. Card available limit is EGP 1.')[0];
   ok(big.description === 'Fuel - Haval' && big.seller === 'Chillout Obour', '890 of fuel is the Haval');
-  ok(suggestNote({ amount: 550, sub: 'Fuel' }, []).note === 'Fuel - Haval' && suggestNote({ amount: 549.99, sub: 'Fuel' }, []).note === 'Fuel - Verna', 'the cutoff is 550: 550 and over is the Haval');
-  ok(suggestNote({ amount: 600, sub: 'Fuel', fuelCutoff: 650 }, []).note === 'Fuel - Verna' && suggestNote({ amount: 650, sub: 'Fuel', fuelCutoff: 650 }, []).note === 'Fuel - Haval', 'the cutoff from Settings is used when set');
+  ok(suggestNote({ amount: 550, sub: 'Fuel', fuelVehicles: HV }, []).note === 'Fuel - Haval' && suggestNote({ amount: 549.99, sub: 'Fuel', fuelVehicles: HV }, []).note === 'Fuel - Verna', 'the cutoff is 550: 550 and over is the Haval');
+  ok(suggestNote({ amount: 600, sub: 'Fuel', fuelCutoff: 650, fuelVehicles: HV }, []).note === 'Fuel - Verna' && suggestNote({ amount: 650, sub: 'Fuel', fuelCutoff: 650, fuelVehicles: HV }, []).note === 'Fuel - Haval', 'the cutoff from Settings is used when set');
   const hist = [
     { ...E('2026-09-01', 'Gym membership', 1200, 'Health', 'Gym'), seller: 'Gold S Gym' },
     { ...E('2026-08-01', 'Old note', 1200, 'Health', 'Gym'), seller: 'Gold S Gym' },
@@ -239,7 +252,44 @@ ok(rows[0].description.length > 0, 'the note keeps the original (Arabic) words')
   ok(suggestNote({ seller: 'GOLD S GYM', amount: 1200, sub: 'Gym' }, hist).note === 'Gym membership', 'same seller and exact amount: the latest note used before');
   ok(suggestNote({ seller: 'Gold S Gym', amount: 1201, sub: 'Gym' }, hist) === null, 'a different amount suggests nothing');
   ok(suggestNote({ seller: 'Gold S Gym', amount: 300, sub: 'Gym' }, hist) === null, 'an earlier entry whose note was just the seller suggests nothing');
-  ok(suggestNote({ seller: 'Chillout Obour', amount: 890, sub: 'Fuel' }, [{ ...E('2026-09-01', 'Fuel - Verna', 890, 'Transport', 'Fuel'), seller: 'Chillout Obour' }]).note === 'Fuel - Verna', 'your own earlier note beats the fuel rule');
+  ok(suggestNote({ seller: 'Chillout Obour', amount: 890, sub: 'Fuel', fuelVehicles: HV }, [{ ...E('2026-09-01', 'Fuel - Verna', 890, 'Transport', 'Fuel'), seller: 'Chillout Obour' }]).note === 'Fuel - Verna', 'your own earlier note beats the fuel rule');
+}
+
+// ---- generic vehicles (fuel cutoff)
+{
+  const F = (amount, vs, extra = {}) => suggestNote({ amount, sub: 'Fuel', fuelVehicles: vs, ...extra }, extra.history || []);
+  ok(F(700, []) === null && F(700, undefined) === null, 'no vehicles: no fuel note (feature off)');
+  ok(F(100, ['Corolla']).note === 'Fuel - Corolla' && F(2000, ['Corolla']).note === 'Fuel - Corolla', 'one vehicle: always that vehicle, any amount');
+  ok(F(600, ['Civic', 'Yaris']).note === 'Fuel - Civic' && F(500, ['Civic', 'Yaris']).note === 'Fuel - Yaris', 'two vehicles: the first from the cutoff, the second below');
+  ok(F(300, ['Civic', 'Yaris'], { fuelCutoff: 250 }).note === 'Fuel - Civic', 'two vehicles: custom cutoff');
+  ok(suggestNote({ amount: 900, sub: 'Taxi', fuelVehicles: HV }, []) === null, 'not fuel: no vehicle note');
+  const h = [E('2026-09-01', 'Fuel - A', 300, 'Transport', 'Fuel'), E('2026-09-05', 'Fuel - B', 800, 'Transport', 'Fuel'), E('2026-09-09', 'Fuel - C', 1500, 'Transport', 'Fuel')];
+  ok(F(750, ['A', 'B', 'C'], { history: h }).note === 'Fuel - B' && F(1400, ['A', 'B', 'C'], { history: h }).note === 'Fuel - C', 'three or more: closest to each vehicle\'s past fills');
+  ok(F(750, ['A', 'B', 'C']) === null, 'three or more with no history: no guess');
+  ok(run('Your credit card ending with#6262 was charged for EGP 890.00 at CHILLOUT OBOUR on 05/10/26  at 10:00. Card available limit is EGP 1.', [], {})[0].description !== 'Fuel - Haval', 'SMS with no vehicles configured is not noted as Haval');
+  ok(run('Your credit card ending with#6262 was charged for EGP 890.00 at CHILLOUT OBOUR on 05/10/26  at 10:00. Card available limit is EGP 1.', [], { fuelVehicles: ['Corolla'] })[0].description === 'Fuel - Corolla', 'SMS uses the configured vehicle');
+
+  // migration: old Haval / Verna setup keeps working, new users start with none
+  ok(resolveVehicles(undefined, 0, []).length === 0, 'migration: nothing configured and no history: off');
+  ok(resolveVehicles(undefined, 600, []).join() === 'Haval,Verna', 'migration: a saved fuel cutoff becomes Haval + Verna');
+  ok(resolveVehicles(undefined, 0, [E('2026-09-01', 'Fuel - Haval', 700, 'Transport', 'Fuel')]).join() === 'Haval,Verna', 'migration: existing "Fuel - Haval" notes become Haval + Verna');
+  ok(resolveVehicles([], 600, []).length === 0, 'an explicit empty list stays off (even with an old cutoff)');
+  ok(resolveVehicles([' Corolla ', 'corolla', ''], 600, []).join() === 'Corolla', 'saved list is cleaned and wins over the old setup');
+  ok(cleanVehicles(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']).length === 8, 'at most 8 vehicles');
+
+  // learning vehicle names from fuel entries
+  const fe = (d, desc, seller, cat = 'Transport', sub = 'Fuel') => ({ ...E(d, desc, 400, cat, sub), seller });
+  const hist = [
+    fe('2026-08-01', 'Fuel - Corolla', 'Mobil Obour'), fe('2026-08-09', 'Fuel - Corolla', 'Chillout'), fe('2026-08-20', 'Fuel - corolla', ''),
+    fe('2026-09-01', 'Fuel', 'Mobil Obour'), fe('2026-09-02', 'Fuel', 'Mobil Obour'), fe('2026-09-03', 'Fuel', 'Mobil Obour'),
+    fe('2026-09-04', 'Fuel - Yaris', ''), fe('2026-09-05', 'Fuel - Yaris', ''),
+    fe('2026-09-06', 'Netflix', 'Netflix', 'Subscriptions', 'Netflix'), fe('2026-09-07', 'Netflix', 'Netflix', 'Subscriptions', 'Netflix'), fe('2026-09-08', 'Netflix', 'Netflix', 'Subscriptions', 'Netflix'),
+  ];
+  let sv = suggestVehicles(hist, []);
+  ok(sv.length === 1 && sv[0].name === 'Corolla' && sv[0].count === 3, 'suggests the name typed 3+ times in fuel notes; stations, generic words, rare names and other categories are left out');
+  ok(suggestVehicles(hist, ['corolla']).length === 0, 'a vehicle already added is not suggested');
+  ok(suggestVehicles([...hist, fe('2026-09-10', 'Yaris', ''), ], []).map((x) => x.name).join() === 'Corolla,Yaris', 'a seller / plain note counts too, most used first');
+  ok(suggestVehicles([], []).length === 0 && suggestVehicles(undefined, undefined).length === 0, 'no history: no suggestions');
 }
 
 // ---- helpers

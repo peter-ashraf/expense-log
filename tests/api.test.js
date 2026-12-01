@@ -44,6 +44,7 @@ class Sheet {
   getMaxRows() { return this.maxRows; }
   getMaxColumns() { return this.maxCols; }
   insertColumnsAfter(a, n) { this.maxCols += n; }
+  insertRowsAfter(a, n) { this.maxRows += n; }
   deleteRow(row) {
     const nc = new Map();
     for (const [k, v] of this.cells) { const [r, c] = k.split(':').map(Number); if (r < row) nc.set(k, v); else if (r > row) nc.set((r - 1) + ':' + c, v); }
@@ -75,7 +76,7 @@ const rule = { whenFormulaSatisfied() { return this; }, setBackground() { return
 let uuidN = 0;
 const g = {
   SpreadsheetApp: { getActive: () => ss, newConditionalFormatRule: () => Object.assign({}, rule), flush() {} },
-  Utilities: { getUuid: () => 'uuid-' + (++uuidN), formatDate: (d) => d.toISOString().slice(0, 10) },
+  Utilities: { getUuid: () => 'uuid-' + (++uuidN), formatDate: (d, tz, f) => d.toISOString().slice(0, f === 'yyyy-MM' ? 7 : 10) },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ContentService: { createTextOutput: (s) => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 1 } },
   console,
@@ -320,6 +321,10 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
     ok(JSON.stringify(r.prefs.ignoredSuggestions) === '["fuel"]' && pt.getLastRow() === 2, 'setting it again replaces the one row');
     r = call('push', { ops: [{ opId: 'p3', type: 'setPref', id: 'pref-x', key: 'apiKey', value: 'x' }, { opId: 'p4', type: 'setPref', id: 'pref-x', key: 'ignoredSuggestions', value: 'fuel' }] });
     ok(r.rejected.length === 2 && JSON.stringify(r.prefs) === '{"ignoredSuggestions":["fuel"]}', 'unknown keys and non-lists are rejected');
+    r = call('push', { ops: [{ opId: 'p5', type: 'setPref', id: 'pref-v', key: 'fuelVehicles', value: [' Corolla ', 'corolla', 'Yaris', ''] }, { opId: 'p6', type: 'setPref', id: 'pref-v', key: 'fuelVehicles', value: 'Corolla' }] });
+    ok(r.applied.join() === 'p5' && JSON.stringify(r.prefs.fuelVehicles) === '["Corolla","Yaris"]' && r.prefs.ignoredSuggestions.length === 1, 'fuelVehicles stored (trimmed, no case-duplicates), other prefs untouched, a non-list is rejected');
+    r = call('push', { ops: [{ opId: 'p7', type: 'setPref', id: 'pref-v', key: 'fuelVehicles', value: [] }] });
+    ok(Array.isArray(r.prefs.fuelVehicles) && r.prefs.fuelVehicles.length === 0, 'an empty vehicle list is kept (it means off)');
   }
 
   // removing an account
@@ -555,6 +560,15 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   call('push', { ops: [{ opId: 'ip2c', type: 'update', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }, { opId: 'ip2d', type: 'update', id: 'tv-1', data: { date: '2026-08-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
   ok(String(aug.get(2, 2)).includes('Installments!'), 'a converted purchase moved to another month takes the exclusion with it');
   call('push', { ops: [{ opId: 'ip2e', type: 'update', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
+  // v14: Pay Day in column P; a typical edit from the app (extra fields, closed '', settleFee) is accepted
+  r = call('push', { ops: [{ opId: 'pd1', type: 'saveInstallment', id: 'plan-1', data: { ...plan, id: 'plan-1', start: '2027-01', closed: '', paidOff: 0, settleFee: 5, payDay: 15, monthly: 0, junk: 'x' } }] });
+  p = r.installments.find((x) => x.id === 'plan-1');
+  ok(r.applied.join() === 'pd1' && p.start === '2027-01' && p.payDay === 15 && ish.get(1, 16) === 'Pay Day' && ish.get(2, 16) === 15 && ish.get(2, 11) === '2027-01', 'an edit moving the start to 2027-01 with payDay 15 is stored as text, Pay Day in column P');
+  r = call('push', { ops: [{ opId: 'pd2', type: 'saveInstallment', id: 'plan-1', data: { ...plan, payDay: 40 } }, { opId: 'pd3', type: 'saveInstallment', id: 'plan-1', data: { ...plan, payDay: '' } }] });
+  ok(r.applied.join() === 'pd3' && r.rejected.length === 1 && /Payment day/.test(r.rejected[0].error) && r.installments[0].payDay === 0 && ish.get(2, 16) === '', 'payDay 40 refused; blank clears it (0)');
+  ish.set(2, 11, new Date(Date.UTC(2027, 0, 1)));
+  ok(call('pull').installments[0].start === '2027-01', 'a Start cell Sheets turned into a date reads back as its month (sheet time zone)');
+  call('push', { ops: [{ opId: 'pd4', type: 'saveInstallment', id: 'plan-1', data: plan }] });
   r = call('push', { ops: [{ opId: 'ip3', type: 'saveInstallment', id: 'plan-1', data: { ...plan, months: 1 } }, { opId: 'ip4', type: 'saveInstallment', id: 'plan-2', data: { ...plan, start: '2026-13' } }, { opId: 'ip5', type: 'saveInstallment', id: 'plan-3', data: { ...plan, account: 'Nope' } }, { opId: 'ip6', type: 'saveInstallment', id: 'plan-4', data: { ...plan, rateType: 'weird' } }] });
   ok(r.rejected.length === 4 && r.installments.length === 1, 'bad months / start / account / rate type are refused');
   // installment entries are ordinary rows; the Installments category is added through the normal ops

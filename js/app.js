@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { icon, catHue } from './icons.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from './insights.js';
-import { suggestNote, FUEL_BIG_FILL, parseMessages } from './quick.js';
+import { suggestNote, FUEL_BIG_FILL, parseMessages, suggestVehicles } from './quick.js';
 import { esc, num as rawNum, num0 as rawNum0, money as rawMoney, keyLabel, keyShort, todayStr, dayLabel, dateLong, dateShort, shiftDate, weekStart, monthKeyOf, haptic, csvEscape, saveFile, parseLoc, fmtLoc, mapUrl, currentLoc, resetGeoDenied } from './util.js';
 import { buildWorkbook, parseWorkbook } from './xlsx.js';
 import { readCsvEntries, decodeText } from './csv.js';
@@ -27,9 +27,9 @@ const money = (n, c) => (priv() ? MASK : rawMoney(n, c));
 const dots = (s) => (priv() ? '••' : s);                                   // a percentage or a count
 const maskTxt = (s) => (priv() ? String(s).replace(/\d[\d,.]*/g, '••') : s);   // a sentence with numbers in it
 
-const APP_VERSION = '3.22.1';
+const APP_VERSION = '3.25.0';
 // The Google Sheet script this app expects (same number as SCRIPT_VERSION in apps-script/Api.gs).
-const SCRIPT_LATEST = 13;
+const SCRIPT_LATEST = 16;
 
 const ui = { sel: new Set(), selOn: false, selOnly: false, actList: [], settingsPage: null, account: (() => { try { return localStorage.getItem('el_acc') || 'all'; } catch (e) { return 'all'; } })(), insScope: (() => { try { return localStorage.getItem('el_ins') === 'all' ? 'all' : 'month'; } catch (e) { return 'month'; } })(), tab: 'home', month: null, filter: 'all', q: '', animate: true, form: null, armedDelete: false, adding: null, newName: '', menuOpen: false, noClickUntil: 0, picking: false, calMonth: '' };
 
@@ -218,7 +218,7 @@ function entryRow(e, pending, sel) {
     ${sel && sel.on ? `<span class="check" aria-hidden="true">${icon('check', 14, 3)}</span>` : ''}
     <span class="bubble" style="${hueStyle(isInc ? 'Income' : e.category)}">${icon(isInc ? 'income' : e.category, 20)}</span>
     <span class="row-main"><span class="row-t">${seller ? `<span class="row-note">${esc(title)}</span><span class="row-seller">${esc(seller)}</span>` : esc(title)}</span><span class="row-s">${esc(subtitle)}${pending.has(e.id) ? '<i class="pend" title="Waiting to sync"></i>' : ''}</span>${locTag(e.location)}</span>
-    <span class="row-amt">${e.converted ? `<s>${esc(num(e.amount))}</s> <small>installments</small>` : `${isInc ? '+' : '−'}${esc(num(e.amount))}`}</span>
+    <span class="row-amt">${e.converted ? `−${esc(num(e.amount))} <small class="badge">Installments</small>` : `${isInc ? '+' : '−'}${esc(num(e.amount))}`}</span>
   </${tag}>`;
 }
 
@@ -1006,6 +1006,26 @@ function settingsHome(st) {
   </div>`;
 }
 
+// Vehicles for the fuel notes: none = off. The first of two is the bigger-tank one (the cutoff and over).
+function fuelNotesCard() {
+  const st = store.getState();
+  const cars = store.fuelVehicles();
+  const hist = (() => { const v = store.view(); return v.months.flatMap((k) => v.by[k].entries); })();
+  const sugg = suggestVehicles(hist, cars);
+  const chips = cars.map((n) => `<span class="chip">${esc(n)} <button class="chip danger" data-act="veh-del" data-v="${esc(n)}" aria-label="Remove ${esc(n)}">×</button></span>`).join(' ');
+  const cut = cars.length === 2 ? `<label class="field"><span>${esc(cars[0])} from this amount</span><input id="fuelInput" type="text" inputmode="decimal" placeholder="${FUEL_BIG_FILL}" value="${Number(st.settings.fuelCutoff) > 0 ? esc(String(st.settings.fuelCutoff)) : ''}" autocomplete="off"></label>
+      <p class="muted sm" style="margin-top:10px">Fuel at this amount or more is noted “Fuel - ${esc(cars[0])}”, anything less “Fuel - ${esc(cars[1])}”. Raise it when fuel prices go up. Empty uses ${FUEL_BIG_FILL}.</p>` : '';
+  return `<section class="card">
+      <div class="card-h"><h3>Vehicles</h3></div>
+      <p class="muted sm">${cars.length ? 'Fuel entries are noted “Fuel - ' + esc(cars[0]) + '”' + (cars.length > 1 ? ' and so on' : '') + '.' : 'Add your vehicles to have fuel entries noted by vehicle. With none, fuel is left as it is.'}</p>
+      ${chips ? `<div class="chips" style="margin:8px 0">${chips}</div>` : ''}
+      <label class="field"><span>Add a vehicle</span><input id="vehInput" maxlength="30" placeholder="e.g. Corolla" autocomplete="off"></label>
+      <button class="btn" data-act="veh-add">${icon('plus', 18)}Add vehicle</button>
+      ${sugg.length ? `<p class="muted sm" style="margin-top:10px">Seen often in your fuel entries:</p><div class="chips">${sugg.map((x) => `<button class="chip" data-act="veh-add" data-v="${esc(x.name)}">+ ${esc(x.name)}</button>`).join(' ')}</div>` : ''}
+      ${cut}
+    </section>`;
+}
+
 function renderSettings(view) {
   const st = store.getState();
   const p = SET_TITLES[ui.settingsPage] && (!store.isViewer() || VIEWER_PAGES.includes(ui.settingsPage)) ? ui.settingsPage : null;
@@ -1030,11 +1050,7 @@ function renderSettings(view) {
       <label class="field"><span>Currency symbol</span><input id="curInput" maxlength="4" placeholder="e.g. $, €, EGP" value="${esc(st.settings.currency)}" autocomplete="off"></label>
       <p class="muted sm">Shown next to amounts. Doesn’t change your data.</p>
     </section>
-    <section class="card">
-      <div class="card-h"><h3>Fuel notes</h3></div>
-      <label class="field"><span>Haval from this amount</span><input id="fuelInput" type="text" inputmode="decimal" placeholder="${FUEL_BIG_FILL}" value="${Number(st.settings.fuelCutoff) > 0 ? esc(String(st.settings.fuelCutoff)) : ''}" autocomplete="off"></label>
-      <p class="muted sm" style="margin-top:10px">Fuel at this amount or more is noted “Fuel - Haval”, anything less “Fuel - Verna”. Raise it when fuel prices go up. Empty uses ${FUEL_BIG_FILL}.</p>
-    </section>`;
+    ${fuelNotesCard()}`;
   } else if (p === 'appearance') {
     body = `<section class="card">
       <div class="card-h"><h3>Theme</h3></div>
@@ -1230,7 +1246,7 @@ let rec = null;
 
 function quickCtx() {
   const v = store.view();
-  return { today: todayStr(), categories: v.categories, accounts: v.accounts, history: v.months.flatMap((k) => v.by[k].entries), fuelCutoff: store.getState().settings.fuelCutoff };
+  return { today: todayStr(), categories: v.categories, accounts: v.accounts, history: v.months.flatMap((k) => v.by[k].entries), fuelCutoff: store.getState().settings.fuelCutoff, fuelVehicles: store.fuelVehicles() };
 }
 
 const quickData = (r) => ({
@@ -1830,7 +1846,7 @@ function autoNote() {
   let why = '';
   if (!f.id && f.type === 'Expense') {
     const ctx = quickCtx();
-    const sug = suggestNote({ seller: f.seller, amount: Number(f.amt), sub: f.sub, fuelCutoff: ctx.fuelCutoff }, ctx.history);
+    const sug = suggestNote({ seller: f.seller, amount: Number(f.amt), sub: f.sub, fuelCutoff: ctx.fuelCutoff, fuelVehicles: ctx.fuelVehicles }, ctx.history);
     const mine = !f.desc.trim() || f.desc === f.autoNote || (f.seller && f.desc === f.seller);
     if (sug && mine) { f.desc = sug.note; f.autoNote = sug.note; why = sug.why; }
     else if (!sug && f.autoNote && f.desc === f.autoNote) { f.desc = f.seller || ''; f.autoNote = null; }
@@ -2448,6 +2464,21 @@ document.addEventListener('click', async (ev) => {
       break;
     case 'facc': ui.form.account = el.dataset.v; haptic(6); refreshForm(); break;
     case 'acc-type': ui.newAccType = el.dataset.v === 'cash' ? 'cash' : 'card'; haptic(6); renderSettings($('#view')); break;
+    case 'veh-add': {
+      const name = el.dataset.v || ($('#vehInput') || {}).value || '';
+      const cars = store.fuelVehicles();
+      const clean = name.replace(/\s+/g, ' ').trim();
+      if (!clean) break;
+      if (cars.some((c) => c.toLowerCase() === clean.toLowerCase())) { toast('Already added', 'err'); break; }
+      store.setFuelVehicles([...cars, clean]);
+      haptic(10); toast('Vehicle added', 'ok');
+      renderSettings($('#view'));
+      break;
+    }
+    case 'veh-del':
+      store.setFuelVehicles(store.fuelVehicles().filter((c) => c !== el.dataset.v));
+      haptic(6); renderSettings($('#view'));
+      break;
     case 'acc-add': {
       const name = ($('#accName') || {}).value || '';
       const err = store.nameError(name, accList().map((a) => a.name));
@@ -2814,7 +2845,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (flipKind) closeFlip(); else if (ui.menuOpen) closeMonthMenu(); else if ($('#layer').classList.contains('open')) closeSheet(); }
   const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.type !== 'date';
   if (ui.form && !typing && /^[0-9.]$/.test(e.key)) pressKey(e.key);
-  if (ui.form && !typing && e.key === 'Backspace') pressKey('del');
+  if (ui.form && !typing && (e.key === 'Backspace' || e.key === 'Delete')) pressKey('del');
+  // Desktop keyboard: Enter confirms the amount, then saves (Ctrl/Cmd+Enter also saves from a text field).
+  if (ui.form && e.key === 'Enter' && !e.isComposing && (!typing || e.ctrlKey || e.metaKey) && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) {
+    e.preventDefault();
+    if (ui.form.step === 'amt') { const b = $('[data-act="amt-ok"]'); if (b) b.click(); }
+    else if ($('#layer').classList.contains('open') && $('#saveBtn') && getComputedStyle($('#saveBtn')).display !== 'none') saveForm();
+  }
 });
 
 // ---------------------------------------------------------------- boot
