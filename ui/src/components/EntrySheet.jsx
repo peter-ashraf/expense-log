@@ -41,6 +41,20 @@ const MIC_ERRORS = {
   network: 'Voice input needs an internet connection.',
 };
 
+function useDesktopInput() {
+  const q = '(pointer: fine) and (hover: hover)';
+  const [on, setOn] = useState(() => typeof matchMedia === 'function' && matchMedia(q).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return undefined;
+    const m = matchMedia(q);
+    const h = () => setOn(m.matches);
+    h();
+    m.addEventListener?.('change', h);
+    return () => m.removeEventListener?.('change', h);
+  }, []);
+  return on;
+}
+
 export default function EntrySheet({
   open,
   onClose,
@@ -240,6 +254,24 @@ export default function EntrySheet({
     setExpr((prev) => (prev === '0' ? key : prev + key));
   };
 
+  // Desktop: real keyboard instead of the on-screen keypad.
+  const sanitizeExpr = (raw) => {
+    let v = String(raw).replace(/\*|x/gi, '×').replace(/\//g, '÷').replace(/[^0-9.+\-×÷]/g, '');
+    // collapse repeated operators (keep the last) and repeated dots within a number
+    v = v.replace(/[+\-×÷]{2,}/g, (m) => m.slice(-1));
+    v = v.split(/([+\-×÷])/).map((t) => (/^[0-9.]*$/.test(t) ? t.replace(/\.(?=.*\.)/g, '') : t)).join('');
+    return v === '' ? '0' : v.replace(/^0+(?=\d)/, '');
+  };
+
+  const handleAmountEnter = () => {
+    if (evaluatedAmount <= 0) return;
+    if (txType === 'expense' && (!category || !subCategory)) {
+      setMode('details');
+      return;
+    }
+    handleSave();
+  };
+
   const handleUseMyLocation = async () => {
     util.resetGeoDenied();
     toast('Finding your location…');
@@ -432,6 +464,49 @@ export default function EntrySheet({
     }
   };
 
+  const isDesktop = useDesktopInput();
+  const amountInputRef = useRef(null);
+  const keyStateRef = useRef({});
+  keyStateRef.current = { mode, handleSave, handleAmountEnter, onClose };
+
+  useEffect(() => {
+    if (open && isDesktop && mode === 'keypad') {
+      const t = setTimeout(() => amountInputRef.current?.focus(), 60);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [open, isDesktop, mode]);
+
+  useEffect(() => {
+    if (!open || !isDesktop) return undefined;
+    const onKey = (e) => {
+      const st = keyStateRef.current;
+      const el = document.activeElement;
+      const typing =
+        el && (el.tagName === 'TEXTAREA' || el.isContentEditable ||
+          (el.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit'].includes(el.type)));
+      if (e.key === 'Escape') {
+        if (typing && el !== amountInputRef.current && el.tagName !== 'INPUT') return;
+        e.preventDefault();
+        st.onClose();
+        return;
+      }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && st.mode === 'details') {
+        e.preventDefault();
+        st.handleSave();
+        return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Enter' && el && el.tagName === 'BUTTON') return;
+      if (e.key === 'Enter' && st.mode === 'details') {
+        e.preventDefault();
+        st.handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, isDesktop]);
+
   const headerTitle =
     mode === 'calendar'
       ? 'Select Date'
@@ -572,6 +647,35 @@ export default function EntrySheet({
                     })}
                   </SlidingHighlight>
 
+                  {isDesktop && (
+                    <div className="py-2 text-center">
+                      <input
+                        ref={amountInputRef}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        aria-label="Amount"
+                        value={expr === '0' ? '' : expr}
+                        placeholder="0"
+                        onChange={(e) => setExpr(sanitizeExpr(e.target.value))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAmountEnter();
+                          }
+                        }}
+                        className="w-full max-w-[280px] text-center bg-transparent outline-none font-display text-[42px] font-extrabold tabular-nums border-b-2"
+                        style={{
+                          color: txType === 'income' ? 'var(--positive)' : 'var(--text-primary)',
+                          borderColor: 'var(--border-strong)',
+                        }}
+                      />
+                      <div className="h-5 mt-1 text-[13px] font-medium tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {hasOperator ? `= ${evaluatedAmount} ${currency}` : `${currency} · type amount or math (900/3), Enter to save`}
+                      </div>
+                    </div>
+                  )}
+                  {!isDesktop && (
                   <div className="py-2 text-center">
                     <div className="h-5 text-[13px] font-medium tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {hasOperator ? expr : 'Enter amount or math (e.g. 900 ÷ 3)'}
@@ -591,7 +695,10 @@ export default function EntrySheet({
                     </div>
                   </div>
 
-                  {/* Tactile Calculator Keypad */}
+                  )}
+
+                  {/* Tactile Calculator Keypad (touch devices only) */}
+                  {!isDesktop && (
                   <div className="grid grid-cols-4 gap-2 pt-1">
                     {[
                       '7', '8', '9', '÷',
@@ -617,6 +724,7 @@ export default function EntrySheet({
                       );
                     })}
                   </div>
+                  )}
                 </div>
               )}
 

@@ -2814,7 +2814,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (flipKind) closeFlip(); else if (ui.menuOpen) closeMonthMenu(); else if ($('#layer').classList.contains('open')) closeSheet(); }
   const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.type !== 'date';
   if (ui.form && !typing && /^[0-9.]$/.test(e.key)) pressKey(e.key);
-  if (ui.form && !typing && e.key === 'Backspace') pressKey('del');
+  if (ui.form && !typing && (e.key === 'Backspace' || e.key === 'Delete')) pressKey('del');
+  // Desktop keyboard: Enter confirms the amount, then saves (Ctrl/Cmd+Enter also saves from a text field).
+  if (ui.form && e.key === 'Enter' && !e.isComposing && (!typing || e.ctrlKey || e.metaKey) && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) {
+    e.preventDefault();
+    if (ui.form.step === 'amt') { const b = $('[data-act="amt-ok"]'); if (b) b.click(); }
+    else if ($('#layer').classList.contains('open') && $('#saveBtn') && getComputedStyle($('#saveBtn')).display !== 'none') saveForm();
+  }
 });
 
 // ---------------------------------------------------------------- boot
