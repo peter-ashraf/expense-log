@@ -38,16 +38,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
   <h1>Set up your own sheet</h1>
   <p class="lead">Your own private copy of Credit Card Expenses: your data lives in <b>your</b> Google Sheet, nobody else can see it. About 10 minutes on a computer, once.</p>
 
-  <p class="note warn" style="color:var(--text)"><b>You'll need a computer (or tablet) once.</b> Steps 0–4 happen in Google Sheets and Apps Script, which don't work in the Google Sheets phone app. About 10 minutes. After that, everything is on your phone: installing the app, pasting the URL and key, the optional SMS Shortcut, and daily use. Replacing the key or the web address later also needs the computer.<br><b>Order:</b> first the sheet (steps 0–4, on a computer), then the app on your phone (step 5). The app is at <a href="https://cc-expenses.pages.dev/" target="_blank" rel="noopener">cc-expenses.pages.dev</a> — open it in Safari (iPhone) or Chrome (Android) and add it to your Home Screen; step 5 shows how.</p>
-
-  <section class="step">
-    <h2><span class="n">0</span>Allow automatic script updates</h2>
-    <ol>
-      <li>Open <a href="https://script.google.com/home/usersettings" target="_blank" rel="noopener"><b>script.google.com/home/usersettings</b></a>.</li>
-      <li>Switch <b>Google Apps Script API</b> to <b>On</b>.</li>
-    </ol>
-    <p class="note">This lets your sheet’s script update itself when the app gets new features, so you never paste code again.</p>
-  </section>
+  <p class="note warn" style="color:var(--text)"><b>You'll need a computer (or tablet) once.</b> Steps 1–4 happen in Google Sheets and Apps Script, which don't work in the Google Sheets phone app. About 10 minutes. After that, everything is on your phone: installing the app, pasting the URL and key, the optional SMS Shortcut, and daily use. Replacing the key or the web address later also needs the computer.<br><b>Order:</b> first the sheet (steps 1–4, on a computer), then the app on your phone (step 5). The app is at <a href="https://cc-expenses.pages.dev/" target="_blank" rel="noopener">cc-expenses.pages.dev</a> — open it in Safari (iPhone) or Chrome (Android) and add it to your Home Screen; step 5 shows how.</p>
 
   <section class="step">
     <h2><span class="n">1</span>Create a blank Google Sheet</h2>
@@ -68,12 +59,6 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
       <li>Click into the editor, select everything (<b>Ctrl+A</b> / <b>⌘A</b>), and paste (<b>Ctrl+V</b> / <b>⌘V</b>).</li>
       <li>Save (<b>Ctrl+S</b> / the disk icon).</li>
     </ol>
-    <p style="margin:14px 0 4px"><b>Then the settings file</b> (it holds the permissions for self-updating):</p>
-    <div class="row"><button class="btn" id="copyManifest">Copy the settings file</button><span id="mfState" class="sm muted"></span></div>
-    <ol>
-      <li>Click the <b>gear</b> (Project Settings) on the left and tick <b>Show “appsscript.json” manifest file in editor</b>.</li>
-      <li>Back in the <b>Editor</b> (the <code>&lt; &gt;</code> icon), open <code>appsscript.json</code>, select everything and paste. Save.</li>
-    </ol>
   </section>
 
   <section class="step">
@@ -81,7 +66,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     <ol>
       <li>In the toolbar, pick <code>setupNewSheet</code> from the function list, then press <b>Run</b>.</li>
       <li>Google asks for permission: <b>Review permissions</b> → pick your account → <b>Advanced</b> → <b>Go to … (unsafe)</b> → <b>Allow</b>.
-        <div class="sm muted">It says “unsafe” only because the script is yours and not reviewed by Google. It can only touch this one sheet, and its own code (to update itself).</div></li>
+        <div class="sm muted">It says “unsafe” only because the script is yours and not reviewed by Google. It can only touch this one sheet and load the latest published script from cc-expenses.pages.dev.</div></li>
       <li>The log says <i>Ready</i>. Your sheet now has <b>Categories</b>, <b>Summary</b>, <b>Accounts</b> and this month’s tab.</li>
     </ol>
     <p class="note">Optional: type your current balance into cell <b>A2</b> of the month tab. Categories can be changed later, in the sheet or from the app.</p>
@@ -196,12 +181,21 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
       <li><b>“Sync issue”</b>: the web app URL is wrong, or the deployment isn’t set to <b>Who has access: Anyone</b>. Check <b>Deploy → Manage deployments</b>, and that the URL ends in <code>/exec</code>.</li>
       <li><b>App shows old data</b>: tap the sync button at the top right (it says Synced or Syncing).</li>
       <li><b>Nothing logs from SMS</b>: open the automation and check <b>Message Contains</b> (just the 4 digits) and that it is set to <b>Run Immediately</b>. Then look at the <b>SMS Inbox</b> tab: if the text is there, open the app and sync; if not, the Shortcut didn’t run or has a wrong URL or key.</li>
+      <li><b>“Turn on the Apps Script API…” or sheet script won’t update</b>: Google blocks in-place code replacement on default Sheet Cloud projects even when that setting is On. Switch your sheet to the automatic loader once in <a href="#upgrade">Updates are automatic</a> below.</li>
     </ul>
   </section>
 
-  <section class="step">
+  <section class="step" id="upgrade">
     <h2><span class="n">✓</span>Updates are automatic</h2>
-    <p class="sm" style="margin:0">When the app needs a newer script, it asks your sheet to update itself (same address, your key and data untouched). You can see it in the app under <b>Settings → About → Google Sheet script</b>. If it ever says it can’t, the message there tells you what to switch on. To update the app itself, use <b>Settings → About → Update app now</b>.</p>
+    <p class="sm">Sheets set up with this guide run a tiny loader (<code>Loader.gs</code>) that fetches the newest published script automatically — <b>Settings → About → Google Sheet script</b> shows <b>Updates automatically</b>. To update the app itself, use <b>Settings → About → Update app now</b>.</p>
+    <p style="margin:12px 0 4px"><b>Already set up an older sheet and stuck on “Turn on the Apps Script API…”?</b></p>
+    <div class="row"><button class="btn ghost" id="copyLoader">Copy loader script (keeps your saved key)</button><span id="loaderState" class="sm muted"></span></div>
+    <ol>
+      <li>Open your Google Sheet on a computer → <b>Extensions → Apps Script</b>.</li>
+      <li>Select everything in the editor, paste the loader script above (leave <code>PASTE-YOUR-SECRET-KEY-HERE</code> as-is — your real key is already saved in <b>Script Properties</b>), and <b>Save</b>.</li>
+      <li>Top right: <b>Deploy → Manage deployments</b> (not New deployment, so your <code>/exec</code> URL stays the same) → click the <b>Edit (✏️)</b> icon → <b>Version: New version</b> → <b>Deploy</b>.</li>
+      <li>Tap <b>Synced</b> in the app once — <b>Google Sheet script</b> will switch to the latest version and <b>Updates automatically</b>.</li>
+    </ol>
   </section>
 </div>
 <div class="toast" id="toast"></div>
@@ -229,19 +223,20 @@ function setKey(k) { key = k; try { sessionStorage.setItem('setupKey', k); } cat
 $('newKey').onclick = () => { setKey(makeKey()); toast('New key made. Copy the script again'); };
 
 let code = '';
-fetch('apps-script/Api.gs', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
+fetch('apps-script/Loader.gs', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
   .then((t) => { code = t; $('codeState').textContent = ''; })
-  .catch(() => { $('codeState').innerHTML = 'Could not load the script. <a href="apps-script/Api.gs" target="_blank" rel="noopener">Open it here</a>, copy it, and put your key on the API_KEY line by hand.'; });
-let manifest = '';
-fetch('apps-script/appsscript.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => { manifest = t; })
-  .catch(() => { $('mfState').innerHTML = 'Could not load it. <a href="apps-script/appsscript.json" target="_blank" rel="noopener">Open it here</a> and copy it.'; });
-$('copyManifest').onclick = () => { if (!manifest) return toast('Still loading, try again in a second'); copy(manifest, 'Settings file'); $('mfState').innerHTML = '<span class="ok">Copied ✓</span>'; };
+  .catch(() => { $('codeState').innerHTML = 'Could not load the script. <a href="apps-script/Loader.gs" target="_blank" rel="noopener">Open it here</a>, copy it, and put your key on the API_KEY line by hand.'; });
 $('copyCode').onclick = () => {
   if (!code) return toast('Still loading, try again in a second');
   const withKey = code.replace("var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';", `var API_KEY = '${key}';`);
   if (withKey === code) return toast('Could not insert the key. Paste it on the API_KEY line by hand');
   copy(withKey, 'Script');
   $('codeState').innerHTML = '<span class="ok">Copied ✓</span>';
+};
+$('copyLoader').onclick = () => {
+  if (!code) return toast('Still loading, try again in a second');
+  copy(code, 'Loader script');
+  $('loaderState').innerHTML = '<span class="ok">Copied ✓</span>';
 };
 
 function link() {

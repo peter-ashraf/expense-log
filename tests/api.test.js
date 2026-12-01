@@ -377,7 +377,10 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   ok(fetchLog.join(' | ').includes('PUT https://script.googleapis.com/v1/projects/SCRIPT1/content') && fetchLog.some((x) => x === 'PUT https://script.googleapis.com/v1/projects/SCRIPT1/deployments/DEP123'), 'code replaced, new version made, the same deployment re-pointed');
   fakeApiError = 'Apps Script API has not been used in project 1 before or it is disabled.';
   r = call('selfUpdate', { url: appUrl });
-  ok(r.ok === false && /usersettings/.test(r.error), 'API switched off: a clear message');
+  ok(r.ok === false && /Loader\.gs/.test(r.error), 'default GCP project blocked: directs user to Loader.gs');
+  fakeApiError = 'User has not enabled the Apps Script API';
+  r = call('selfUpdate', { url: appUrl });
+  ok(r.ok === false && /usersettings/.test(r.error), 'API switched off: a clear usersettings message');
   fakeApiError = '';
   fakeRemote = '<html>not found</html>';
   r = call('selfUpdate', { url: appUrl });
@@ -387,6 +390,46 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   const api3 = new Function(...Object.keys(g), raw + ';return {doPost}')(...Object.values(g));
   const c3 = (key) => JSON.parse(api3.doPost({ postData: { contents: JSON.stringify({ key, action: 'pull' }) } }).s);
   ok(c3('test-key').ok === true && c3('nope').error === 'Unauthorized', 'after an update the code has no key in it, and the saved key still works');
+
+  // Loader.gs: new setup with custom key + upgrade preserving existing Script Properties key
+  const loaderRaw = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Loader.gs'), 'utf8');
+  const prevRemote = fakeRemote;
+  fakeRemote = raw;
+  const makeCache = () => { const c = new Map(); return { getScriptCache: () => ({ get: (k) => (c.has(k) ? c.get(k) : null), put: (k, v) => c.set(k, v) }) }; };
+  const ss3 = Object.assign(Object.create(Object.getPrototypeOf(ss)), ss, { sheets: [], active: null, deleteSheet(sh) { this.sheets.splice(this.sheets.indexOf(sh), 1); } });
+  ss3.insertSheet('Sheet1');
+  const propsMap = new Map();
+  const loaderGlobals = {
+    ...g,
+    SpreadsheetApp: { ...g.SpreadsheetApp, getActive: () => ss3 },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (propsMap.has(k) ? propsMap.get(k) : null), setProperty: (k, v) => propsMap.set(k, v) }) },
+    CacheService: makeCache(),
+  };
+  const savedGlobals = {};
+  for (const k of Object.keys(loaderGlobals)) {
+    savedGlobals[k] = Object.prototype.hasOwnProperty.call(globalThis, k) ? globalThis[k] : undefined;
+    globalThis[k] = loaderGlobals[k];
+  }
+  try {
+    const loaderNewSrc = loaderRaw.replace("var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';", "var API_KEY = 'loader-key-1';");
+    const lNew = new Function(loaderNewSrc + ';return {doPost, setupNewSheet, setupAfterImport}')();
+    const lMsg = lNew.setupNewSheet();
+    const lSnap1 = JSON.parse(lNew.doPost({ postData: { contents: JSON.stringify({ key: 'loader-key-1', action: 'pull' }) } }).s);
+    ok(/^Ready/.test(lMsg) && propsMap.get('API_KEY') === 'loader-key-1', 'Loader.gs runs setupNewSheet and persists API_KEY');
+    ok(lSnap1.ok === true && lSnap1.loader === true && lSnap1.scriptVersion === ver, 'Loader.gs pull reports loader: true and latest scriptVersion');
+
+    const lUpgrade = new Function(loaderRaw + ';return {doPost, setupNewSheet, setupAfterImport}')();
+    const lSnap2 = JSON.parse(lUpgrade.doPost({ postData: { contents: JSON.stringify({ key: 'loader-key-1', action: 'pull' }) } }).s);
+    const lBad = JSON.parse(lUpgrade.doPost({ postData: { contents: JSON.stringify({ key: 'wrong-key', action: 'pull' }) } }).s);
+    ok(lSnap2.ok === true && lSnap2.loader === true && lSnap2.scriptVersion === ver && propsMap.get('API_KEY') === 'loader-key-1', 'Loader.gs upgrade keeps existing Script Properties API_KEY');
+    ok(lBad.error === 'Unauthorized', 'Loader.gs upgrade still rejects wrong keys');
+  } finally {
+    fakeRemote = prevRemote;
+    for (const k of Object.keys(loaderGlobals)) {
+      if (savedGlobals[k] === undefined) delete globalThis[k];
+      else globalThis[k] = savedGlobals[k];
+    }
+  }
 }
 
 // ---- view-only links

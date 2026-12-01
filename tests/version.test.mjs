@@ -2,6 +2,8 @@
 import fs from 'fs';
 const app = fs.readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
 const gs = fs.readFileSync(new URL('../apps-script/Api.gs', import.meta.url), 'utf8');
+const loader = fs.readFileSync(new URL('../apps-script/Loader.gs', import.meta.url), 'utf8');
+const setup = fs.readFileSync(new URL('../setup.html', import.meta.url), 'utf8');
 const a = +/const SCRIPT_LATEST = (\d+);/.exec(app)[1];
 const g = +/var SCRIPT_VERSION = (\d+);/.exec(gs)[1];
 const mf = JSON.parse(fs.readFileSync(new URL('../apps-script/appsscript.json', import.meta.url), 'utf8'));
@@ -10,5 +12,9 @@ const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } else consol
 ok(a === g, `app expects script v${a}, Api.gs is v${g}`);
 ok(/var UPDATE_URL = 'https:\/\/cc-expenses\.pages\.dev\/apps-script\/Api\.gs';/.test(gs), 'updates come from the public Cloudflare address');
 ok(['script.projects', 'script.deployments', 'script.external_request'].every((x) => mf.oauthScopes.some((s) => s.endsWith(x))), 'appsscript.json has the self-update permissions');
+ok(/@OnlyCurrentDoc/.test(loader) && /var CORE_URL = 'https:\/\/cc-expenses\.pages\.dev\/apps-script\/Api\.gs';/.test(loader), 'Loader.gs declares @OnlyCurrentDoc and points CORE_URL at Cloudflare');
+ok(/function setupNewSheet\(\)/.test(loader) && /function setupAfterImport\(\)/.test(loader), 'Loader.gs exposes setupNewSheet and setupAfterImport');
+ok(setup.includes("fetch('apps-script/Loader.gs'") && !setup.includes("fetch('apps-script/Api.gs'"), 'setup.html fetches Loader.gs instead of static Api.gs');
+ok(setup.includes('id="upgrade"') && setup.includes('id="copyLoader"'), 'setup.html includes #upgrade section and #copyLoader button');
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
