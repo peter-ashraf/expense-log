@@ -12,6 +12,7 @@ import {
   scopedMonth,
   store,
   subStateOf,
+  syncNow,
   toStoreRating,
   useExpenseStore,
   util,
@@ -602,7 +603,7 @@ export default function App() {
                 months={monthsList}
                 syncStatus={state.status}
                 pendingCount={state.queue?.length || 0}
-                onSync={() => store.sync()}
+                onSync={() => syncNow()}
                 isViewer={isViewer}
                 currency={currency}
                 privacyBlur={privacyBlur}
@@ -753,7 +754,7 @@ export default function App() {
                   onTogglePrivacy={() => store.saveSettings({ hideBalance: !privacyBlur })}
                   isDemo={isDemo}
                   isViewer={isViewer}
-                  onSyncNow={() => store.sync()}
+                  onSyncNow={() => syncNow()}
                   onRateSubscription={handleRateSub}
                   onLogSubPaid={handleLogSubPaid}
                   onSkipSubMonth={handleSkipSubMonth}
