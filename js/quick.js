@@ -295,6 +295,55 @@ function parseSms(chunk, ctx, h) {
   return row;
 }
 
+// ------------------------------------------------------------------ CIB installment approval (not a new expense)
+// "لقد تم تقسيط مبلغ 15199.00 جم من ZANUSSI - OBOUR على بطاقتكم الائتمانية المنتهية بـ 4029 بقسط شهري 1266.58 جم على 12
+//  شهر / أشهر على أن يتم سداد أول قسط يوم 15/01/2027." It arrives after the purchase SMS was logged: the app turns that
+// entry into an installment plan (see matchInstallmentEntries in installments.js) instead of logging anything new.
+// Returns { principal, merchant, last4, monthly, months, firstDate, currency } or null.
+const NUM = '([\\d,]+(?:\\.\\d{1,2})?)';
+function softAr(s) {   // like norm() but keeps the case of the shop name
+  return String(s || '')
+    .replace(/[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/٫/g, '.').replace(/٬/g, ',')
+    .replace(/\s+/g, ' ').trim();
+}
+const INST_AR = [
+  new RegExp('تقسيط\\s+(?:مبلغ\\s*)?(?:' + CUR + '\\s*)?' + NUM + '\\s*(' + CUR + ')?\\s*(?:من|لدي|في|فى)\\s+(.+?)\\s+(?:علي|عن)\\s+بطاق', 'i'),
+];
+const INST_EN = [
+  new RegExp('(?:amount|purchase)\\s+(?:of\\s+)?(?:' + CUR + '\\s*)?' + NUM + '\\s*(' + CUR + ')?\\s*(?:from|at)\\s+(.+?)\\s+(?:on|using)\\s+(?:your\\s+)?(?:credit\\s+)?card', 'i'),
+  new RegExp('(?:' + CUR + '\\s*)?' + NUM + '\\s*(' + CUR + ')?\\s*(?:from|at)\\s+(.+?)\\s+(?:has been|was|is)\\s+(?:converted|transferred|split)', 'i'),
+];
+const toNum = (x) => Number(String(x || '').replace(/,/g, ''));
+export function parseInstallmentSms(text, today) {
+  const t = softAr(text);
+  const ar = /تقسيط/.test(t);
+  if (!ar && !/\b(?:install?ments?|instal?ment\s+plan|easy\s+payment)\b/i.test(t)) return null;
+  let m = null;
+  for (const re of ar ? INST_AR : INST_EN) { m = re.exec(t); if (m) break; }
+  if (!m) return null;
+  const principal = toNum(m[1]);
+  const tc = t.replace(new RegExp(CUR, 'gi'), ' CUR ');
+  const mm = ar ? /بقسط\s+(?:شهري\s*)?(?:بقيمه\s*)?(?:CUR\s*)?([\d,]+(?:\.\d{1,2})?)/.exec(tc)
+    : /(?:monthly\s+install?ment|install?ment\s+of|monthly\s+amount)\s*(?:of\s*)?(?:CUR\s*)?([\d,]+(?:\.\d{1,2})?)/i.exec(tc);
+  const monthly = toNum((mm || [])[1]);
+  const mo = ar ? /(?:علي|لمده|مده)\s+(\d{1,3})\s*(?:شهر|اشهر|شهور)/.exec(t) : /(?:for|over|in)\s+(\d{1,3})\s*(?:monthly\s+install?ments|months?)/i.exec(t);
+  const months = Math.round(toNum((mo || [])[1]));
+  const last4 = ((ar ? /المنتهي(?:ه)?\s*(?:ب|بـ|برقم)?\s*(\d{4})/.exec(t) : /ending\s+(?:with|in)?\s*\**(\d{4})/i.exec(t)) || /(?:\*|#|x)\s*(\d{4})\b/i.exec(t) || [])[1] || '';
+  const dm = (ar ? /اول\s+قسط\s+(?:في\s+|يوم\s+|بتاريخ\s+)*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/.exec(t)
+    : /first\s+install?ment\s+(?:\w+\s+){0,4}?(?:on|date)?\s*:?\s*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/i.exec(t)) || [];
+  const firstDate = dm[1] ? parseDate(dm[1], today || '2000-01-01') : '';
+  if (!(principal > 0) || !(months >= 2)) return null;
+  return {
+    principal, merchant: m[3].replace(/\s+/g, ' ').trim(), last4, monthly: monthly > 0 ? monthly : 0, months,
+    firstDate: firstDate || '', currency: currencyOf(m[0], m[2]),
+  };
+}
+
 // ------------------------------------------------------------------ spoken / typed text: tokens, number words, several purchases in one sentence
 // A token keeps the person's own spelling (raw, used for the note) next to a normalised form (n, used to recognise things).
 const mkTok = (raw) => ({ raw, n: norm(raw) });
@@ -639,6 +688,12 @@ export function parseMessages(text, ctx) {
   const h = buildHistory(ctx.history);
   const rows = [];
   for (const chunk of splitChunks(text)) {
+    const ins = parseInstallmentSms(chunk, ctx.today);
+    if (ins) {
+      rows.push({ source: 'sms', raw: chunk.trim(), type: 'Installment', amount: ins.principal, currency: ins.currency, date: ctx.today, time: '',
+        description: ins.merchant, seller: ins.merchant, account: '', installment: ins, confidence: 'high', why: 'installment approval' });
+      continue;
+    }
     const sms = parseSms(chunk, ctx, h);
     if (sms) { rows.push(sms); continue; }
     // not a bank message: every non-empty line is its own entry
@@ -654,6 +709,7 @@ export function parseMessages(text, ctx) {
     seen.set(k, (seen.get(k) || 0) + 1);
   }
   for (const r of rows) {
+    if (r.installment) { r.dup = false; r.ready = false; continue; }   // never logged as an entry: it converts one
     const k = [r.date, Number(r.amount).toFixed(2), r.type].join('|');
     r.dup = (seen.get(k) || 0) > 0;
     if (r.dup) seen.set(k, seen.get(k) - 1);   // two identical SMS only match two existing entries

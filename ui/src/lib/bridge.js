@@ -5,7 +5,7 @@ import * as vault from '../../../js/vault.js';
 import { promptUnlock } from '../../../js/vaultui.js';
 import * as lk from '../../../js/lockui.js';
 import { hardReload } from '../../../js/refresh.js';
-import { parseMessages, suggestNote, FUEL_BIG_FILL } from '../../../js/quick.js';
+import { parseMessages, suggestNote, FUEL_BIG_FILL, parseInstallmentSms } from '../../../js/quick.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from '../../../js/insights.js';
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
@@ -19,7 +19,7 @@ export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : u
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
-export { inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
+export { parseInstallmentSms, inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -321,7 +321,20 @@ export function mapPlanUi(p, v) {
 let runtimeStarted = false;
 let storeHydrated = false;
 const hydrationSubs = new Set();
-export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) {
+// A bank "installment approved" SMS: the matching logged card expense(s) for it (see inst.matchInstallmentEntries).
+export function installmentCandidates(info, smsDate = util.todayStr()) {
+  const v = store.view();
+  const entries = v.months.flatMap((k) => v.by[k].entries);
+  return inst.matchInstallmentEntries(info, entries, v.accounts, v.plans, smsDate);
+}
+// Converts `entry` into the plan the SMS describes. Returns the plan id (undo: store.deleteInstallment(id)).
+export function convertFromInstallmentSms(info, entry) {
+  const v = store.view();
+  const acc = v.accounts.find((a) => a.name.toLowerCase() === String(entry.account || '').toLowerCase());
+  return store.saveInstallment(inst.planFromInstallmentSms(info, entry, acc ? acc.closingDay || 0 : 0));
+}
+
+export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInstallmentConverted } = {}) {
   if (runtimeStarted) return () => {};
   runtimeStarted = true;
 
@@ -395,7 +408,10 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
         account: r.account || defAcc,
         location: r.location || msgLoc || '',
       });
+      const instMsgs = [];
       for (const m of list) {
+        const info = parseInstallmentSms(m.text, ctx.today);
+        if (info) { instMsgs.push({ m, info }); continue; }   // converts a logged entry; handled after this batch is logged
         const rows = parseMessages(m.text, ctx).filter((r) => r.source === 'sms');
         if (m.location) rows.forEach((r) => { r.location = m.location; });
         if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) {
@@ -420,6 +436,25 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect } = {}) 
               : `${logged.length} bank SMS logged`,
             'success'
           );
+        }
+        // installment approvals: exactly one matching card expense converts at once (toast with Undo); several go to
+        // the quick-add sheet to pick from; none stays in the inbox for 3 days (the purchase SMS may still be on its
+        // way), then goes to the sheet too, where it can be logged and converted in one go
+        for (const { m, info } of instMsgs) {
+          const got = String(m.received || '').slice(0, 10);
+          const smsDate = /^\d{4}-\d{2}-\d{2}$/.test(got) ? got : ctx.today;
+          const cands = installmentCandidates(info, smsDate);
+          if (cands.length === 1) {
+            try {
+              const id = convertFromInstallmentSms(info, cands[0]);
+              done.push(m.id);
+              util.haptic(14);
+              if (onInstallmentConverted) onInstallmentConverted({ id, info, entry: cands[0] });
+              else onToast?.(`Converted ${info.merchant} to ${info.months} installments`, 'success');
+            } catch { review.push(m); done.push(m.id); }
+          } else if (cands.length > 1 || (Date.now() - Date.parse(m.received || 0) > 3 * 86400000)) {
+            review.push(m); done.push(m.id);
+          }
         }
         smsRemember(done);
         store.smsDone(done).catch(() => {});

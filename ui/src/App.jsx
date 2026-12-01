@@ -176,6 +176,17 @@ export default function App() {
         setSheetOpen(true);
       },
       onOpenUrlConnect: ({ url, key }) => setUrlPrefill({ url, key }),
+      onInstallmentConverted: ({ id, info }) => {
+        toast.success(`Converted ${info.merchant} to ${info.months} × ${Number(info.monthly || info.principal / info.months).toFixed(2)}`, {
+          duration: 8000,
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              try { store.deleteInstallment(id); toast('Installment plan removed'); } catch (e) { toast.error(e.message || 'Could not undo'); }
+            },
+          },
+        });
+      },
     });
     return cleanup;
   }, []);

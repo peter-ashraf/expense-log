@@ -21,6 +21,8 @@ import { formatAmt, formatEGP, safeEvalMath } from '../lib/helpers';
 import {
   FUEL_BIG_FILL,
   holdMic,
+  installmentCandidates,
+  convertFromInstallmentSms,
   parseMessages,
   scheduleMicRelease,
   store,
@@ -1264,6 +1266,19 @@ export default function EntrySheet({
                       </div>
                     ) : (
                       parsedQuickItems.map((item, idx) => {
+                        if (item.installment) {
+                          return (
+                            <InstallmentSmsCard
+                              key={`${item.raw}-${idx}`}
+                              info={item.installment}
+                              today={today}
+                              accounts={accounts}
+                              categories={categories}
+                              currency={currency}
+                              onDone={() => setQuickText((t) => t.replace(item.raw, '').trim())}
+                            />
+                          );
+                        }
                         const checked = selectedQuickIdx.includes(idx);
                         const can = canQuickAddRow(item);
                         return (
@@ -1456,5 +1471,63 @@ export default function EntrySheet({
         </div>
       )}
     </AnimatePresence>
+  );
+}
+
+// A bank "installment approved" SMS in Quick Add: it is never logged as an entry. Pick the logged card expense it
+// converts (or log the purchase and convert it in one go when it was never logged).
+function InstallmentSmsCard({ info, today, accounts, categories, currency, onDone }) {
+  const cands = installmentCandidates(info, today);
+  const undoToast = (id) =>
+    toast.success(`Converted ${info.merchant} to ${info.months} installments`, {
+      duration: 8000,
+      action: { label: 'Undo', onClick: () => { try { store.deleteInstallment(id); } catch { /* gone */ } } },
+    });
+  const convert = (entry) => {
+    try { undoToast(convertFromInstallmentSms(info, entry)); onDone(); } catch (e) { toast.error(e.message || 'Could not convert'); }
+  };
+  const logAndConvert = () => {
+    const live = (accounts || []).filter((a) => !a.archived);
+    const acc = live.find((a) => info.last4 && String(a.name).includes(info.last4)) || live.find((a) => a.type === 'card') || live[0];
+    const [y, m, d] = today.split('-');
+    const guess = parseMessages(`Purchase of EGP ${info.principal} at ${info.merchant} on ${d}/${m}/${y}`, { today, categories, accounts, history: [] })[0] || {};
+    const cat = guess.category || categories.order[0] || '';
+    const sub = guess.sub || (categories.map[cat] || [])[0] || '';
+    try {
+      const data = { date: today, description: info.merchant, seller: info.merchant, amount: info.principal, type: 'Expense', category: cat, sub, account: acc ? acc.name : '' };
+      const id = store.addEntry(data);
+      convert({ id, ...data });
+    } catch (e) { toast.error(e.message || 'Could not log it'); }
+  };
+  return (
+    <div className="p-2.5 rounded-2xl border space-y-2" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}>
+      <div className="flex items-center gap-2.5">
+        <Layers size={16} />
+        <div className="flex-1 min-w-0">
+          <div className="text-[13px] font-bold truncate">Installments · {info.merchant}</div>
+          <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+            {info.months} × {formatAmt(info.monthly || info.principal / info.months)}
+            {info.firstDate ? ` from ${info.firstDate}` : ''}{info.last4 ? ` · card ${info.last4}` : ''}
+          </div>
+        </div>
+        <div className="text-[14px] font-extrabold tabular-nums shrink-0">{formatAmt(info.principal)} {info.currency || currency}</div>
+      </div>
+      <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+        {cands.length ? 'Not a new expense. Pick the purchase it converts:' : 'No matching card purchase in the last 30 days.'}
+      </div>
+      {cands.map((e) => (
+        <button key={e.id} type="button" onClick={() => convert(e)}
+          className="w-full p-2 rounded-xl border text-left text-[12px] flex justify-between gap-2"
+          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}>
+          <span className="truncate">{e.date} · {e.seller || e.description} · {e.account}</span>
+          <span className="font-bold shrink-0">Convert</span>
+        </button>
+      ))}
+      <button type="button" onClick={logAndConvert}
+        className="w-full p-2 rounded-xl text-[12px] font-bold"
+        style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-primary)' }}>
+        Log the purchase and convert it
+      </button>
+    </div>
   );
 }

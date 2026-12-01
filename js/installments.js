@@ -94,11 +94,13 @@ export function planMath(p) {
   const schedule = [];
   let bal = P;
   if (override > 0) {
-    if (r2(override * n) < P) return { ok: false, error: 'The monthly amount × months is less than the purchase.' };
+    // a bank rounds its monthly amount, so it may fall short by up to a cent a month: the last one takes the rest
+    if (r2(override * n) < r2(P - n * 0.01)) return { ok: false, error: 'The monthly amount × months is less than the purchase.' };
     for (let k = 1; k <= n; k++) {
       const pr = prinOf(k);
       bal = r2(bal - pr);
-      schedule.push({ n: k, amount: override, principal: pr, interest: r2(override - pr), balance: bal });
+      const amt = k === n ? Math.max(override, pr) : override;
+      schedule.push({ n: k, amount: amt, principal: pr, interest: r2(amt - pr), balance: bal });
     }
   } else if (type === 'annual' && rate > 0) {
     const i = rate / 1200;
@@ -258,4 +260,48 @@ export function monthTotals(entries, plans) {
     outflow += a - principalOfEntry(e, byId);
   }
   return { spent: r2(spent), income: r2(income), outflow: r2(outflow) };
+}
+
+// ---- a bank's "installment approved" SMS (parseInstallmentSms in quick.js) arrives after the purchase was logged.
+// Which logged card expense does it convert? Same amount (±0.01), a card account (the one whose name carries the last 4
+// digits when any does), dated in the 30 days up to the SMS, not already converted; a seller / note matching the shop
+// narrows several candidates down. Returns the candidates, best first.
+const words = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+export function merchantMatches(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length) return false;
+  const ja = x.join(' '), jb = y.join(' ');
+  return ja.includes(jb) || jb.includes(ja) || x.some((w) => y.some((v) => w === v || (w.length >= 4 && v.length >= 4 && (w.startsWith(v) || v.startsWith(w)))));
+}
+const dayNum = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') / 86400000;
+export function matchInstallmentEntries(info, entries, accounts, plans, smsDate) {
+  const live = (accounts || []).filter((a) => !a.archived);
+  const cards = live.filter((a) => a.type === 'card');
+  const byDigits = info.last4 ? live.filter((a) => String(a.name || '').includes(info.last4) || String(a.last4 || '') === info.last4) : [];
+  const allowed = new Set((byDigits.length ? byDigits : cards).map((a) => String(a.name).toLowerCase()));
+  const used = new Set((plans || []).map((p) => String(p.entryId || '')).filter(Boolean));
+  const end = dayNum(smsDate);
+  const cands = (entries || []).filter((e) => {
+    if (!e || e.type !== 'Expense' || used.has(String(e.id)) || e.instPlan || planOfEntryId(e.id)) return false;
+    if (Math.abs((Number(e.amount) || 0) - info.principal) > 0.011) return false;
+    if (allowed.size && !allowed.has(String(e.account || '').toLowerCase())) return false;
+    const gap = end - dayNum(e.date);
+    return gap >= -1 && gap <= 30;
+  });
+  const named = cands.filter((e) => merchantMatches(info.merchant, e.seller) || merchantMatches(info.merchant, e.description));
+  const pool = named.length ? named : cands;
+  return pool.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+// The plan an installment SMS describes, converting `entry`. The first installment date picks the statement cycle the
+// plan starts in (the card's closing day when it has one) and its day of the month is the payment day.
+export function planFromInstallmentSms(info, entry, closingDay) {
+  const first = info.firstDate || '';
+  const start = first ? cycleKeyOf(first, closingDay) : addMonths(String(entry.date).slice(0, 7), 1);
+  return {
+    entryId: String(entry.id), label: info.merchant || entry.seller || entry.description || 'Installment plan', account: entry.account,
+    principal: info.principal, months: info.months, monthly: info.monthly || 0, start,
+    payDay: first ? Number(first.slice(8, 10)) : 0,
+  };
 }
