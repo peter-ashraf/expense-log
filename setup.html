@@ -117,6 +117,17 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     <p class="note warn">Keep the key private. Anyone with both the address and the key can read and change your sheet. If it leaks, see “Lost a key or a link?” below to replace it.</p>
   </section>
 
+  <section class="step" id="how-key-works">
+    <h2><span class="n">i</span>How the URL and key work</h2>
+    <ul>
+      <li><b>The web app URL</b> is the address of your sheet’s script. <b>The access key</b> is a password this page made for you. It was written into the script in step 2, so the script holds the original (think of it as the lock).</li>
+      <li>The app and the Shortcut each keep a copy of the key and send it with every request. The script lets a request in only if the copy matches. Pasting the key into the app never changes the script.</li>
+      <li>Day to day you only paste it into the app (and the Shortcut, if you use it). Nobody else needs it. View-only family links use their own tokens, never the key.</li>
+      <li>If the key leaks: change it in the script first (the lock), then paste the new one into the app and the Shortcut (the copies). Steps are in <a href="#revoke">Lost a key or a link? Revoke it</a>.</li>
+      <li><b>“Unauthorized”</b> means the app’s or Shortcut’s copy doesn’t match the script. <b>“Sync issue”</b> or can’t reach it means the URL is wrong, or the deployment’s access isn’t set to “Anyone”. More in <a href="#trouble">Something not working?</a></li>
+    </ul>
+  </section>
+
   <section class="step">
     <h2><span class="n">?</span>Where do I find my URL and key again?</h2>
     <p class="sm muted" style="margin-top:0">Lost them, or setting up a second phone? Both are easy to get back.</p>
@@ -144,7 +155,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     <p class="sm" style="margin:0"><a href="/shortcuts"><b>Set up bank SMS automation →</b></a> It needs your web app URL and access key from above.</p>
   </section>
 
-  <section class="step">
+  <section class="step" id="revoke">
     <h2><span class="n">⟳</span>Lost a key or a link? Revoke it</h2>
     <p class="note">Day to day the key is only pasted into the app (and the Shortcut). Replacing it in the script is only needed if it leaked.</p>
     <p style="margin:6px 0 4px"><b>Replace the access key</b> (the old one stops working at once)</p>
@@ -176,7 +187,7 @@ input { width:100%; height:48px; padding:0 14px; border-radius:14px; border:1px 
     </ol>
   </section>
 
-  <section class="step">
+  <section class="step" id="trouble">
     <h2><span class="n">!</span>Something not working?</h2>
     <ul>
       <li><b>“Unauthorized”</b>: the access key in the app (or Shortcut) doesn’t match. Copy it again from <b>Script Properties → API_KEY</b>.</li>
