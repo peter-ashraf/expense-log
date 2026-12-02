@@ -390,8 +390,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   if (!account || account.type === 'cash') return null;
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
-  const { statement: s, balance, held, available: avail } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
-  const toPay = Math.max(0, s.prevDue);
+  const { statement: s, balance, held, available: avail, due, overdue } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
+  const toPay = due;
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
@@ -409,7 +409,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             {util.dateLong(s.from)} – {util.dateLong(s.to)}{account.closingDay ? ` · closes on the ${ordinal(account.closingDay)}` : ' · calendar month'}
           </div>
         </div>
-        <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" data-testid="to-pay" style={{ color: s.overdue ? 'var(--negative)' : 'var(--text-primary)' }}>
+        <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" data-testid="to-pay" style={{ color: overdue ? 'var(--negative)' : 'var(--text-primary)' }}>
           <Priv on={privacyBlur}>{formatAmt(toPay)}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{currency}</span>
         </div>
       </div>
@@ -418,8 +418,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
           <span style={{ color: 'var(--text-secondary)' }}>
             Last statement (closed {util.dateLong(s.prevTo)}) <Priv on={privacyBlur}>{formatAmt(s.prevCharges - s.prevRefunds)}</Priv>, paid <Priv on={privacyBlur}>{formatAmt(s.prevPaid)}</Priv>, due {util.dateLong(s.dueDate)}
           </span>
-          <span className="tabular-nums font-semibold whitespace-nowrap" style={{ color: s.prevDue > 0 ? (s.overdue ? 'var(--negative)' : 'var(--text-primary)') : 'var(--positive)' }}>
-            {s.prevDue > 0 ? <Priv on={privacyBlur}>{formatAmt(s.prevDue)}</Priv> : 'settled'}
+          <span className="tabular-nums font-semibold whitespace-nowrap" style={{ color: due > 0 ? (overdue ? 'var(--negative)' : 'var(--text-primary)') : 'var(--positive)' }}>
+            {due > 0 ? <Priv on={privacyBlur}>{formatAmt(due)}</Priv> : 'settled'}
           </span>
         </div>
       )}

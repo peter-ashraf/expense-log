@@ -315,7 +315,9 @@ export function cardCredit(account, entries, plans, today) {
   const statement = statementFor(account.name, cd, entries, plans, today, account && account.dueDays);
   const balance = cardBalance(account, entries, plans, today).balance;
   const held = unpaidPrincipal(account.name, plans, statement.key);
-  return { statement, balance, held, available: availableCredit(account.creditLimit, balance, held) };
+  // the bank owes nothing on a statement while the running balance is ≤ 0: due = min(prevDue, max(0, balance))
+  const due = r2(Math.min(statement.prevDue, Math.max(0, balance)));
+  return { statement, balance, held, due, overdue: due > 0 && statement.overdue, available: availableCredit(account.creditLimit, balance, held) };
 }
 
 // ---- running balance vs. budget. A converted purchase is money that left the card in its month, so the running

@@ -135,6 +135,16 @@ export default function HomeView({
       budgetPct = lim > 0 ? Math.min(100, Math.round((monthSpent / lim) * 100)) : 0;
     }
   } else {
+    // All accounts: when a card has a credit limit, "Available balance" is what is really available now: each card's
+    // available credit + each cash wallet's on-hand balance (other accounts have no available figure to add)
+    const live = accounts.filter((a) => !a.archived);
+    const credited = live.filter((a) => a.type !== 'cash' && Number(a.creditLimit) > 0 && a.creditAvail != null);
+    if (isCurrentMonth && credited.length) {
+      const cardSum = credited.reduce((n, a) => n + Number(a.creditAvail), 0);
+      const cashSum = live.filter((a) => a.type === 'cash' && Number(a.limit) > 0).reduce((n, a) => n + Number(a.balance || 0), 0);
+      heroAmount = Math.round((cardSum + cashSum) * 100) / 100;
+      heroSub = `Card credit ${formatAmt(cardSum)} + cash ${formatAmt(cashSum)} ${currency}`;
+    }
     const funds = effectiveBudget > 0 ? effectiveBudget : monthStart + monthIncome;
     budgetPct = funds > 0 ? Math.min(100, Math.round((monthSpent / funds) * 100)) : 0;
   }
