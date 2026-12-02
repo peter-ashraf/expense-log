@@ -27,7 +27,7 @@ export default function SwipeableTxRow({
   isViewer = false,
 }) {
   const x = useMotionValue(0);
-  const [openSide, setOpenSide] = useState(null);   // 'left' (Copy/Delete) | 'right' (Installments) | null
+  const [openSide, setOpenSide] = useState(null);   // 'left' (Duplicate/Delete) | 'right' (Installments) | null
   const isOpen = openSide !== null;
   const draggingRef = useRef(false);
   const startStateRef = useRef('closed');
@@ -156,7 +156,7 @@ export default function SwipeableTxRow({
             type="button"
             tabIndex={isOpen ? 0 : -1}
             aria-hidden={isOpen ? undefined : true}
-            aria-label={`Copy ${tx.title} to today`}
+            aria-label={`Duplicate ${tx.title} to today`}
             onClick={() => {
               closeRow();
               onCopy?.(tx);
@@ -164,7 +164,7 @@ export default function SwipeableTxRow({
             className="h-[calc(100%-8px)] w-[58px] rounded-xl bg-indigo-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
           >
             <Copy size={14} />
-            <span>Copy</span>
+            <span>Duplicate</span>
           </button>
           <button
             type="button"

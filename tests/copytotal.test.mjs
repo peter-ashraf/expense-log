@@ -1,0 +1,16 @@
+import { plainTotal, formatTotal, copyText } from '../ui/src/lib/copyTotal.js';
+let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } else console.log('ok  :', m); };
+ok(plainTotal(1234.56) === '1234.56', 'plain: no thousands separator');
+ok(plainTotal(-1234.5) === '-1234.5', 'plain: keeps the minus of a net spend');
+ok(plainTotal(1000) === '1000', 'plain: whole number');
+ok(plainTotal(0.1 + 0.2) === '0.3', 'plain: rounds float noise to 2 decimals');
+ok(plainTotal(-0.001) === '0', 'plain: no "-0"');
+ok(formatTotal(1234.56, 'EGP') === '1,234.56 EGP', 'formatted: grouping and currency');
+ok(formatTotal(-5, 'EGP') === '-5 EGP', 'formatted: negative');
+globalThis.navigator = { clipboard: { writeText: async (t) => { globalThis.__c = t; } } };
+ok((await copyText('12.5')) === true && globalThis.__c === '12.5', 'copyText uses the clipboard API');
+globalThis.navigator = { clipboard: { writeText: async () => { throw new Error('denied'); } } };
+ok((await copyText('1')) === false, 'copyText reports failure when both routes fail');
+console.log(fails ? `\n${fails} FAILED` : '\nall passed');
+process.exit(fails ? 1 : 0);
