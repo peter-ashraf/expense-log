@@ -163,6 +163,33 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                         />
                         <span className="set-unit">days</span>
                       </FieldRow>
+                      <details open={!!sheet.anchor}>
+                        <summary className="px-4 py-2 text-[12px] cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                          Advanced: match the bank's outstanding (optional)
+                        </summary>
+                      <FieldRow label="Bank outstanding" sub="From your bank app; negative = in credit" htmlFor="acc-anchor">
+                        <input
+                          id="acc-anchor"
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="e.g. -980.01"
+                          value={sheet.anchor || ''}
+                          onChange={(e) => set({ anchor: e.target.value, anchorDate: sheet.anchorDate || new Date().toLocaleDateString('en-CA') })}
+                          className="set-input"
+                          style={{ width: 110 }}
+                        />
+                      </FieldRow>
+                      <FieldRow label="as of" sub="Entries after this date are added to it" htmlFor="acc-anchor-date">
+                        <input
+                          id="acc-anchor-date"
+                          type="date"
+                          value={sheet.anchorDate || ''}
+                          onChange={(e) => set({ anchorDate: e.target.value })}
+                          className="set-input"
+                          style={{ width: 150 }}
+                        />
+                      </FieldRow>
+                      </details>
                     </Section>
                   )}
                 </>

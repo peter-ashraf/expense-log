@@ -229,5 +229,22 @@ ok(m.planPayDay({}, 20) === 20 && m.planPayDay({}, 0) === 1 && m.planPayDay({ pa
   ok(t.dueDate === '2026-11-25' && t.dueDays === 20, `dueDays 20: due ${t.dueDate}`);
 }
 
+// running card balance (cardBalance / cardCredit)
+{
+  const card = { name: 'CIB', type: 'card', closingDay: 25, creditLimit: 150000 };
+  const buy = (id, date, amount) => ({ id, date, amount, type: 'Expense', account: 'CIB', category: 'Shopping' });
+  const inc = (id, date, amount, description = '') => ({ id, date, amount, type: 'Income', account: 'CIB', category: 'Income', description });
+  const anc = { ...card, balanceAnchor: -980.01, balanceAnchorDate: '2026-12-01' };
+  let es = [buy('old', '2026-11-20', 5000), buy('p1', '2026-12-02', 3282.17)];
+  let c = m.cardCredit(anc, es, [], '2026-12-02');
+  ok(c.balance === 2302.16 && c.available === 147697.84 && c.held === 0, `anchor -980.01 + 3,282.17 = ${c.balance}, available ${c.available}`);
+  ok(m.cardBalance(anc, [...es, buy('fut', '2026-12-05', 100)], [], '2026-12-02').balance === 2302.16, 'future-dated charges are not in the balance');
+  c = m.cardCredit(card, es, [], '2026-12-02');
+  ok(c.balance === 8282.17 && c.available === 141717.83, `no anchor: all history summed (${c.balance})`);
+  es = [buy('a', '2025-01-10', 1000), inc('r', '2025-02-01', 300, 'Amazon refund'), inc('p', '2026-11-30', 500, 'Card payment'), inc('x', '2026-12-01', 400)];
+  ok(m.cardBalance(card, es, [], '2026-12-02').balance === -200, 'every Income lowers the balance (payments and refunds alike)');
+  ok(m.cardBalance({ ...card, closingDay: 0 }, [{ ...buy('o', '2026-11-01', 999), account: 'Other' }], [], '2026-12-02').balance === 0, 'other accounts ignored');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

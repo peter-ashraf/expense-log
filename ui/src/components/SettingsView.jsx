@@ -259,6 +259,13 @@ export default function SettingsView({
       return;
     }
     const dueDays = dueRaw ? dueN : 0;
+    const ancRaw = String(d.anchor ?? '').trim().replace(/,/g, '');
+    const ancDate = String(d.anchorDate || '').trim();
+    if (!isCash && installmentsOn && ancRaw && (!isFinite(Number(ancRaw)) || !/^\d{4}-\d{2}-\d{2}$/.test(ancDate))) {
+      toast.error(isFinite(Number(ancRaw)) ? 'Bank outstanding needs an "as of" date' : 'Bank outstanding must be a number');
+      return;
+    }
+    const anchor = ancRaw ? Math.round(Number(ancRaw) * 100) / 100 : null;
     const last4 = String(d.last4 || '').trim();
     if (!isCash && last4 && !/^\d{4}$/.test(last4)) {
       toast.error('Card last 4 digits must be exactly 4 digits');
@@ -277,6 +284,7 @@ export default function SettingsView({
         if (numOrZero(d.credit)) patch.creditLimit = numOrZero(d.credit);
         if (closing) patch.closingDay = closing;
         if (dueDays) patch.dueDays = dueDays;
+        if (anchor !== null) Object.assign(patch, { balanceAnchor: anchor, balanceAnchorDate: ancDate });
         if (Object.keys(patch).length) store.updateAccount(name, patch);
       }
       toast.success('Account added');
@@ -303,6 +311,9 @@ export default function SettingsView({
         if (cl !== (acc.creditLimit || 0)) patch.creditLimit = cl;
         if (closing !== (acc.closingDay || 0)) patch.closingDay = closing;
         if (dueDays !== (acc.dueDays || 0)) patch.dueDays = dueDays;
+        const oldAnc = acc.balanceAnchorDate ? acc.balanceAnchor : null;
+        if (anchor !== oldAnc || (anchor !== null && ancDate !== acc.balanceAnchorDate))
+          Object.assign(patch, anchor === null ? { balanceAnchor: '', balanceAnchorDate: '' } : { balanceAnchor: anchor, balanceAnchorDate: ancDate });
       }
     }
     if (Object.keys(patch).length) {
@@ -727,6 +738,8 @@ export default function SettingsView({
       credit: acc.creditLimit > 0 ? String(acc.creditLimit) : '',
       closing: acc.closingDay ? String(acc.closingDay) : '',
       due: acc.dueDays ? String(acc.dueDays) : '',
+      anchor: acc.balanceAnchorDate && acc.balanceAnchor != null ? String(acc.balanceAnchor) : '',
+      anchorDate: acc.balanceAnchorDate || '',
       last4: acc.last4 || '',
       cash: cashNow !== null ? String(cashNow) : '',
       cashInit: cashNow !== null ? String(cashNow) : '',

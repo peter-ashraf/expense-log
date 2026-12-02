@@ -390,7 +390,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   if (!account || account.type === 'cash') return null;
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
-  const { statement: s, held, available: avail } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
+  const { statement: s, balance, held, available: avail } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
+  const toPay = Math.max(0, s.prevDue);
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
@@ -408,8 +409,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             {util.dateLong(s.from)} – {util.dateLong(s.to)}{account.closingDay ? ` · closes on the ${ordinal(account.closingDay)}` : ' · calendar month'}
           </div>
         </div>
-        <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" style={{ color: s.total < 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-          <Priv on={privacyBlur}>{formatAmt(Math.abs(s.total))}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{s.total < 0 ? `${currency} CR` : currency}</span>
+        <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" data-testid="to-pay" style={{ color: s.overdue ? 'var(--negative)' : 'var(--text-primary)' }}>
+          <Priv on={privacyBlur}>{formatAmt(toPay)}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{currency}</span>
         </div>
       </div>
       {(s.prevDue > 0 || s.prevPaid > 0) && (
@@ -444,16 +445,17 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
           </div>
           <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
             Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv>
-            {s.prevDue > 0 ? <> − last statement unpaid <Priv on={privacyBlur}>{formatAmt(s.prevDue)}</Priv></> : null}
-            {s.total < 0
-              ? <> + credit <Priv on={privacyBlur}>{formatAmt(-s.total)}</Priv></>
-              : <> − this cycle <Priv on={privacyBlur}>{formatAmt(s.total)}</Priv></>}
+            {balance < 0
+              ? <> + credit <Priv on={privacyBlur}>{formatAmt(-balance)}</Priv></>
+              : <> − balance <Priv on={privacyBlur}>{formatAmt(balance)}</Priv></>}
             {held > 0 ? <> − plans left <Priv on={privacyBlur}>{formatAmt(held)}</Priv></> : null}
           </div>
         </div>
       )}
-      {s.total < 0 && !(s.prevDue > 0) && (
-        <div className="text-[10px] mt-1.5" style={{ color: 'var(--positive)' }}>Nothing to pay · the card is in credit</div>
+      {balance <= 0 && (
+        <div className="text-[10px] mt-1.5" style={{ color: 'var(--positive)' }}>
+          Nothing to pay{balance < 0 ? <> · the card is in credit by <Priv on={privacyBlur}>{`${formatAmt(-balance)} ${currency}`}</Priv></> : null}
+        </div>
       )}
       {s.pending > 0 && (
         <div className="text-[10px] mt-1.5 inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>

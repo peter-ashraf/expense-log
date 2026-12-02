@@ -284,13 +284,13 @@ export function addSub(category, name) {
 // ---- accounts ------------------------------------------------------------------
 // Server list (the first one is the default) + accounts added or changed on this device that have not synced yet.
 // An older server that knows nothing about accounts just gives us the single default one.
-const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0, creditLimit: 0, dueDays: 0 };
+const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0, creditLimit: 0, dueDays: 0, balanceAnchor: null, balanceAnchorDate: '' };
 
 function mergedAccounts() {
-  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0, dueDays: cleanDue(a.dueDays), last4: clean4(a.last4) }));
+  const list = (S.snap.accounts && S.snap.accounts.length ? S.snap.accounts : [DEFAULT_ACCOUNT]).map((a) => ({ ...a, closingDay: cleanDay(a.closingDay), creditLimit: Number(a.creditLimit) > 0 ? Number(a.creditLimit) : 0, dueDays: cleanDue(a.dueDays), last4: clean4(a.last4), ...cleanAnchor(a.balanceAnchor, a.balanceAnchorDate) }));
   for (const o of S.queue) {
     if (o.type === 'addAccount') {
-      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0, dueDays: 0, last4: '' });
+      if (!list.some((a) => a.name.toLowerCase() === o.name.toLowerCase())) list.push({ name: o.name, type: o.accType === 'cash' ? 'cash' : 'card', limit: Number(o.limit) > 0 ? Number(o.limit) : 0, archived: false, closingDay: 0, creditLimit: 0, dueDays: 0, last4: '', balanceAnchor: null, balanceAnchorDate: '' });
     } else if (o.type === 'updateAccount') {
       const a = list.find((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (!a) continue;
@@ -301,6 +301,7 @@ function mergedAccounts() {
       if (o.creditLimit !== undefined) a.creditLimit = Number(o.creditLimit) > 0 ? round2(o.creditLimit) : 0;
       if (o.last4 !== undefined) a.last4 = clean4(o.last4);
       if (o.dueDays !== undefined) a.dueDays = cleanDue(o.dueDays);
+      if (o.balanceAnchor !== undefined || o.balanceAnchorDate !== undefined) Object.assign(a, cleanAnchor(o.balanceAnchor, o.balanceAnchorDate));
     } else if (o.type === 'deleteAccount') {
       const i = list.findIndex((x) => x.name.toLowerCase() === o.name.toLowerCase());
       if (i > 0) list.splice(i, 1);
@@ -310,6 +311,11 @@ function mergedAccounts() {
 }
 
 const clean4 = (v) => { const t = String(v == null ? '' : v).replace(/\D/g, ''); return t.length === 4 ? t : ''; };
+// The bank's outstanding amount as of a date (negative = in credit); both or neither.
+const cleanAnchor = (v, d) => {
+  const ok = v !== '' && v !== null && v !== undefined && isFinite(Number(v)) && /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+  return ok ? { balanceAnchor: round2(Number(v)), balanceAnchorDate: String(d) } : { balanceAnchor: null, balanceAnchorDate: '' };
+};
 const cleanDue = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 60 ? n : 0; };   // 0 = the default (25 days)
 const cleanDay = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 0; };
 

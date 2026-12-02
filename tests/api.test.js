@@ -529,6 +529,10 @@ ok(r.applied.join() === 'l1', 'legacy "category = sub-category" rows are still a
   ok(r.accounts[0].creditLimit === 0 && accSh.get(2, 6) === '', 'clearing the credit limit empties the cell');
   r = call('push', { ops: [{ opId: 'dd1', type: 'updateAccount', id: 'u-dd1', name: 'Credit Card', dueDays: 21 }, { opId: 'dd2', type: 'updateAccount', id: 'u-dd2', name: 'Credit Card', dueDays: 99 }] });
   ok(r.applied.join() === 'dd1' && r.rejected.length === 1 && r.accounts[0].dueDays === 21 && accSh.get(1, 8) === 'Payment Due Days' && accSh.get(2, 8) === 21, 'payment due days saved in column H; out of range refused');
+  r = call('push', { ops: [{ opId: 'ba1', type: 'updateAccount', id: 'u-ba1', name: 'Credit Card', balanceAnchor: -980.01, balanceAnchorDate: '2026-12-01' }, { opId: 'ba2', type: 'updateAccount', id: 'u-ba2', name: 'Credit Card', balanceAnchor: 5, balanceAnchorDate: '' }] });
+  ok(r.applied.join() === 'ba1' && r.rejected.length === 1 && r.accounts[0].balanceAnchor === -980.01 && r.accounts[0].balanceAnchorDate === '2026-12-01' && accSh.get(1, 9) === 'Bank Outstanding' && accSh.get(2, 10) === '2026-12-01', 'bank outstanding saved in columns I and J; a missing date refused');
+  r = call('push', { ops: [{ opId: 'ba3', type: 'updateAccount', id: 'u-ba3', name: 'Credit Card', balanceAnchor: '', balanceAnchorDate: '' }] });
+  ok(r.accounts[0].balanceAnchor === null && r.accounts[0].balanceAnchorDate === '', 'clearing the bank outstanding');
 
   r = call('push', { ops: [{ opId: 'ip0', type: 'add', id: 'tv-1', data: { date: '2026-09-25', description: 'TV', amount: 12000, type: 'Expense', category: 'Bills', sub: 'Mobile' } }] });
   const sept = ss.getSheetByName('Sept-26');

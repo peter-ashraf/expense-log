@@ -178,6 +178,14 @@ function demoTransport(cfg = {}) {
                 if (op.dueDays !== '' && op.dueDays !== 0 && op.dueDays !== null && !(dd >= 1 && dd <= 60)) throw new Error('Payment due must be 1 to 60 days after closing.');
                 a.dueDays = dd >= 1 && dd <= 60 ? dd : 0;
               }
+              if (op.balanceAnchor !== undefined || op.balanceAnchorDate !== undefined) {
+                const ba = op.balanceAnchor, bd = String(op.balanceAnchorDate == null ? '' : op.balanceAnchorDate).trim();
+                const clear = ba === '' || ba === null;
+                if (!clear && !isFinite(Number(ba))) throw new Error('Bank outstanding must be a number.');
+                if (!clear && !/^\d{4}-\d{2}-\d{2}$/.test(bd)) throw new Error('Bank outstanding needs an "as of" date (YYYY-MM-DD).');
+                a.balanceAnchor = clear ? null : Math.round(Number(ba) * 100) / 100;
+                a.balanceAnchorDate = clear ? '' : bd;
+              }
             } else if (op.type === 'saveInstallment') {
               const d = op.data || {};
               if (!(Number(d.principal) > 0)) throw new Error('Amount must be greater than zero.');

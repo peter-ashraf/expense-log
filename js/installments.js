@@ -257,12 +257,48 @@ export function statementFor(accountName, closingDay, entries, plans, today, due
   };
 }
 
-// "Available credit" on a card with a credit limit: the limit − the last statement still unpaid − the open cycle's
-// total (a cycle in credit, i.e. a negative total, ADDS to the available credit) − installment principal not billed yet.
-export function availableCredit(creditLimit, statementTotal, held, prevDue) {
+// What the card owes right now, as the bank keeps it: a running balance over all time, not per cycle.
+//   balance = anchor (the bank's "outstanding" on anchorDate; negative = in credit; 0 without one)
+//           + card charges dated after anchorDate (all history without an anchor) and on or before today
+//             (expenses on the account, converted originals excluded, plan installment / fee entries included)
+//           + plan installments / fees due by the open cycle that are not logged yet
+//           − every Income on the account in the same range (payments and refunds alike, no classification needed).
+export function cardBalance(account, entries, plans, today) {
+  const acc = String(account && account.name).toLowerCase();
+  const cd = (account && account.closingDay) || 0;
+  const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(String((account && account.balanceAnchorDate) || '')) ? account.balanceAnchorDate : '';
+  const anchor = anchorDate ? Number(account.balanceAnchor) || 0 : 0;
+  const after = (d) => (!anchorDate || d > anchorDate) && d <= today;
+  const planned = new Set((plans || []).map((p) => String(p.entryId)));
+  const have = new Set();
+  let bal = anchor, pending = 0;
+  for (const e of entries || []) {
+    if (String(e.account).toLowerCase() !== acc) continue;
+    have.add(e.id);
+    if (!after(String(e.date))) continue;
+    const a = Number(e.amount) || 0;
+    if (e.type === 'Income') { if (!e.converted) bal -= a; continue; }
+    if (e.converted || planned.has(String(e.id))) continue;
+    bal += a;
+  }
+  const key = cycleKeyOf(today, cd);
+  for (const p of plans || []) {
+    if (String(p.account).toLowerCase() !== acc) continue;
+    for (const x of expectedEntries(p, cd, key, today)) {
+      if (have.has(x.id) || cycleKeyOf(x.date, cd) > key) continue;
+      if (anchorDate && x.date <= anchorDate) continue;
+      bal += x.amount; pending += x.amount;
+    }
+  }
+  return { balance: r2(bal), anchor: r2(anchor), anchorDate, pending: r2(pending) };
+}
+
+// "Available credit" on a card with a credit limit: the limit − the running balance (in credit, i.e. negative,
+// ADDS to it) − installment principal not billed yet.
+export function availableCredit(creditLimit, balance, held) {
   const lim = Number(creditLimit) || 0;
   if (!(lim > 0)) return null;
-  return r2(lim - (Number(prevDue) || 0) - (Number(statementTotal) || 0) - (Number(held) || 0));
+  return r2(lim - (Number(balance) || 0) - (Number(held) || 0));
 }
 
 // Principal still owed on a card's running plans after what is billed so far: it holds part of the card's limit.
@@ -271,15 +307,15 @@ export function unpaidPrincipal(accountName, plans, nowKey) {
   return r2(plans.filter((p) => String(p.account).toLowerCase() === acc).reduce((s, p) => s + planStatus(p, nowKey).remaining, 0));
 }
 
-// A card's credit picture for the home screen and the statement card: the open statement, the installment principal
-// still held (the FULL unpaid principal of every running plan, not just this month's installment) and what is left of
-// the credit limit (null without one). The statement already counts this cycle's installment and `held` is the
-// balance after it, so nothing is counted twice.
+// A card's credit picture for the home screen and the statement card: the cycle view (statement, for "this cycle so
+// far" and the last statement / due date), the running balance, the installment principal still held and what is
+// left of the credit limit (null without one).
 export function cardCredit(account, entries, plans, today) {
   const cd = (account && account.closingDay) || 0;
   const statement = statementFor(account.name, cd, entries, plans, today, account && account.dueDays);
+  const balance = cardBalance(account, entries, plans, today).balance;
   const held = unpaidPrincipal(account.name, plans, statement.key);
-  return { statement, held, available: availableCredit(account.creditLimit, statement.total, held, statement.prevDue) };
+  return { statement, balance, held, available: availableCredit(account.creditLimit, balance, held) };
 }
 
 // ---- running balance vs. budget. A converted purchase is money that left the card in its month, so the running
