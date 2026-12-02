@@ -252,6 +252,20 @@ export default function SettingsView({
       return;
     }
     const closing = closeRaw ? closeN : 0;
+    const dueRaw = String(d.due || '').trim();
+    const dueN = Math.round(Number(dueRaw));
+    if (!isCash && installmentsOn && dueRaw && !(dueN >= 1 && dueN <= 60)) {
+      toast.error('Payment due must be 1 to 60 days after closing');
+      return;
+    }
+    const dueDays = dueRaw ? dueN : 0;
+    const ancRaw = String(d.anchor ?? '').trim().replace(/,/g, '');
+    const ancDate = String(d.anchorDate || '').trim();
+    if (!isCash && installmentsOn && ancRaw && (!isFinite(Number(ancRaw)) || !/^\d{4}-\d{2}-\d{2}$/.test(ancDate))) {
+      toast.error(isFinite(Number(ancRaw)) ? 'Bank outstanding needs an "as of" date' : 'Bank outstanding must be a number');
+      return;
+    }
+    const anchor = ancRaw ? Math.round(Number(ancRaw) * 100) / 100 : null;
     const last4 = String(d.last4 || '').trim();
     if (!isCash && last4 && !/^\d{4}$/.test(last4)) {
       toast.error('Card last 4 digits must be exactly 4 digits');
@@ -269,6 +283,8 @@ export default function SettingsView({
         const patch = {};
         if (numOrZero(d.credit)) patch.creditLimit = numOrZero(d.credit);
         if (closing) patch.closingDay = closing;
+        if (dueDays) patch.dueDays = dueDays;
+        if (anchor !== null) Object.assign(patch, { balanceAnchor: anchor, balanceAnchorDate: ancDate });
         if (Object.keys(patch).length) store.updateAccount(name, patch);
       }
       toast.success('Account added');
@@ -294,6 +310,10 @@ export default function SettingsView({
         const cl = numOrZero(d.credit);
         if (cl !== (acc.creditLimit || 0)) patch.creditLimit = cl;
         if (closing !== (acc.closingDay || 0)) patch.closingDay = closing;
+        if (dueDays !== (acc.dueDays || 0)) patch.dueDays = dueDays;
+        const oldAnc = acc.balanceAnchorDate ? acc.balanceAnchor : null;
+        if (anchor !== oldAnc || (anchor !== null && ancDate !== acc.balanceAnchorDate))
+          Object.assign(patch, anchor === null ? { balanceAnchor: '', balanceAnchorDate: '' } : { balanceAnchor: anchor, balanceAnchorDate: ancDate });
       }
     }
     if (Object.keys(patch).length) {
@@ -706,7 +726,7 @@ export default function SettingsView({
   );
 
   const openAddSheet = () =>
-    setAccSheet({ mode: 'add', type: 'card', name: '', limit: '', credit: '', closing: '', last4: '', cash: '' });
+    setAccSheet({ mode: 'add', type: 'card', name: '', limit: '', credit: '', closing: '', due: '', last4: '', cash: '' });
   const openEditSheet = (acc) => {
     const cashNow = acc.type === 'cash' ? cashLeft(viewData, acc) : null;
     setAccSheet({
@@ -717,6 +737,9 @@ export default function SettingsView({
       limit: acc.limit > 0 && acc.type !== 'cash' ? String(acc.limit) : '',
       credit: acc.creditLimit > 0 ? String(acc.creditLimit) : '',
       closing: acc.closingDay ? String(acc.closingDay) : '',
+      due: acc.dueDays ? String(acc.dueDays) : '',
+      anchor: acc.balanceAnchorDate && acc.balanceAnchor != null ? String(acc.balanceAnchor) : '',
+      anchorDate: acc.balanceAnchorDate || '',
       last4: acc.last4 || '',
       cash: cashNow !== null ? String(cashNow) : '',
       cashInit: cashNow !== null ? String(cashNow) : '',
