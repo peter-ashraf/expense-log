@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Priv from './Priv';
-import { motion, useMotionValue, animate } from 'motion/react';
-import { Copy, Trash2, MapPin, Check, Layers } from 'lucide-react';
+import { motion, useMotionValue, useTransform, animate } from 'motion/react';
+import { Pencil, Trash2, MapPin, Check, Layers } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
+import { resolveSwipeSnap, SWIPE_WIDTHS } from '../lib/swipeSnap';
+import { useLongPress } from '../lib/useLongPress';
 
 export default function SwipeableTxRow({
   tx,
@@ -11,22 +13,67 @@ export default function SwipeableTxRow({
   catOrder = [],
   currency = 'EGP',
   onEdit,
-  onCopy,
   onDelete,
   onInstallments,   // card expenses: swipe right → convert to installments (or open the plan)
   privacyBlur = false,
   selectMode = false,
   isSelected = false,
   onToggleSelect,
+  onLongPressSelect,   // long-press an entry: enter selection mode with it selected
   showSwipeHint = false,
   onFirstSwipe,
   showDate = false,
   isViewer = false,
 }) {
   const x = useMotionValue(0);
-  const [openSide, setOpenSide] = useState(null);   // 'left' (Copy/Delete) | 'right' (Installments) | null
+  const [openSide, setOpenSide] = useState(null);   // 'left' (Edit/Delete) | 'right' (Installments) | null
   const isOpen = openSide !== null;
   const draggingRef = useRef(false);
+  const startStateRef = useRef('closed');
+  // iOS haptic-touch feel: the row eases down to 0.96 while held, pops back on trigger, snaps back on cancel
+  const pressScale = useMotionValue(1);
+  const press = useMotionValue(0);   // 0..1 darkening while held
+  const lift = useMotionValue(0);    // 0..1 soft shadow after the pop
+  const filter = useTransform(press, (v) => `brightness(${1 - 0.06 * v})`);
+  const boxShadow = useTransform(lift, (v) => `0 ${(10 * v).toFixed(1)}px ${(26 * v).toFixed(1)}px rgba(0,0,0,${(0.22 * v).toFixed(3)})`);
+  const holdTimer = useRef(null);
+  const popped = useRef(false);
+  const reduced = () => {
+    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+  };
+  const clearHold = () => { clearTimeout(holdTimer.current); holdTimer.current = null; };
+  const startHold = () => {
+    popped.current = false;
+    clearHold();
+    if (reduced()) return;
+    holdTimer.current = setTimeout(() => {   // quick taps and scrolls never start the shrink
+      animate(pressScale, 0.96, { duration: 0.35, ease: 'easeIn' });
+      animate(press, 1, { duration: 0.35, ease: 'easeIn' });
+    }, 100);
+  };
+  const releaseHold = () => {
+    clearHold();
+    if (popped.current) return;   // the pop animation finishes on its own
+    animate(pressScale, 1, { duration: 0.14, ease: 'easeOut' });
+    animate(press, 0, { duration: 0.14 });
+  };
+  const lp = useLongPress(
+    () => {
+      popped.current = true;
+      clearHold();
+      navigator.vibrate?.(10);
+      if (!reduced()) {
+        animate(press, 0, { duration: 0.2 });
+        animate(pressScale, 1.02, { type: 'spring', stiffness: 700, damping: 20 })
+          .then(() => animate(pressScale, 1, { type: 'spring', stiffness: 400, damping: 22 }));
+        animate(lift, 1, { duration: 0.12 }).then(() => animate(lift, 0, { duration: 0.5, delay: 0.25 }));
+      }
+      onLongPressSelect?.(tx.id);
+    },
+    { enabled: !selectMode && Boolean(onLongPressSelect) },
+  );
+  const stopPress = () => { lp.cancel(); releaseHold(); };
+  useEffect(() => () => clearHold(), []);
 
   const acc = accounts.find((a) => a.name === tx.account);
   const isIncome = tx.type === 'income';
@@ -44,17 +91,19 @@ export default function SwipeableTxRow({
 
   const handleDragStart = () => {
     draggingRef.current = true;
+    startStateRef.current = openSide || 'closed';
+    stopPress();
     if (showSwipeHint && onFirstSwipe) onFirstSwipe();
   };
 
   const handleDragEnd = (_, info) => {
-    const offset = x.get();
-    if (offset < -52 || info.velocity.x < -300) {
+    const snap = resolveSwipeSnap({ startState: startStateRef.current, offset: x.get(), velocity: info.velocity.x, canRight: canInst });
+    if (snap === 'left') {
       setOpenSide('left');
-      animate(x, -132, { type: 'spring', stiffness: 480, damping: 36 });
-    } else if (canInst && (offset > 40 || info.velocity.x > 300)) {
+      animate(x, -SWIPE_WIDTHS.left, { type: 'spring', stiffness: 480, damping: 36 });
+    } else if (snap === 'right') {
       setOpenSide('right');
-      animate(x, 92, { type: 'spring', stiffness: 480, damping: 36 });
+      animate(x, SWIPE_WIDTHS.right, { type: 'spring', stiffness: 480, damping: 36 });
     } else {
       closeRow();
     }
@@ -64,6 +113,7 @@ export default function SwipeableTxRow({
   };
 
   const handleRowClick = () => {
+    if (lp.consumeClick()) return;   // the click that follows a long-press
     if (draggingRef.current) return;
     if (selectMode) {
       onToggleSelect?.(tx.id);
@@ -105,15 +155,15 @@ export default function SwipeableTxRow({
             type="button"
             tabIndex={isOpen ? 0 : -1}
             aria-hidden={isOpen ? undefined : true}
-            aria-label={`Copy ${tx.title} to today`}
+            aria-label={`Edit ${tx.title}`}
             onClick={() => {
               closeRow();
-              onCopy?.(tx);
+              onEdit?.(tx);
             }}
             className="h-[calc(100%-8px)] w-[58px] rounded-xl bg-indigo-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
           >
-            <Copy size={14} />
-            <span>Copy</span>
+            <Pencil size={14} />
+            <span>Edit</span>
           </button>
           <button
             type="button"
@@ -138,13 +188,28 @@ export default function SwipeableTxRow({
           x: canSwipe ? x : 0,
           backgroundColor: 'var(--bg-card-solid)',
           borderColor: isSelected ? 'var(--accent)' : 'var(--border-subtle)',
+          scale: pressScale,
+          filter,
+          boxShadow,
+          WebkitTouchCallout: 'none',
+          WebkitUserSelect: 'none',
+          userSelect: 'none',
         }}
         drag={canSwipe ? 'x' : false}
-        dragConstraints={{ left: -136, right: canInst ? 96 : 0 }}
+        dragConstraints={{
+          left: openSide === 'right' ? 0 : -136,
+          right: openSide === 'left' ? 0 : canInst ? 96 : 0,
+        }}
         dragElastic={0.12}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onClick={handleRowClick}
+        onPointerDown={(e) => { lp.handlers.onPointerDown(e); if (!selectMode && onLongPressSelect) startHold(); }}
+        onPointerMove={lp.handlers.onPointerMove}
+        onPointerUp={() => { lp.handlers.onPointerUp(); releaseHold(); }}
+        onPointerLeave={stopPress}
+        onPointerCancel={stopPress}
+        onContextMenu={lp.handlers.onContextMenu}
         {...(selectMode
           ? { role: 'checkbox', 'aria-checked': isSelected }
           : !isViewer

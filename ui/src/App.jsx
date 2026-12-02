@@ -688,7 +688,6 @@ export default function App() {
                     setEditingTx(tx);
                     setSheetOpen(true);
                   }}
-                  onCopyTx={handleCopyTx}
                   onDeleteTx={handleDeleteTx}
                   onInstallmentsTx={installmentsOn ? handleInstallmentsTx : undefined}
                   onNavigateActivity={navigateToActivity}
@@ -730,7 +729,6 @@ export default function App() {
                     setEditingTx(tx);
                     setSheetOpen(true);
                   }}
-                  onCopyTx={handleCopyTx}
                   onDeleteTx={handleDeleteTx}
                   onInstallmentsTx={installmentsOn ? handleInstallmentsTx : undefined}
                   onBulkDelete={handleBulkDelete}

@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Priv from './Priv';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useIsPresent } from 'motion/react';
 import NumberFlow from '@number-flow/react';
-import { Search, X, MapPin, CheckSquare, Trash2, ArrowRightLeft, Tag, Calendar } from 'lucide-react';
+import { Search, X, MapPin, CheckSquare, Square, Copy, Trash2, ArrowRightLeft, Tag, Calendar } from 'lucide-react';
 import { getDayLabel, getMonthKey } from '../lib/helpers';
+import { toast } from 'sonner';
+import { plainTotal, formatTotal, copyText } from '../lib/copyTotal';
 import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
 
@@ -23,7 +25,6 @@ export default function ActivityView({
   setPlaceFilter,
   privacyBlur = false,
   onEditTx,
-  onCopyTx,
   onDeleteTx,
   onInstallmentsTx,
   onBulkDelete,
@@ -134,11 +135,29 @@ export default function ActivityView({
     return Math.round(net * 100) / 100;
   }, [entries, selectedIds]);
 
+  const copySelectedTotal = async () => {
+    const ok = await copyText(plainTotal(selectedNet));
+    if (ok) toast.success(`Copied total ${formatTotal(selectedNet, currency)}`);
+    else toast.error('Could not copy the total');
+  };
+
+  const startSelectWith = (id) => {
+    setSelectMode(true);
+    setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
   const exitSelectMode = () => {
     setSelectMode(false);
     setSelectedIds([]);
     setBulkSubmenu(null);
   };
+
+  useEffect(() => {
+    if (!selectMode) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') exitSelectMode(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   return (
     <div
@@ -330,13 +349,13 @@ export default function ActivityView({
                     catOrder={categories.order}
                     currency={currency}
                     onEdit={onEditTx}
-                    onCopy={onCopyTx}
                     onDelete={onDeleteTx}
                     onInstallments={onInstallmentsTx}
                     privacyBlur={privacyBlur}
                     selectMode={selectMode}
                     isSelected={selectedSet.has(tx.id)}
                     onToggleSelect={toggleSelect}
+                    onLongPressSelect={startSelectWith}
                     showSwipeHint={gIdx === 0 && tIdx === 0 && !hasSwipedHint}
                     onFirstSwipe={onFirstSwipe}
                     isViewer={isViewer}
@@ -382,13 +401,13 @@ export default function ActivityView({
                       catOrder={categories.order}
                       currency={currency}
                       onEdit={onEditTx}
-                      onCopy={onCopyTx}
                       onDelete={onDeleteTx}
                       onInstallments={onInstallmentsTx}
                       privacyBlur={privacyBlur}
                       selectMode={selectMode}
                       isSelected={selectedSet.has(tx.id)}
                       onToggleSelect={toggleSelect}
+                    onLongPressSelect={startSelectWith}
                       showDate
                       isViewer={isViewer}
                     />
@@ -410,8 +429,9 @@ export default function ActivityView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             transition={{ duration: 0.18 }}
-            className="absolute bottom-24 inset-x-3 z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
+            className="absolute inset-x-3 z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
             style={{
+              bottom: 'calc(6rem + max(0px, var(--safe-b, env(safe-area-inset-bottom)) - 12px))',   // clear the tab bar and the home-indicator inset
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
               backdropFilter: 'blur(20px)',
@@ -420,8 +440,22 @@ export default function ActivityView({
           >
             {selectMode ? (
               <>
-                <div className="flex items-center justify-between">
-                  <div className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={exitSelectMode}
+                    aria-label="Cancel selection"
+                    title="Cancel selection"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 disabled:opacity-40"
+                    style={{
+                      backgroundColor: 'var(--bg-pill)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
+                  <div className="text-[12px] font-bold flex-1 min-w-0 truncate" style={{ color: 'var(--text-primary)' }}>
                     {selectedIds.length} selected ·{' '}
                     <span className={`tabular-nums`} style={{ color: 'var(--accent)' }}>
                       <Priv on={privacyBlur} mask="••••">
@@ -434,15 +468,28 @@ export default function ActivityView({
                   </div>
                   <button
                     type="button"
+                    onClick={copySelectedTotal}
+                    disabled={selectedIds.length === 0}
+                    aria-label="Copy total"
+                    title="Copy total"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 disabled:opacity-40"
+                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--accent)' }}
+                  >
+                    <Copy size={16} />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() =>
                       setSelectedIds(
                         selectedIds.length === allVisibleIds.length ? [] : allVisibleIds
                       )
                     }
-                    className="text-[11px] font-semibold"
-                    style={{ color: 'var(--accent)' }}
+                    aria-label={selectedIds.length === allVisibleIds.length ? 'Clear all' : 'Select all'}
+                    title={selectedIds.length === allVisibleIds.length ? 'Clear all' : 'Select all'}
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full border shrink-0 disabled:opacity-40"
+                    style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)', color: 'var(--accent)' }}
                   >
-                    {selectedIds.length === allVisibleIds.length ? 'Clear all' : 'Select all'}
+                    {selectedIds.length === allVisibleIds.length ? <Square size={16} /> : <CheckSquare size={16} />}
                   </button>
                 </div>
 
@@ -520,49 +567,52 @@ export default function ActivityView({
                     <button
                       type="button"
                       disabled={selectedIds.length === 0 || accounts.length < 2}
+                      aria-label="Move to account"
+                      title="Move to account"
                       onClick={() =>
                         setBulkSubmenu((s) => (s === 'account' ? null : 'account'))
                       }
-                      className="py-2 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 border disabled:opacity-40"
+                      className="min-h-[40px] py-2 rounded-xl inline-flex items-center justify-center border disabled:opacity-40"
                       style={{
                         backgroundColor: bulkSubmenu === 'account' ? 'var(--accent-soft)' : 'var(--bg-pill)',
                         borderColor: bulkSubmenu === 'account' ? 'var(--accent)' : 'var(--border-subtle)',
                         color: 'var(--text-primary)',
                       }}
                     >
-                      <ArrowRightLeft size={12} />
-                      <span>Move Acc</span>
+                      <ArrowRightLeft size={16} />
                     </button>
 
                     <button
                       type="button"
                       disabled={selectedIds.length === 0}
+                      aria-label="Change category"
+                      title="Change category"
                       onClick={() => {
                         if (!pendingCat && categories.order.length) setPendingCat(categories.order[0]);
                         setBulkSubmenu((s) => (s === 'category' ? null : 'category'));
                       }}
-                      className="py-2 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 border disabled:opacity-40"
+                      className="min-h-[40px] py-2 rounded-xl inline-flex items-center justify-center border disabled:opacity-40"
                       style={{
                         backgroundColor: bulkSubmenu === 'category' ? 'var(--accent-soft)' : 'var(--bg-pill)',
                         borderColor: bulkSubmenu === 'category' ? 'var(--accent)' : 'var(--border-subtle)',
                         color: 'var(--text-primary)',
                       }}
                     >
-                      <Tag size={12} />
-                      <span>Category</span>
+                      <Tag size={16} />
                     </button>
 
                     <button
                       type="button"
                       disabled={selectedIds.length === 0}
+                      aria-label="Delete selected"
+                      title="Delete selected"
                       onClick={() => {
                         onBulkDelete(selectedIds);
                         exitSelectMode();
                       }}
-                      className="py-2 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 bg-rose-500 text-white disabled:opacity-40"
+                      className="min-h-[40px] py-2 rounded-xl inline-flex items-center justify-center bg-rose-500 text-white disabled:opacity-40"
                     >
-                      <Trash2 size={12} />
-                      <span>Delete</span>
+                      <Trash2 size={16} />
                     </button>
                   </div>
                 )}
