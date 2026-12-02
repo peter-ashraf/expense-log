@@ -18,7 +18,7 @@
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 16;
+var SCRIPT_VERSION = 18;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -773,7 +773,8 @@ function validate_(t) {
 // "Accounts" tab: Account | Type | Monthly Limit | Archived | Closing Day | Credit Limit | Card Last 4.  The first row is the default account, which
 // is what every older row (blank Account cell) belongs to. "Closing Day" (script v13, 1-31, blank = calendar month) is the
 // card's statement closing day; "Credit Limit" (script v13, blank = not set) is the bank's credit limit, apart from the
-// monthly budget in "Monthly Limit". "Card Last 4" (script v16, exactly 4 digits, stored as text) routes bank SMS to the card. An older tab gets each header cell the first time a value is set.
+// monthly budget in "Monthly Limit". "Card Last 4" (script v16, exactly 4 digits, stored as text) routes bank SMS to the card. "Payment Due Days" (script v17, 1-60, blank = 25) is how many days after the closing day
+// the statement is due. An older tab gets each header cell the first time a value is set.
 
 var _accCache = null;
 
@@ -782,14 +783,17 @@ function readAccounts_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(ACCOUNTS_SHEET);
   var out = [];
   if (sh && sh.getLastRow() >= 2) {
-    sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(7, sh.getMaxColumns())).getValues().forEach(function (r) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(10, sh.getMaxColumns())).getValues().forEach(function (r) {
       var name = String(r[0]).trim();
       if (!name) return;
       var cd = Math.round(Number(r[4]) || 0);
       out.push({ name: name, type: String(r[1]).trim().toLowerCase() === 'cash' ? 'cash' : 'card',
                  limit: Number(r[2]) > 0 ? Number(r[2]) : 0, archived: String(r[3]).trim().toLowerCase() === 'yes',
                  closingDay: cd >= 1 && cd <= 31 ? cd : 0, creditLimit: Number(r[5]) > 0 ? Number(r[5]) : 0,
-                 last4: /^\d{4}$/.test(String(r[6]).trim()) ? String(r[6]).trim() : '' });
+                 last4: /^\d{4}$/.test(String(r[6]).trim()) ? String(r[6]).trim() : '',
+                 dueDays: (function (d) { return d >= 1 && d <= 60 ? d : 0; })(Math.round(Number(r[7]) || 0)),
+                 balanceAnchor: r[8] === '' || r[8] === null || r[8] === undefined || isNaN(Number(r[8])) ? null : Math.round(Number(r[8]) * 100) / 100,
+                 balanceAnchorDate: (function (v) { var t = v instanceof Date ? fmtDate_(v) : String(v || '').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : ''; })(r[9]) });
     });
   }
   if (!out.length) out.push({ name: DEFAULT_ACCOUNT, type: 'card', limit: 0, archived: false });
@@ -861,6 +865,22 @@ function updateAccount_(op) {
       if (!String(sh.getRange(1, 5).getValue() || '').trim()) sh.getRange(1, 5).setValue('Closing Day').setFontWeight('bold');
       if (!String(sh.getRange(1, 6).getValue() || '').trim()) sh.getRange(1, 6).setValue('Credit Limit').setFontWeight('bold');
       sh.getRange(row, 6).setValue(cl > 0 ? Math.round(cl * 100) / 100 : '');
+    }
+    if (op.dueDays !== undefined) {
+      var dd = Math.round(Number(op.dueDays) || 0);
+      if (op.dueDays !== '' && op.dueDays !== 0 && op.dueDays !== null && !(dd >= 1 && dd <= 60)) throw new Error('Payment due must be 1 to 60 days after closing.');
+      if (!String(sh.getRange(1, 8).getValue() || '').trim()) sh.getRange(1, 8).setValue('Payment Due Days').setFontWeight('bold');
+      sh.getRange(row, 8).setValue(dd >= 1 && dd <= 60 ? dd : '');
+    }
+    if (op.balanceAnchor !== undefined || op.balanceAnchorDate !== undefined) {
+      var ba = op.balanceAnchor, bd = String(op.balanceAnchorDate == null ? '' : op.balanceAnchorDate).trim();
+      var clear = ba === '' || ba === null;
+      if (!clear && !isFinite(Number(ba))) throw new Error('Bank outstanding must be a number.');
+      if (!clear && !/^\d{4}-\d{2}-\d{2}$/.test(bd)) throw new Error('Bank outstanding needs an "as of" date (YYYY-MM-DD).');
+      if (!String(sh.getRange(1, 9).getValue() || '').trim()) sh.getRange(1, 9).setValue('Bank Outstanding').setFontWeight('bold');
+      if (!String(sh.getRange(1, 10).getValue() || '').trim()) sh.getRange(1, 10).setValue('Outstanding As Of').setFontWeight('bold');
+      sh.getRange(row, 9).setValue(clear ? '' : Math.round(Number(ba) * 100) / 100);
+      sh.getRange(row, 10).setNumberFormat('@').setValue(clear ? '' : bd);
     }
     _accCache = null;
     return;
