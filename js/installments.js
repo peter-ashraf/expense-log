@@ -175,18 +175,20 @@ export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|set
 // ---- "Settle this statement": card charges in the cycle + installments / fees due in it that are not logged yet
 // − refunds and payments credited in it. `entries`: every entry of the app (converted originals carry `converted`).
 // The app has no transfer type: a card payment or a refund is an `Income` entry, exactly like salary, and new entries
-// default to the first account (the card). So an Income entry only credits the statement when it is marked as a refund
-// or a card payment: category 'Refund', or the category / sub / description says refund, reversal, chargeback or
-// (card / statement / bill) payment (the bank SMS logger writes "Card payment" and "Refund"; Arabic سداد / استرجاع too).
-// Plain income (salary, freelance, gifts...) is ignored. A converted original (`converted`, or the entryId of a plan,
-// as monthTotals does) is skipped.
-const CREDIT_RE = /refund|reversal|chargeback|(?:card|credit card|statement|bill)\s+payment|سداد|استرجاع|رد مبلغ/i;
-export const isCardCredit = (e) => e.type === 'Income' && (e.category === 'Refund' || [e.category, e.sub, e.description].some((t) => CREDIT_RE.test(String(t || ''))));
+// default to the first account (the card). So on a card account EVERY Income entry credits the statement, as one of:
+//   PAYMENT: the category / sub / description says (credit) card / statement / bill payment, or سداد (the bank SMS
+//     logger writes "Card payment"). Payments settle the last closed statement first.
+//   REFUND: any other Income on the card (a merchant refund such as "Amazon Marketpl", "Refund", plain income...). It
+//     lowers the cycle it is dated in.
+// A converted original (`converted`, or the entryId of a plan, as monthTotals does) is skipped.
+const PAYMENT_RE = /(?:card|credit card|statement|bill)\s+payment|سداد/i;
+export const isCardCredit = (e) => e.type === 'Income';
 export const DEFAULT_DUE_DAYS = 25;
 export const dueDaysOf = (account) => { const n = Math.round(Number(account && account.dueDays)); return n >= 1 && n <= 60 ? n : DEFAULT_DUE_DAYS; };
-const REFUND_RE = /refund|reversal|chargeback|استرجاع|رد مبلغ/i;
-// A card credit that gives money back for a purchase (it lowers the cycle it is dated in) rather than paying a statement.
-export const isRefund = (e) => isCardCredit(e) && (e.category === 'Refund' || [e.category, e.sub, e.description].some((t) => REFUND_RE.test(String(t || ''))));
+// A card credit that pays a statement (payment wording in category / sub / description); every other card Income is a refund.
+export const isPayment = (e) => isCardCredit(e) && [e.category, e.sub, e.description].some((t) => PAYMENT_RE.test(String(t || '')));
+// A card credit that gives money back for a purchase (it lowers the cycle it is dated in): any Income that is not a payment.
+export const isRefund = (e) => isCardCredit(e) && !isPayment(e);
 function addDays(date, n) {
   const [y, m, d] = date.split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d + n));

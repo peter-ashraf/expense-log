@@ -88,15 +88,17 @@ ok(s.installments === 1000 && s.pending === 100 && s.total === 1400, 'a logged i
 s = m.statementFor('Credit Card', 4, entries, [plan], '2026-12-10');
 ok(s.key === '2027-01' && s.from === '2026-12-05' && s.to === '2027-01-04' && s.purchases === 500 && s.installments === 1000 && s.fees === 0 && s.total === 1300, 'closing day 4: Dec 5 .. Jan 4 cycle, January installment due in it');
 
-// Income on a card is a credit only when it is a refund / card payment; salary logged to the default card is not
+// Every Income on a card credits it: payment wording = payment, anything else = refund in the cycle it is dated in
 {
   const es = [
-    { id: 's', date: '2026-12-01', amount: 24000, type: 'Income', category: 'Salary', account: 'Credit Card', description: 'Salary' },
     { id: 'p1', date: '2026-12-03', amount: 300, type: 'Expense', category: 'Food', account: 'Credit Card' },
     { id: 'p2', date: '2026-12-04', amount: 700, type: 'Expense', category: 'Shopping', account: 'Credit Card' },
   ];
-  let t = m.statementFor('Credit Card', 0, es, [], '2026-12-10');
-  ok(t.credits === 0 && t.purchases === 1000 && t.total === 1000, `salary income on a card: credits 0, total = purchases (${t.total})`);
+  const salary = { id: 's', date: '2026-12-01', amount: 24000, type: 'Income', category: 'Salary', account: 'Credit Card', description: 'Salary' };
+  let t = m.statementFor('Credit Card', 0, [salary, ...es], [], '2026-12-10');
+  ok(t.refunds === 24000 && t.payments === 0 && t.purchases === 1000, `plain income on a card counts as a refund (${t.refunds})`);
+  t = m.statementFor('Credit Card', 0, [...es, { id: 'am', date: '2026-12-05', amount: 3895, type: 'Income', category: 'Income', sub: 'Income', description: 'Amazon Marketpl', account: 'Credit Card' }], [], '2026-12-10');
+  ok(t.refunds === 3895 && t.payments === 0 && t.total === -2895, `merchant-named income is a refund in its cycle (${t.refunds}, total ${t.total})`);
   t = m.statementFor('Credit Card', 0, [...es, { id: 'r', date: '2026-12-05', amount: 150, type: 'Income', category: 'Refund', account: 'Credit Card' }, { id: 'cp', date: '2026-12-06', amount: 400, type: 'Income', category: 'Income', sub: 'Income', description: 'Card payment', account: 'Credit Card' }], [], '2026-12-10');
   ok(t.credits === 550 && t.total === 450, `a refund (category) and a card payment (description) still credit: ${t.credits}, total ${t.total}`);
   const conv = [...es, { id: 'tv', date: '2026-12-02', amount: 9000, type: 'Expense', category: 'Shopping', account: 'Credit Card' }];
