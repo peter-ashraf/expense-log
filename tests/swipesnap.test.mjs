@@ -1,0 +1,17 @@
+import { resolveSwipeSnap as r } from '../ui/src/lib/swipeSnap.js';
+let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } else console.log('ok  :', m); };
+ok(r({ startState: 'left', offset: 80, velocity: 900 }) === 'closed', 'open-left + big swipe right -> closed, never right');
+ok(r({ startState: 'left', offset: 0, velocity: 0 }) === 'closed', 'open-left dragged to rest -> closed');
+ok(r({ startState: 'left', offset: -125, velocity: 0 }) === 'left', 'open-left barely moved stays open');
+ok(r({ startState: 'left', offset: -120, velocity: 500 }) === 'closed', 'open-left flicked toward rest -> closed');
+ok(r({ startState: 'right', offset: -90, velocity: -900 }) === 'closed', 'open-right + big swipe left -> closed, never left');
+ok(r({ startState: 'right', offset: 90, velocity: 0 }) === 'right', 'open-right barely moved stays open');
+ok(r({ startState: 'closed', offset: -80, velocity: 0 }) === 'left', 'closed + long left swipe opens Copy/Delete');
+ok(r({ startState: 'closed', offset: -10, velocity: -400 }) === 'left', 'closed + left flick opens');
+ok(r({ startState: 'closed', offset: 50, velocity: 0 }) === 'right', 'closed + long right swipe opens Plan');
+ok(r({ startState: 'closed', offset: 50, velocity: 0, canRight: false }) === 'closed', 'right disabled -> closed');
+ok(r({ startState: 'closed', offset: -30, velocity: 0 }) === 'closed', 'short left swipe -> closed');
+ok(r({ startState: 'closed', offset: 20, velocity: 100 }) === 'closed', 'short right swipe -> closed');
+console.log(fails ? `\n${fails} FAILED` : '\nall passed');
+process.exit(fails ? 1 : 0);

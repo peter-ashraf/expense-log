@@ -4,6 +4,7 @@ import { motion, useMotionValue, animate } from 'motion/react';
 import { Copy, Trash2, MapPin, Check, Layers } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
+import { resolveSwipeSnap, SWIPE_WIDTHS } from '../lib/swipeSnap';
 import { useLongPress } from '../lib/useLongPress';
 
 export default function SwipeableTxRow({
@@ -29,6 +30,7 @@ export default function SwipeableTxRow({
   const [openSide, setOpenSide] = useState(null);   // 'left' (Copy/Delete) | 'right' (Installments) | null
   const isOpen = openSide !== null;
   const draggingRef = useRef(false);
+  const startStateRef = useRef('closed');
   const [pressed, setPressed] = useState(false);
   const lp = useLongPress(
     () => {
@@ -56,18 +58,19 @@ export default function SwipeableTxRow({
 
   const handleDragStart = () => {
     draggingRef.current = true;
+    startStateRef.current = openSide || 'closed';
     stopPress();
     if (showSwipeHint && onFirstSwipe) onFirstSwipe();
   };
 
   const handleDragEnd = (_, info) => {
-    const offset = x.get();
-    if (offset < -52 || info.velocity.x < -300) {
+    const snap = resolveSwipeSnap({ startState: startStateRef.current, offset: x.get(), velocity: info.velocity.x, canRight: canInst });
+    if (snap === 'left') {
       setOpenSide('left');
-      animate(x, -132, { type: 'spring', stiffness: 480, damping: 36 });
-    } else if (canInst && (offset > 40 || info.velocity.x > 300)) {
+      animate(x, -SWIPE_WIDTHS.left, { type: 'spring', stiffness: 480, damping: 36 });
+    } else if (snap === 'right') {
       setOpenSide('right');
-      animate(x, 92, { type: 'spring', stiffness: 480, damping: 36 });
+      animate(x, SWIPE_WIDTHS.right, { type: 'spring', stiffness: 480, damping: 36 });
     } else {
       closeRow();
     }
@@ -158,7 +161,10 @@ export default function SwipeableTxRow({
           userSelect: 'none',
         }}
         drag={canSwipe ? 'x' : false}
-        dragConstraints={{ left: -136, right: canInst ? 96 : 0 }}
+        dragConstraints={{
+          left: openSide === 'right' ? 0 : -136,
+          right: openSide === 'left' ? 0 : canInst ? 96 : 0,
+        }}
         dragElastic={0.12}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
