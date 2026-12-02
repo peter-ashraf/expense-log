@@ -424,8 +424,9 @@ export default function ActivityView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             transition={{ duration: 0.18 }}
-            className="absolute bottom-24 inset-x-3 z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
+            className="absolute inset-x-3 z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
             style={{
+              bottom: 'calc(6rem + max(0px, var(--safe-b, env(safe-area-inset-bottom)) - 12px))',   // clear the tab bar and the home-indicator inset
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
               backdropFilter: 'blur(20px)',
