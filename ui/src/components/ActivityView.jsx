@@ -25,7 +25,6 @@ export default function ActivityView({
   setPlaceFilter,
   privacyBlur = false,
   onEditTx,
-  onCopyTx,
   onDeleteTx,
   onInstallmentsTx,
   onBulkDelete,
@@ -350,7 +349,6 @@ export default function ActivityView({
                     catOrder={categories.order}
                     currency={currency}
                     onEdit={onEditTx}
-                    onCopy={onCopyTx}
                     onDelete={onDeleteTx}
                     onInstallments={onInstallmentsTx}
                     privacyBlur={privacyBlur}
@@ -403,7 +401,6 @@ export default function ActivityView({
                       catOrder={categories.order}
                       currency={currency}
                       onEdit={onEditTx}
-                      onCopy={onCopyTx}
                       onDelete={onDeleteTx}
                       onInstallments={onInstallmentsTx}
                       privacyBlur={privacyBlur}

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, useMotionValue, useTransform, animate } from 'motion/react';
-import { Copy, Trash2, MapPin, Check, Layers } from 'lucide-react';
+import { Pencil, Trash2, MapPin, Check, Layers } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
 import { resolveSwipeSnap, SWIPE_WIDTHS } from '../lib/swipeSnap';
@@ -13,7 +13,6 @@ export default function SwipeableTxRow({
   catOrder = [],
   currency = 'EGP',
   onEdit,
-  onCopy,
   onDelete,
   onInstallments,   // card expenses: swipe right → convert to installments (or open the plan)
   privacyBlur = false,
@@ -27,7 +26,7 @@ export default function SwipeableTxRow({
   isViewer = false,
 }) {
   const x = useMotionValue(0);
-  const [openSide, setOpenSide] = useState(null);   // 'left' (Duplicate/Delete) | 'right' (Installments) | null
+  const [openSide, setOpenSide] = useState(null);   // 'left' (Edit/Delete) | 'right' (Installments) | null
   const isOpen = openSide !== null;
   const draggingRef = useRef(false);
   const startStateRef = useRef('closed');
@@ -156,15 +155,15 @@ export default function SwipeableTxRow({
             type="button"
             tabIndex={isOpen ? 0 : -1}
             aria-hidden={isOpen ? undefined : true}
-            aria-label={`Duplicate ${tx.title} to today`}
+            aria-label={`Edit ${tx.title}`}
             onClick={() => {
               closeRow();
-              onCopy?.(tx);
+              onEdit?.(tx);
             }}
             className="h-[calc(100%-8px)] w-[58px] rounded-xl bg-indigo-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
           >
-            <Copy size={14} />
-            <span>Duplicate</span>
+            <Pencil size={14} />
+            <span>Edit</span>
           </button>
           <button
             type="button"

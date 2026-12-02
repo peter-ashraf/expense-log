@@ -67,7 +67,6 @@ export default function HomeView({
   activeFlipMode = null,
   onOpenBreakdown,
   onEditTx,
-  onCopyTx,
   onDeleteTx,
   onInstallmentsTx,
   onNavigateActivity,
@@ -1043,7 +1042,6 @@ export default function HomeView({
                 catOrder={catOrder}
                 currency={currency}
                 onEdit={onEditTx}
-                onCopy={onCopyTx}
                 onDelete={onDeleteTx}
                 onInstallments={onInstallmentsTx}
                 privacyBlur={privacyBlur}
