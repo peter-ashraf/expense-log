@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Priv from './Priv';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useIsPresent } from 'motion/react';
@@ -144,6 +144,13 @@ export default function ActivityView({
     setSelectedIds([]);
     setBulkSubmenu(null);
   };
+
+  useEffect(() => {
+    if (!selectMode) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') exitSelectMode(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   return (
     <div
@@ -427,8 +434,22 @@ export default function ActivityView({
           >
             {selectMode ? (
               <>
-                <div className="flex items-center justify-between">
-                  <div className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={exitSelectMode}
+                    aria-label="Cancel selection"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-pill)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <X size={12} />
+                    <span>Cancel</span>
+                  </button>
+                  <div className="text-[12px] font-bold flex-1 min-w-0 truncate" style={{ color: 'var(--text-primary)' }}>
                     {selectedIds.length} selected ·{' '}
                     <span className={`tabular-nums`} style={{ color: 'var(--accent)' }}>
                       <Priv on={privacyBlur} mask="••••">
