@@ -246,5 +246,17 @@ ok(m.planPayDay({}, 20) === 20 && m.planPayDay({}, 0) === 1 && m.planPayDay({ pa
   ok(m.cardBalance({ ...card, closingDay: 0 }, [{ ...buy('o', '2026-11-01', 999), account: 'Other' }], [], '2026-12-02').balance === 0, 'other accounts ignored');
 }
 
+// amount due = min(prevDue, max(0, running balance))
+{
+  const card = { name: 'CIB', type: 'card', closingDay: 5, creditLimit: 150000 };
+  const es = [{ id: 'a', date: '2026-10-20', amount: 10000, type: 'Expense', account: 'CIB', category: 'Shopping' }];
+  let c = m.cardCredit(card, es, [], '2026-12-02');
+  ok(c.statement.prevDue === 10000 && c.due === 10000, `balance covers it: due ${c.due}`);
+  c = m.cardCredit({ ...card, balanceAnchor: 4000, balanceAnchorDate: '2026-12-01' }, es, [], '2026-12-02');
+  ok(c.due === 4000, `balance 4,000 < prevDue: due ${c.due}`);
+  c = m.cardCredit({ ...card, balanceAnchor: -500, balanceAnchorDate: '2026-12-01' }, es, [], '2026-12-02');
+  ok(c.due === 0 && !c.overdue, `balance <= 0: nothing due (${c.due})`);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
