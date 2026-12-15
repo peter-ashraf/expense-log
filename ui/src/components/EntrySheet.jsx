@@ -34,6 +34,7 @@ import {
 } from '../lib/bridge';
 import CategoryIcon from './CategoryIcon';
 import SlidingHighlight from './SlidingHighlight';
+import { magicMovePill, sparkleBurst, popElement } from '../lib/quickAnim';
 
 const SpeechRec =
   typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -87,6 +88,8 @@ export default function EntrySheet({
 }) {
   const dragControls = useDragControls();
   const recRef = useRef(null);
+  const quickCatBtnRefs = useRef({});
+  const addSelectedBtnRef = useRef(null);
 
   const [mode, setMode] = useState('keypad'); // 'keypad' | 'details' | 'calendar' | 'quick'
   const [isEditingLatched, setIsEditingLatched] = useState(false);
@@ -547,7 +550,7 @@ export default function EntrySheet({
     setExpandedCatIdx(null);
   };
 
-  const applyInlineCategory = (idx, cat, sub) => {
+  const applyInlineCategory = (idx, cat, sub, fromEl = null) => {
     const item = effectiveQuickItems[idx];
     if (!item) return;
     setQuickEdits((prev) => ({
@@ -557,6 +560,15 @@ export default function EntrySheet({
     setSelectedQuickIdx((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
     setExpandedCatIdx(null);
     setInlineCatPick('');
+    const targetBtn = quickCatBtnRefs.current[idx];
+    if (fromEl && targetBtn) {
+      magicMovePill(fromEl, targetBtn, `${cat} › ${sub}`).then(() => {
+        sparkleBurst(targetBtn, 9);
+        popElement(addSelectedBtnRef.current);
+      });
+    } else {
+      popElement(addSelectedBtnRef.current);
+    }
   };
 
   const handlePasteQuick = async () => {
@@ -1452,6 +1464,10 @@ export default function EntrySheet({
                                     <span>Income</span>
                                   ) : (
                                     <button
+                                      ref={(el) => {
+                                        if (el) quickCatBtnRefs.current[idx] = el;
+                                        else delete quickCatBtnRefs.current[idx];
+                                      }}
                                       type="button"
                                       onClick={() => {
                                         if (isExpanded) {
@@ -1505,57 +1521,61 @@ export default function EntrySheet({
                             </div>
 
                             {/* Fast inline category & sub-category picker */}
-                            {isExpanded && item.type !== 'Income' && (
-                              <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {(categories.order || []).map((cat) => {
-                                    const active = activeInlineCat === cat;
-                                    return (
-                                      <button
-                                        key={cat}
-                                        type="button"
-                                        onClick={() => {
-                                          const subs = categories.map[cat] || [];
-                                          if (subs.length <= 1) {
-                                            applyInlineCategory(idx, cat, subs[0] || cat);
-                                          } else {
-                                            setInlineCatPick(cat);
-                                          }
-                                        }}
-                                        className="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors"
-                                        style={{
-                                          backgroundColor: active ? 'var(--accent)' : 'var(--bg-pill)',
-                                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                                          color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
-                                        }}
-                                      >
-                                        {cat}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                                {activeInlineCat && activeInlineSubs.length > 1 && (
-                                  <div className="flex flex-wrap gap-1.5 pl-1">
-                                    {activeInlineSubs.map((sub) => {
-                                      const activeSub = item.category === activeInlineCat && item.sub === sub;
-                                      return (
-                                        <button
-                                          key={sub}
-                                          type="button"
-                                          onClick={() => applyInlineCategory(idx, activeInlineCat, sub)}
-                                          className="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
-                                          style={{
-                                            backgroundColor: activeSub ? 'var(--accent-soft)' : 'var(--bg-sheet)',
-                                            borderColor: activeSub ? 'var(--accent)' : 'var(--border-strong)',
-                                            color: activeSub ? 'var(--accent)' : 'var(--text-primary)',
-                                          }}
-                                        >
-                                          {sub}
-                                        </button>
-                                      );
-                                    })}
+                            {item.type !== 'Income' && (
+                              <div className={`quick-accordion ${isExpanded ? 'open' : ''}`}>
+                                <div className="quick-accordion-inner">
+                                  <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {(categories.order || []).map((cat) => {
+                                        const active = activeInlineCat === cat;
+                                        return (
+                                          <button
+                                            key={cat}
+                                            type="button"
+                                            onClick={(e) => {
+                                              const subs = categories.map[cat] || [];
+                                              if (subs.length <= 1) {
+                                                applyInlineCategory(idx, cat, subs[0] || cat, e.currentTarget);
+                                              } else {
+                                                setInlineCatPick(cat);
+                                              }
+                                            }}
+                                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors"
+                                            style={{
+                                              backgroundColor: active ? 'var(--accent)' : 'var(--bg-pill)',
+                                              borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                                              color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
+                                            }}
+                                          >
+                                            {cat}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    {activeInlineCat && activeInlineSubs.length > 1 && (
+                                      <div className="flex flex-wrap gap-1.5 pl-1">
+                                        {activeInlineSubs.map((sub) => {
+                                          const activeSub = item.category === activeInlineCat && item.sub === sub;
+                                          return (
+                                            <button
+                                              key={sub}
+                                              type="button"
+                                              onClick={(e) => applyInlineCategory(idx, activeInlineCat, sub, e.currentTarget)}
+                                              className="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
+                                              style={{
+                                                backgroundColor: activeSub ? 'var(--accent-soft)' : 'var(--bg-sheet)',
+                                                borderColor: activeSub ? 'var(--accent)' : 'var(--border-strong)',
+                                                color: activeSub ? 'var(--accent)' : 'var(--text-primary)',
+                                              }}
+                                            >
+                                              {sub}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
-                                )}
+                                </div>
                               </div>
                             )}
                           </div>
@@ -1714,6 +1734,7 @@ export default function EntrySheet({
                 {mode === 'quick' && (
                   <>
                     <button
+                      ref={addSelectedBtnRef}
                       type="button"
                       disabled={readySelectedRows.length === 0 && missingCatIndices.length === 0}
                       onClick={() => {
