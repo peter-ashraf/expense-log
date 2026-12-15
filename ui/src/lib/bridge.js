@@ -12,10 +12,16 @@ import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.27.0';
-export const SCRIPT_LATEST = 18;
+export const APP_VERSION = '3.28.0';
+export const SCRIPT_LATEST = 19;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
+export function markSmsDone(ids) {
+  const cleanIds = (ids || []).filter(Boolean);
+  if (!cleanIds.length) return;
+  smsRemember(cleanIds);
+  store.smsDone(cleanIds).catch(() => {});
+}
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
@@ -427,7 +433,6 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         done.push(m.id);
       }
       if (!lk.isLocked()) {
-        if (review.length) done.push(...review.map((m) => m.id));
         if (logged.length) {
           store.addMany(logged.map((r) => toData(r)));
           util.haptic(14);

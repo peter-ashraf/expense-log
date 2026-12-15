@@ -18,7 +18,7 @@
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 18;
+var SCRIPT_VERSION = 19;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -759,9 +759,11 @@ function validate_(t) {
     var cats = readCategories_().map;
     category = String(t.category || '');
     sub = String(t.sub || '');
-    if (!cats[category]) throw new Error('Unknown category "' + category + '".');
-    // older rows sometimes repeat the category as the sub-category; keep accepting those
-    if (cats[category].indexOf(sub) < 0 && sub !== category) throw new Error('Unknown sub-category "' + sub + '".');
+    if (category !== '' || sub !== '') {
+      if (!cats[category]) throw new Error('Unknown category "' + category + '".');
+      // older rows sometimes repeat the category as the sub-category; keep accepting those
+      if (cats[category].indexOf(sub) < 0 && sub !== category) throw new Error('Unknown sub-category "' + sub + '".');
+    }
   }
   var account = resolveAccount_(t.account);
   return { year: y, month0: mo - 1, date: dt, description: String(t.description || '').trim().slice(0, 200),

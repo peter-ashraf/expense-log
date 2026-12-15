@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, useMotionValue, useTransform, animate } from 'motion/react';
-import { Pencil, Trash2, MapPin, Check, Layers } from 'lucide-react';
+import { Pencil, Trash2, MapPin, Check, Layers, AlertTriangle } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
 import { resolveSwipeSnap, SWIPE_WIDTHS } from '../lib/swipeSnap';
@@ -280,9 +280,22 @@ export default function SwipeableTxRow({
           </div>
 
           <div className="flex items-center gap-1.5 text-[11px] truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            <span className="truncate">
-              {isIncome ? 'Income' : `${tx.category} · ${tx.subCategory || tx.sub || ''}`}
-            </span>
+            {!isIncome && !tx.category ? (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  color: 'var(--warning, #F59E0B)',
+                }}
+              >
+                <AlertTriangle size={10} />
+                Missing category
+              </span>
+            ) : (
+              <span className="truncate">
+                {isIncome ? 'Income' : `${tx.category} · ${tx.subCategory || tx.sub || ''}`}
+              </span>
+            )}
             {accounts.length > 1 && tx.account && (
               <>
                 <span>·</span>

@@ -15,6 +15,8 @@ import {
   Mic,
   ClipboardPaste,
   Layers,
+  AlertTriangle,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAmt, formatEGP, safeEvalMath } from '../lib/helpers';
@@ -63,6 +65,8 @@ export default function EntrySheet({
   onClose,
   editingTx,
   initialQuickText = '',
+  initialQuickMsgs = [],
+  onDismissSmsIds,
   activeAccount,
   accounts = [],
   categories = { order: [], map: {} },
@@ -110,6 +114,11 @@ export default function EntrySheet({
   // Quick Add state
   const [quickText, setQuickText] = useState('');
   const [selectedQuickIdx, setSelectedQuickIdx] = useState([]);
+  const [editingQuickIdx, setEditingQuickIdx] = useState(null);
+  const [quickEdits, setQuickEdits] = useState({});
+  const [expandedCatIdx, setExpandedCatIdx] = useState(null);
+  const [inlineCatPick, setInlineCatPick] = useState('');
+  const [missingCatModalOpen, setMissingCatModalOpen] = useState(false);
   const [listening, setListening] = useState(false);
 
   // Calendar month
@@ -147,12 +156,17 @@ export default function EntrySheet({
 
     setIsEditingLatched(Boolean(editingTx));
     setLatchedEditingTx(editingTx || null);
+    setEditingQuickIdx(null);
+    setQuickEdits({});
+    setExpandedCatIdx(null);
+    setInlineCatPick('');
+    setMissingCatModalOpen(false);
 
     if (editingTx) {
       setMode('details');
       setTxType(editingTx.type === 'income' ? 'income' : 'expense');
       setExpr(String(editingTx.origAmount ?? editingTx.amount));
-      setCategory(editingTx.category || defCat);
+      setCategory(editingTx.category || '');
       setSubCategory(editingTx.subCategory || editingTx.sub || '');
       setAccount(editingTx.account || defAcc);
       setDate(editingTx.date || today);
@@ -456,6 +470,17 @@ export default function EntrySheet({
     });
   }, [quickText, today, categories, accounts, allEntries, fuelCutoff, fuelVehiclesKey]);
 
+  const quickKey = (item, idx) => `${item?.raw || ''}::${idx}`;
+
+  const effectiveQuickItems = useMemo(
+    () =>
+      parsedQuickItems.map((item, idx) => {
+        const patch = quickEdits[quickKey(item, idx)];
+        return patch ? { ...item, ...patch } : item;
+      }),
+    [parsedQuickItems, quickEdits]
+  );
+
   useEffect(() => {
     setSelectedQuickIdx(
       parsedQuickItems
@@ -468,8 +493,71 @@ export default function EntrySheet({
     Boolean(r.amount) && (r.currency === 'EGP' || !r.currency || r.currency === currency) && (r.type === 'Income' || (r.category && r.sub));
 
   const readySelectedRows = selectedQuickIdx
-    .map((i) => parsedQuickItems[i])
+    .map((i) => effectiveQuickItems[i])
     .filter((r) => r && canQuickAddRow(r));
+
+  const missingCatIndices = effectiveQuickItems
+    .map((r, i) => (!r.installment && r.amount && (r.currency === 'EGP' || !r.currency || r.currency === currency) && r.type !== 'Income' && (!r.category || !r.sub) ? i : -1))
+    .filter((i) => i >= 0);
+
+  const dismissSmsForRows = (rowsOrAll) => {
+    if (!onDismissSmsIds || !initialQuickMsgs.length) return;
+    const ids =
+      rowsOrAll === 'all'
+        ? initialQuickMsgs.map((m) => m.id)
+        : initialQuickMsgs
+            .filter((m) => rowsOrAll.some((r) => r.raw && m.text.includes(r.raw)))
+            .map((m) => m.id);
+    if (ids.length) onDismissSmsIds(ids);
+  };
+
+  const toQuickPayload = (r, allowBlank = false) => {
+    const defAcc = accounts[0]?.name || '';
+    const isInc = r.type === 'Income';
+    return {
+      date: r.date || today,
+      description: r.description || r.seller || '',
+      seller: r.seller || '',
+      amount: r.amount,
+      type: r.type || 'Expense',
+      category: isInc ? 'Income' : r.category || (allowBlank ? '' : ''),
+      sub: isInc ? 'Income' : r.sub || (allowBlank ? '' : ''),
+      account: r.account || defAcc,
+      location: r.location || '',
+    };
+  };
+
+  const commitQuickRows = (rows, { allowBlank = false, dismissAll = false } = {}) => {
+    if (!rows.length) return;
+    onAddMultipleTx(rows.map((r) => toQuickPayload(r, allowBlank)));
+    dismissSmsForRows(dismissAll ? 'all' : rows);
+    const totalNonInst = effectiveQuickItems.filter((r) => !r.installment).length;
+    if (dismissAll || rows.length >= totalNonInst) {
+      onClose();
+      return;
+    }
+    setQuickText((prev) => {
+      let next = prev;
+      for (const r of rows) {
+        if (r.raw) next = next.replace(r.raw, '');
+      }
+      return next.replace(/\n{3,}/g, '\n\n').trim();
+    });
+    setQuickEdits({});
+    setExpandedCatIdx(null);
+  };
+
+  const applyInlineCategory = (idx, cat, sub) => {
+    const item = effectiveQuickItems[idx];
+    if (!item) return;
+    setQuickEdits((prev) => ({
+      ...prev,
+      [quickKey(item, idx)]: { ...(prev[quickKey(item, idx)] || {}), category: cat, sub },
+    }));
+    setSelectedQuickIdx((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
+    setExpandedCatIdx(null);
+    setInlineCatPick('');
+  };
 
   const handlePasteQuick = async () => {
     try {
@@ -578,7 +666,10 @@ export default function EntrySheet({
   const showBackButton = mode === 'calendar' || (mode === 'details' && !isEditingLatched);
   const handleBack = () => {
     if (mode === 'calendar') setMode('details');
-    else if (mode === 'details' && !isEditingLatched) setMode('keypad');
+    else if (mode === 'details' && editingQuickIdx !== null) {
+      setEditingQuickIdx(null);
+      setMode('quick');
+    } else if (mode === 'details' && !isEditingLatched) setMode('keypad');
   };
 
 
@@ -833,8 +924,19 @@ export default function EntrySheet({
                   {txType === 'expense' && (
                     <>
                       <div>
-                        <div className="text-[11px] font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>
-                          Category
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                            Category
+                          </span>
+                          {!category && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                              style={{ backgroundColor: 'rgba(245, 158, 11, 0.14)', color: 'var(--warning, #F59E0B)' }}
+                            >
+                              <AlertTriangle size={10} />
+                              Missing category — tap one below
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {catNames.map((cat) => {
@@ -1262,14 +1364,14 @@ export default function EntrySheet({
                   {/* Parsed Preview Cards */}
                   <div className="space-y-2">
                     <div className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                      Parsed Preview ({parsedQuickItems.length})
+                      Parsed Preview ({effectiveQuickItems.length})
                     </div>
-                    {parsedQuickItems.length === 0 ? (
+                    {effectiveQuickItems.length === 0 ? (
                       <div className="p-4 rounded-2xl border text-center text-[12px]" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                         Paste a bank SMS or type something like &ldquo;coffee 45&rdquo;.
                       </div>
                     ) : (
-                      parsedQuickItems.map((item, idx) => {
+                      effectiveQuickItems.map((item, idx) => {
                         if (item.installment) {
                           return (
                             <InstallmentSmsCard
@@ -1279,74 +1381,183 @@ export default function EntrySheet({
                               accounts={accounts}
                               categories={categories}
                               currency={currency}
-                              onDone={() => setQuickText((t) => t.replace(item.raw, '').trim())}
+                              onDone={() => {
+                                dismissSmsForRows([item]);
+                                setQuickText((t) => t.replace(item.raw, '').trim());
+                              }}
                             />
                           );
                         }
                         const checked = selectedQuickIdx.includes(idx);
                         const can = canQuickAddRow(item);
+                        const isExpanded = expandedCatIdx === idx;
+                        const activeInlineCat = inlineCatPick || item.category || '';
+                        const activeInlineSubs = activeInlineCat ? categories.map[activeInlineCat] || [] : [];
+                        const openRowInDetails = () => {
+                          setEditingQuickIdx(idx);
+                          setExpandedCatIdx(null);
+                          setTxType(item.type === 'Income' ? 'income' : 'expense');
+                          setExpr(String(item.amount || 0));
+                          setCategory(item.category || '');
+                          setSubCategory(item.sub || '');
+                          setAccount(item.account || account);
+                          setDate(item.date || today);
+                          setSeller(item.seller || '');
+                          setNote(item.description || '');
+                          setNoteEdited(true);
+                          setLocationRaw(item.location || '');
+                          setMode('details');
+                        };
                         return (
                           <div
                             key={`${item.raw}-${idx}`}
-                            className="p-2.5 rounded-2xl border flex items-center gap-2.5"
-                            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                            className="p-2.5 rounded-2xl border space-y-2"
+                            style={{
+                              backgroundColor: 'var(--bg-card)',
+                              borderColor: !can && item.type !== 'Income' ? 'rgba(245, 158, 11, 0.45)' : 'var(--border-subtle)',
+                            }}
                           >
-                            <button
-                              type="button"
-                              disabled={!can}
-                              onClick={() =>
-                                setSelectedQuickIdx((prev) =>
-                                  prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx]
-                                )
-                              }
-                              className="w-5 h-5 rounded-full border flex items-center justify-center shrink-0 disabled:opacity-35"
-                              style={{
-                                backgroundColor: checked ? 'var(--accent)' : 'transparent',
-                                borderColor: checked ? 'var(--accent)' : 'var(--border-strong)',
-                                color: '#fff',
-                              }}
-                              aria-label="Toggle row"
-                            >
-                              {checked && <Check size={12} strokeWidth={3} />}
-                            </button>
+                            <div className="flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                disabled={!can}
+                                onClick={() =>
+                                  setSelectedQuickIdx((prev) =>
+                                    prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx]
+                                  )
+                                }
+                                className="w-5 h-5 rounded-full border flex items-center justify-center shrink-0 disabled:opacity-35"
+                                style={{
+                                  backgroundColor: checked ? 'var(--accent)' : 'transparent',
+                                  borderColor: checked ? 'var(--accent)' : 'var(--border-strong)',
+                                  color: '#fff',
+                                }}
+                                aria-label="Toggle row"
+                              >
+                                {checked && <Check size={12} strokeWidth={3} />}
+                              </button>
 
-                            <CategoryIcon category={item.type === 'Income' ? 'Income' : item.category} />
+                              <CategoryIcon category={item.type === 'Income' ? 'Income' : item.category} />
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                // Load row into Details mode for category/note adjustment
-                                setTxType(item.type === 'Income' ? 'income' : 'expense');
-                                setExpr(String(item.amount || 0));
-                                setCategory(item.category || categories.order[0] || '');
-                                setSubCategory(item.sub || '');
-                                setAccount(item.account || account);
-                                setDate(item.date || today);
-                                setSeller(item.seller || '');
-                                setNote(item.description || '');
-                                setNoteEdited(true);
-                                if (item.location) setLocationRaw(item.location);
-                                setMode('details');
-                              }}
-                              className="flex-1 min-w-0 text-left"
-                            >
-                              <div className="text-[13px] font-bold truncate">
-                                {item.description || item.seller || 'Transaction'}
+                              <div className="flex-1 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={openRowInDetails}
+                                  className="w-full text-left text-[13px] font-bold truncate"
+                                >
+                                  {item.description || item.seller || 'Transaction'}
+                                </button>
+                                <div className="flex items-center gap-1 text-[11px] truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                                  {item.type === 'Income' ? (
+                                    <span>Income</span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isExpanded) {
+                                          setExpandedCatIdx(null);
+                                          setInlineCatPick('');
+                                        } else {
+                                          setExpandedCatIdx(idx);
+                                          setInlineCatPick(item.category || '');
+                                        }
+                                      }}
+                                      className="inline-flex items-center gap-1 font-semibold underline-offset-2 hover:underline"
+                                      style={{
+                                        color: item.category && item.sub ? 'var(--accent)' : 'var(--warning, #F59E0B)',
+                                      }}
+                                    >
+                                      {!item.category || !item.sub ? (
+                                        <>
+                                          <AlertTriangle size={11} />
+                                          <span>Tap to pick category</span>
+                                        </>
+                                      ) : (
+                                        <span>{item.category} › {item.sub}</span>
+                                      )}
+                                    </button>
+                                  )}
+                                  <span className="truncate">
+                                    · {item.account}
+                                    {item.dup ? ' · Duplicate' : ''}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                                {item.type === 'Income'
-                                  ? 'Income'
-                                  : item.category
-                                    ? `${item.category} › ${item.sub}`
-                                    : 'Tap to pick category'}{' '}
-                                · {item.account}
-                                {item.dup ? ' · Duplicate' : ''}
-                              </div>
-                            </button>
 
-                            <div className="text-[14px] font-extrabold tabular-nums shrink-0">
-                              {formatAmt(item.amount)} {item.currency || currency}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="text-[14px] font-extrabold tabular-nums">
+                                  {formatAmt(item.amount)} {item.currency || currency}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={openRowInDetails}
+                                  aria-label="Edit details"
+                                  className="w-7 h-7 rounded-full flex items-center justify-center border"
+                                  style={{
+                                    backgroundColor: 'var(--bg-pill)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  <Pencil size={12} />
+                                </button>
+                              </div>
                             </div>
+
+                            {/* Fast inline category & sub-category picker */}
+                            {isExpanded && item.type !== 'Income' && (
+                              <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(categories.order || []).map((cat) => {
+                                    const active = activeInlineCat === cat;
+                                    return (
+                                      <button
+                                        key={cat}
+                                        type="button"
+                                        onClick={() => {
+                                          const subs = categories.map[cat] || [];
+                                          if (subs.length <= 1) {
+                                            applyInlineCategory(idx, cat, subs[0] || cat);
+                                          } else {
+                                            setInlineCatPick(cat);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors"
+                                        style={{
+                                          backgroundColor: active ? 'var(--accent)' : 'var(--bg-pill)',
+                                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                                          color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
+                                        }}
+                                      >
+                                        {cat}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {activeInlineCat && activeInlineSubs.length > 1 && (
+                                  <div className="flex flex-wrap gap-1.5 pl-1">
+                                    {activeInlineSubs.map((sub) => {
+                                      const activeSub = item.category === activeInlineCat && item.sub === sub;
+                                      return (
+                                        <button
+                                          key={sub}
+                                          type="button"
+                                          onClick={() => applyInlineCategory(idx, activeInlineCat, sub)}
+                                          className="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors"
+                                          style={{
+                                            backgroundColor: activeSub ? 'var(--accent-soft)' : 'var(--bg-sheet)',
+                                            borderColor: activeSub ? 'var(--accent)' : 'var(--border-strong)',
+                                            color: activeSub ? 'var(--accent)' : 'var(--text-primary)',
+                                          }}
+                                        >
+                                          {sub}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -1398,57 +1609,119 @@ export default function EntrySheet({
                   </>
                 )}
 
-                {mode === 'details' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleSave}
-                      className={`${
-                        isEditingLatched ? 'col-span-1' : 'col-span-3'
-                      } py-3.5 rounded-2xl text-[14px] font-bold shadow-lg active:scale-[0.98] transition-transform`}
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                    >
-                      {isEditingLatched ? 'Save Changes' : 'Save Transaction'}
-                    </button>
-                    {!isEditingLatched && (
+                {mode === 'details' && (() => {
+                  const isFromQuick = editingQuickIdx !== null;
+                  const currentReady =
+                    evaluatedAmount > 0 && (txType === 'income' || Boolean(category && subCategory));
+                  const nonInstItems = effectiveQuickItems.filter((r) => !r.installment);
+                  const otherReady = effectiveQuickItems
+                    .filter((r, i) => i !== editingQuickIdx && !r.installment)
+                    .every((r) => canQuickAddRow(r));
+                  const canSaveAllFromDetails =
+                    isFromQuick && nonInstItems.length > 1 && currentReady && otherReady;
+
+                  const buildCurrentDetailsRow = () => {
+                    const orig = effectiveQuickItems[editingQuickIdx] || {};
+                    const finalLoc =
+                      locationRaw || (placeText.trim() ? util.fmtLoc({ place: placeText.trim() }) : '');
+                    return {
+                      ...orig,
+                      type: txType === 'income' ? 'Income' : 'Expense',
+                      amount: Math.round(evaluatedAmount * 100) / 100,
+                      category: txType === 'income' ? 'Income' : category,
+                      sub: txType === 'income' ? 'Income' : subCategory,
+                      account: account || orig.account || accounts[0]?.name || '',
+                      date,
+                      seller: seller.trim(),
+                      description: note.trim() || seller.trim() || orig.description || '',
+                      location: finalLoc || '',
+                    };
+                  };
+
+                  const handleDetailsPrimary = () => {
+                    if (canSaveAllFromDetails) {
+                      const updated = buildCurrentDetailsRow();
+                      const allRows = effectiveQuickItems
+                        .map((r, i) => (i === editingQuickIdx ? updated : r))
+                        .filter((r) => !r.installment);
+                      commitQuickRows(allRows, { dismissAll: true });
+                      return;
+                    }
+                    if (isFromQuick && nonInstItems.length > 1) {
+                      const orig = effectiveQuickItems[editingQuickIdx];
+                      const updated = buildCurrentDetailsRow();
+                      if (orig) {
+                        setQuickEdits((prev) => ({
+                          ...prev,
+                          [quickKey(orig, editingQuickIdx)]: updated,
+                        }));
+                        if (canQuickAddRow(updated)) {
+                          setSelectedQuickIdx((prev) =>
+                            prev.includes(editingQuickIdx) ? prev : [...prev, editingQuickIdx]
+                          );
+                        }
+                      }
+                      setEditingQuickIdx(null);
+                      setMode('quick');
+                      return;
+                    }
+                    handleSave();
+                  };
+
+                  const primaryLabel = isEditingLatched
+                    ? 'Save Changes'
+                    : canSaveAllFromDetails
+                      ? `Save All (${nonInstItems.length})`
+                      : isFromQuick && nonInstItems.length > 1
+                        ? 'Apply & Back'
+                        : 'Save Transaction';
+
+                  return (
+                    <>
                       <button
                         type="button"
-                        onClick={() => setMode('quick')}
-                        aria-label="Quick Add"
-                        className="col-span-1 py-3.5 px-1 rounded-2xl text-[12px] font-bold border flex items-center justify-center gap-1 active:scale-[0.97] transition-transform"
-                        style={{
-                          backgroundColor: 'var(--bg-pill)',
-                          borderColor: 'var(--border-strong)',
-                          color: 'var(--text-primary)',
-                        }}
+                        onClick={handleDetailsPrimary}
+                        className={`${
+                          isEditingLatched ? 'col-span-1' : 'col-span-3'
+                        } py-3.5 rounded-2xl text-[14px] font-bold shadow-lg active:scale-[0.98] transition-transform`}
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                       >
-                        <Sparkles size={14} style={{ color: 'var(--accent)' }} />
-                        <span>Quick</span>
+                        {primaryLabel}
                       </button>
-                    )}
-                  </>
-                )}
+                      {!isEditingLatched && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingQuickIdx(null);
+                            setMode('quick');
+                          }}
+                          aria-label="Quick Add"
+                          className="col-span-1 py-3.5 px-1 rounded-2xl text-[12px] font-bold border flex items-center justify-center gap-1 active:scale-[0.97] transition-transform"
+                          style={{
+                            backgroundColor: 'var(--bg-pill)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+                          <span>Quick</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {mode === 'quick' && (
                   <>
                     <button
                       type="button"
-                      disabled={readySelectedRows.length === 0}
+                      disabled={readySelectedRows.length === 0 && missingCatIndices.length === 0}
                       onClick={() => {
-                        const defAcc = accounts[0]?.name || '';
-                        const mapped = readySelectedRows.map((r) => ({
-                          date: r.date,
-                          description: r.description || r.seller || '',
-                          seller: r.seller || '',
-                          amount: r.amount,
-                          type: r.type,
-                          category: r.type === 'Income' ? 'Income' : r.category,
-                          sub: r.type === 'Income' ? 'Income' : r.sub,
-                          account: r.account || defAcc,
-                          location: r.location || '',
-                        }));
-                        onAddMultipleTx(mapped);
-                        onClose();
+                        if (missingCatIndices.length > 0) {
+                          setMissingCatModalOpen(true);
+                          return;
+                        }
+                        commitQuickRows(readySelectedRows);
                       }}
                       className="col-span-3 py-3.5 rounded-2xl text-[14px] font-bold shadow-lg disabled:opacity-40 active:scale-[0.98] transition-transform"
                       style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
@@ -1469,6 +1742,90 @@ export default function EntrySheet({
                     </button>
                   </>
                 )}
+              </div>
+            )}
+
+            {/* Warning modal when Quick Add has items missing a category */}
+            {missingCatModalOpen && (
+              <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+                <div
+                  className="w-full max-w-sm rounded-3xl border p-4 space-y-3 shadow-2xl"
+                  style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div
+                      className="w-9 h-9 rounded-2xl flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: 'rgba(245, 158, 11, 0.14)', color: 'var(--warning, #F59E0B)' }}
+                    >
+                      <AlertTriangle size={18} />
+                    </div>
+                    <div>
+                      <div className="text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {missingCatIndices.length} {missingCatIndices.length === 1 ? 'entry has' : 'entries have'} no category
+                      </div>
+                      <p className="text-[12px] mt-0.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        Pick categories now, save everything with a blank category (marked with a warning), or discard unrecognized items.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMissingCatModalOpen(false);
+                        setExpandedCatIdx(missingCatIndices[0]);
+                        setInlineCatPick('');
+                      }}
+                      className="w-full py-2.5 px-3 rounded-2xl text-[13px] font-bold"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      Pick Categories Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const missingRows = missingCatIndices.map((i) => effectiveQuickItems[i]).filter(Boolean);
+                        const combined = [...readySelectedRows, ...missingRows];
+                        setMissingCatModalOpen(false);
+                        commitQuickRows(combined, { allowBlank: true, dismissAll: true });
+                      }}
+                      className="w-full py-2.5 px-3 rounded-2xl text-[13px] font-semibold border"
+                      style={{
+                        backgroundColor: 'var(--bg-pill)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Save All with Blank Category ({readySelectedRows.length + missingCatIndices.length})
+                    </button>
+                    {readySelectedRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMissingCatModalOpen(false);
+                          commitQuickRows(readySelectedRows, { dismissAll: true });
+                        }}
+                        className="w-full py-2.5 px-3 rounded-2xl text-[13px] font-semibold border"
+                        style={{
+                          backgroundColor: 'var(--bg-pill)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        Save Selected ({readySelectedRows.length}) &amp; Discard Unrecognized
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMissingCatModalOpen(false)}
+                      className="w-full py-2 rounded-2xl text-[12px] font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Back
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </motion.div>

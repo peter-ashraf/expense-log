@@ -11,6 +11,7 @@ import {
   mapAccountUi,
   mapEntryToUi,
   mapSubToUi,
+  markSmsDone,
   scopedMonth,
   store,
   subStateOf,
@@ -104,6 +105,7 @@ export default function App() {
   const [editingTx, setEditingTx] = useState(null);
   const [instTarget, setInstTarget] = useState(null);   // { tx } to convert, or { plan } to manage
   const [initialQuickText, setInitialQuickText] = useState('');
+  const [initialQuickMsgs, setInitialQuickMsgs] = useState([]);
   const [breakdownState, setBreakdownState] = useState({
     open: false,
     mode: 'spent',
@@ -175,6 +177,7 @@ export default function App() {
       },
       onSmsReview: (msgs) => {
         setEditingTx(null);
+        setInitialQuickMsgs(msgs);
         setInitialQuickText(msgs.map((m) => m.text).join('\n\n'));
         setSheetOpen(true);
       },
@@ -685,6 +688,7 @@ export default function App() {
                   }}
                   onEditTx={(tx) => {
                     setInitialQuickText('');
+                    setInitialQuickMsgs([]);
                     setEditingTx(tx);
                     setSheetOpen(true);
                   }}
@@ -726,6 +730,7 @@ export default function App() {
                   privacyBlur={privacyBlur}
                   onEditTx={(tx) => {
                     setInitialQuickText('');
+                    setInitialQuickMsgs([]);
                     setEditingTx(tx);
                     setSheetOpen(true);
                   }}
@@ -823,6 +828,7 @@ export default function App() {
                 onSelectTab={handleSelectTab}
                 onOpenAdd={() => {
                   setInitialQuickText('');
+                  setInitialQuickMsgs([]);
                   setEditingTx(null);
                   setSheetOpen(true);
                 }}
@@ -843,9 +849,12 @@ export default function App() {
               setSheetOpen(false);
               setEditingTx(null);
               setInitialQuickText('');
+              setInitialQuickMsgs([]);
             }}
             editingTx={editingTx}
             initialQuickText={initialQuickText}
+            initialQuickMsgs={initialQuickMsgs}
+            onDismissSmsIds={(ids) => markSmsDone(ids)}
             activeAccount={account}
             accounts={mappedAccounts}
             categories={view.categories || { order: [], map: {} }}

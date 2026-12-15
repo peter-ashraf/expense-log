@@ -138,7 +138,27 @@ export function addEntry(data) {
   enqueue({ type: 'add', id, data: clean(data) });
   return id;
 }
-export function updateEntry(id, data) { guard(); enqueue({ type: 'update', id, data: clean(data) }); }
+export function updateEntry(id, data) {
+  guard();
+  const cleaned = clean(data);
+  enqueue({ type: 'update', id, data: cleaned });
+  // Keep any linked installment plan's principal & account in sync with the edited original purchase.
+  const plan = view().plans.find((p) => p.entryId === id);
+  if (plan && cleaned.type === 'Expense' && cleaned.amount > 0) {
+    const newPrincipal = round2(cleaned.amount);
+    const amountChanged = newPrincipal !== round2(plan.principal);
+    const nextAcc = cleaned.account || plan.account;
+    const accountChanged = String(nextAcc).toLowerCase() !== String(plan.account).toLowerCase();
+    if (amountChanged || accountChanged) {
+      saveInstallment({
+        ...plan,
+        principal: newPrincipal,
+        account: nextAcc,
+        monthly: amountChanged ? 0 : plan.monthly,
+      });
+    }
+  }
+}
 export function deleteEntry(id) {
   guard();
   const v = view();
