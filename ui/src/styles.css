@@ -851,3 +851,19 @@ textarea:focus-visible {
 .anim-pop-badge {
   animation: el-pop-badge 340ms cubic-bezier(.2, .9, .3, 1.25) both;
 }
+
+/* Production FAB subtle pulse halo (respects reduced motion) */
+@keyframes el-fab-halo {
+  0%, 100% { box-shadow: 0 10px 26px -6px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent); }
+  50% { box-shadow: 0 10px 26px -6px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+
+.el-fab-halo {
+  animation: el-fab-halo 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .el-fab-halo {
+    animation: none;
+  }
+}

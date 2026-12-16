@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useMotionValue, animate, useReducedMotion } from 'motion/react';
-import NumberFlow from '@number-flow/react';
+import { SlotNumberFlow as NumberFlow, scaleSpring, useAnimSpeed } from '../lib/motionConfig';
 import confetti from 'canvas-confetti';
 import {
   Sparkles,
@@ -212,6 +212,9 @@ export default function ArcWalletStack({
   const [fanExtra, setFanExtra] = useState(0);
   const [cardHeight, setCardHeight] = useState(222);
   const [panelHeight, setPanelHeight] = useState(260);
+  const { speedNum } = useAnimSpeed();
+  const cardSpring = scaleSpring({ type: 'spring', stiffness: 310, damping: 21, mass: 0.85 }, speedNum);
+  const stageSpring = scaleSpring({ type: 'spring', stiffness: 300, damping: 23 }, speedNum);
   const [announcement, setAnnouncement] = useState('');
 
   const dismissY = useMotionValue(0);
@@ -544,7 +547,7 @@ export default function ArcWalletStack({
       <motion.div
         ref={stageRef}
         animate={{ height: stageHeight }}
-        transition={STAGE_SPRING}
+        transition={stageSpring}
         onPointerDown={handleDeckPointerDown}
         onPointerMove={handleDeckPointerMove}
         onPointerUp={handleDeckPointerEnd}
@@ -796,7 +799,7 @@ export default function ArcWalletStack({
               data-pass-card="true"
               data-sub-id={sub.id}
               animate={{ y: targetY }}
-              transition={CARD_SPRING}
+              transition={cardSpring}
               className="absolute top-0 left-0 right-0 pointer-events-none"
               style={{
                 height: cardHeight,

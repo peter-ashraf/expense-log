@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import Priv from './Priv';
-import NumberFlow from '@number-flow/react';
+import {
+  SlotNumberFlow as NumberFlow,
+  scaleDur,
+  scaleSpring,
+  useAnimSpeed,
+} from '../lib/motionConfig';
 import { MapPin, ArrowRight, Sparkles, Store } from 'lucide-react';
 import { formatAmt, formatEGP, getCategoryColor } from '../lib/helpers';
 import { computeAllTime, computeInsights, scopedMonth, topMerchants, util, weeklySeries } from '../lib/bridge';
@@ -24,6 +30,9 @@ export default function InsightsView({
   const [selectedBarIdx, setSelectedBarIdx] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState('');
   const [insightScope, setInsightScope] = useState('month'); // 'month' | 'all'
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const [hoveredBarIdx, setHoveredBarIdx] = useState(null);
+  const [hoveredMerchant, setHoveredMerchant] = useState(null);
 
   const monthShort = month ? util.keyShort(month) : '';
   const [mYear, mNum] = (month || util.currentKey()).split('-').map(Number);
@@ -442,18 +451,35 @@ export default function InsightsView({
             const active =
               selectedBarIdx === null ? i === trendBars.length - 1 : selectedBarIdx === i;
             const hPct = b.value > 0 ? Math.max(10, Math.round((b.value / maxBar) * 100)) : 4;
+            const focusIdx = hoveredBarIdx !== null ? hoveredBarIdx : selectedBarIdx;
+            const dimmed = !prefersReducedMotion && focusIdx !== null && focusIdx !== i;
             return (
               <button
                 key={`${b.label}-${i}`}
                 type="button"
-                onClick={() => setSelectedBarIdx(i)}
+                onClick={() => setSelectedBarIdx(selectedBarIdx === i ? null : i)}
+                onMouseEnter={() => setHoveredBarIdx(i)}
+                onMouseLeave={() => setHoveredBarIdx(null)}
                 className="flex flex-col items-center justify-end h-full gap-1.5 group"
+                style={{ opacity: dimmed ? 0.38 : 1, transition: 'opacity 180ms ease' }}
               >
                 <div className="w-full flex-1 flex items-end justify-center">
-                  <div
-                    className="w-full max-w-[28px] rounded-t-lg transition-all duration-300"
-                    style={{
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { height: 0 }}
+                    animate={{
                       height: `${hPct}%`,
+                      scaleX: !prefersReducedMotion && focusIdx === i ? 1.12 : 1,
+                    }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : {
+                            ...scaleSpring({ type: 'spring', stiffness: 260, damping: 22 }, speedNum),
+                            delay: scaleDur(i * 0.04, speedNum),
+                          }
+                    }
+                    className="w-full max-w-[28px] rounded-t-lg"
+                    style={{
                       backgroundColor: active ? 'var(--accent)' : 'var(--bg-pill)',
                       opacity: active ? 1 : 0.78,
                     }}
@@ -612,11 +638,18 @@ export default function InsightsView({
           </div>
 
           <div className="space-y-2.5">
-            {merchants.map((m) => (
-              <button
+            {merchants.map((m, idx) => {
+              const dimmed = !prefersReducedMotion && hoveredMerchant && hoveredMerchant !== m.name;
+              const focused = !prefersReducedMotion && hoveredMerchant === m.name;
+              return (
+              <motion.button
                 key={m.name}
                 type="button"
                 onClick={() => onNavigateActivity({ search: m.name })}
+                onMouseEnter={() => setHoveredMerchant(m.name)}
+                onMouseLeave={() => setHoveredMerchant(null)}
+                animate={{ opacity: dimmed ? 0.4 : 1, scale: focused ? 1.02 : 1 }}
+                transition={scaleSpring({ type: 'spring', stiffness: 400, damping: 28 }, speedNum)}
                 className="w-full text-left"
               >
                 <div className="flex items-center justify-between text-[12px] mb-1">
@@ -631,16 +664,24 @@ export default function InsightsView({
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
-                  <div
-                    className="h-full rounded-full transition-[width] duration-300"
-                    style={{
-                      width: `${Math.round((m.amt / maxMerchant) * 100)}%`,
-                      backgroundColor: 'var(--accent)',
-                    }}
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { width: 0 }}
+                    animate={{ width: `${Math.round((m.amt / maxMerchant) * 100)}%` }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : {
+                            ...scaleSpring({ type: 'spring', stiffness: 240, damping: 26 }, speedNum),
+                            delay: scaleDur(idx * 0.045, speedNum),
+                          }
+                    }
+                    className="h-full rounded-full"
+                    style={{ backgroundColor: 'var(--accent)' }}
                   />
                 </div>
-              </button>
-            ))}
+              </motion.button>
+              );
+            })}
           </div>
         </div>
       )}

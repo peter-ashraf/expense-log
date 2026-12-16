@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useDragControls } from 'motion/react';
-import NumberFlow from '@number-flow/react';
+import {
+  SlotNumberFlow as NumberFlow,
+  appToast as toast,
+  scaleDur,
+  scaleSpring,
+  useAnimSpeed,
+} from '../lib/motionConfig';
 import {
   X,
   Delete,
@@ -18,7 +24,6 @@ import {
   AlertTriangle,
   Pencil,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { formatAmt, formatEGP, safeEvalMath } from '../lib/helpers';
 import {
   FUEL_BIG_FILL,
@@ -87,6 +92,8 @@ export default function EntrySheet({
   onConvertInstallments,
 }) {
   const dragControls = useDragControls();
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const [tappedKey, setTappedKey] = useState(null);
   const recRef = useRef(null);
   const quickCatBtnRefs = useRef({});
   const addSelectedBtnRef = useRef(null);
@@ -630,7 +637,7 @@ export default function EntrySheet({
 
   useEffect(() => {
     if (open && isDesktop && mode === 'keypad') {
-      const t = setTimeout(() => amountInputRef.current?.focus(), 60);
+      const t = setTimeout(() => amountInputRef.current?.focus({ preventScroll: true }), 60);
       return () => clearTimeout(t);
     }
     return undefined;
@@ -704,12 +711,16 @@ export default function EntrySheet({
             initial={{ y: '105%' }}
             animate={{ y: 0 }}
             exit={{ y: '105%' }}
-            transition={{ duration: 0.38, ease: [0.32, 0.72, 0, 1] }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0.15 }
+                : scaleSpring({ type: 'spring', stiffness: 380, damping: 30 }, speedNum)
+            }
             drag="y"
             dragControls={dragControls}
             dragListener={false}
             dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0.06, bottom: 0.65 }}
+            dragElastic={{ top: 0.14, bottom: 0.75 }}
             onDragEnd={(_, info) => {
               if (info.offset.y > 95 || info.velocity.y > 420) onClose();
             }}
@@ -871,19 +882,34 @@ export default function EntrySheet({
                     ].map((k) => {
                       const isOp = ['÷', '×', '-', '+'].includes(k);
                       return (
-                        <button
+                        <motion.button
                           key={k}
                           type="button"
-                          onClick={() => handleKeyPress(k)}
-                          className="h-12 rounded-2xl text-[18px] font-bold flex items-center justify-center border active:scale-95 transition-transform"
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+                          onClick={() => {
+                            if (!prefersReducedMotion) {
+                              setTappedKey(k);
+                              setTimeout(() => setTappedKey((cur) => (cur === k ? null : cur)), 180);
+                            }
+                            handleKeyPress(k);
+                          }}
+                          className="h-12 rounded-2xl text-[18px] font-bold flex items-center justify-center border transition-colors"
                           style={{
                             backgroundColor: isOp ? 'var(--accent-soft)' : 'var(--bg-card)',
-                            borderColor: 'var(--border-subtle)',
+                            borderColor:
+                              tappedKey === k
+                                ? 'var(--accent)'
+                                : 'var(--border-subtle)',
+                            boxShadow:
+                              tappedKey === k
+                                ? '0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent)'
+                                : undefined,
                             color: isOp ? 'var(--accent)' : 'var(--text-primary)',
                           }}
                         >
                           {k === 'back' ? <Delete size={18} /> : k}
-                        </button>
+                        </motion.button>
                       );
                     })}
                   </div>

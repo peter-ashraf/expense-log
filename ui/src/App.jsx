@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { Toaster, toast } from 'sonner';
+import {
+  DynamicIslandToaster,
+  appToast as toast,
+  scaleDur,
+  scaleSpring,
+  useAnimSpeed,
+} from './lib/motionConfig';
 import {
   budgetForAccount,
   FUEL_BIG_FILL,
@@ -34,21 +40,26 @@ import { InstallmentSheet } from './components/Installments';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
 
-const SCREEN_VARIANTS = {
-  enter: ({ dir, reduced }) => (reduced ? { opacity: 0 } : { opacity: 0, x: dir * 16 }),
-  center: {
-    opacity: 1,
-    x: 0,
-    pointerEvents: 'auto',
-    transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
-  },
-  exit: ({ dir, reduced }) => ({
-    opacity: 0,
-    x: reduced ? 0 : -dir * 14,
-    pointerEvents: 'none',
-    transition: { duration: 0.15, ease: [0.4, 0, 1, 1] },
-  }),
-};
+function buildDepthVariants(speedNum) {
+  return {
+    enter: ({ dir, reduced }) =>
+      reduced ? { opacity: 0 } : { opacity: 0, x: dir * 40, scale: dir > 0 ? 0.96 : 1.03 },
+    center: {
+      opacity: 1,
+      x: 0,
+      scale: 1,
+      pointerEvents: 'auto',
+      transition: scaleSpring({ type: 'spring', stiffness: 340, damping: 32 }, speedNum),
+    },
+    exit: ({ dir, reduced }) => ({
+      opacity: 0,
+      x: reduced ? 0 : -dir * 26,
+      scale: reduced ? 1 : dir > 0 ? 0.95 : 1.02,
+      pointerEvents: 'none',
+      transition: { duration: scaleDur(0.18, speedNum), ease: [0.4, 0, 1, 1] },
+    }),
+  };
+}
 
 function resolveTheme(mode, sysTheme) {
   if (mode === 'light' || mode === 'dark') return mode;
@@ -116,6 +127,8 @@ export default function App() {
 
   const scrollRef = useRef(null);
   const prefersReducedMotion = useReducedMotion();
+  const { animSpeed, speedNum, setAnimSpeed } = useAnimSpeed();
+  const screenVariants = useMemo(() => buildDepthVariants(speedNum), [speedNum]);
   const prevTabRef = useRef(activeTab);
   const tabDirRef = useRef(1);
   if (prevTabRef.current !== activeTab) {
@@ -570,9 +583,14 @@ export default function App() {
 
   const monthObj = monthsList.find((m) => m.key === activeMonthKey) || { label: activeMonthKey };
 
+  const anySheetOpen = sheetOpen || Boolean(instTarget);
+
   return (
     <div id="desktop-backdrop">
-      <div id="phone-shell">
+      <div
+        id="phone-shell"
+        style={anySheetOpen ? { backgroundColor: '#000000' } : undefined}
+      >
         {/* Editorial Grain Overlay */}
         <svg
           className="pointer-events-none absolute inset-0 w-full h-full z-40 editorial-grain"
@@ -589,17 +607,8 @@ export default function App() {
           <rect width="100%" height="100%" filter="url(#editorialNoise)" />
         </svg>
 
-        {/* Sonner Toasts */}
-        <Toaster
-          position="top-center"
-          theme={resolvedTheme}
-          toastOptions={{
-            style: {
-              borderRadius: '16px',
-              fontSize: '12px',
-            },
-          }}
-        />
+        {/* Dynamic Island Toasts */}
+        <DynamicIslandToaster resolvedTheme={resolvedTheme} />
 
         <AnimatePresence mode="wait" initial={false}>
           {!isConnected ? (
@@ -620,15 +629,18 @@ export default function App() {
             <motion.div
               key="stage"
               id="phone-stage"
-              initial={{ opacity: 0 }}
+              initial={false}
               animate={
-                sheetOpen
-                  ? { scale: 0.955, borderRadius: '26px', opacity: 0.88 }
-                  : { scale: 1, borderRadius: '0px', opacity: 1, transitionEnd: { transform: 'none' } }
+                anySheetOpen
+                  ? prefersReducedMotion
+                    ? { opacity: 0.88 }
+                    : { scale: 0.88, y: 16, borderRadius: '24px', opacity: 0.85 }
+                  : { scale: 1, y: 0, borderRadius: '0px', opacity: 1 }
               }
               exit={{ opacity: 0 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 36 }}
-              className="relative flex-1 min-h-0 flex flex-col overflow-hidden origin-top"
+              transition={scaleSpring({ type: 'spring', stiffness: 320, damping: 29 }, speedNum)}
+              className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
+              style={{ backgroundColor: 'var(--bg-app)', transformOrigin: '50% 20%' }}
             >
               <TopBar
                 activeTab={activeTab}
@@ -651,7 +663,7 @@ export default function App() {
                     key={activeTab}
                     ref={scrollRef}
                     custom={screenCustom}
-                    variants={SCREEN_VARIANTS}
+                    variants={screenVariants}
                     initial="enter"
                     animate="center"
                     exit="exit"
@@ -769,6 +781,8 @@ export default function App() {
                   setThemeMode={(m) => store.saveSettings({ theme: m })}
                   glassBars={glassBars}
                   setGlassBars={(g) => store.saveSettings({ glass: g })}
+                  animSpeed={animSpeed}
+                  setAnimSpeed={setAnimSpeed}
                   navStyle={navStyle}
                   setNavStyle={(n) => store.saveSettings({ navStyle: n })}
                   subsStyle={subsStyle}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import NumberFlow from '@number-flow/react';
+import { SlotNumberFlow as NumberFlow, appToast as toast } from '../lib/motionConfig';
 import {
   CreditCard,
   Sliders,
@@ -31,7 +31,6 @@ import {
   Pencil,
   CalendarDays,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { formatAmt, formatEGP } from '../lib/helpers';
 import {
   APP_VERSION,
@@ -70,6 +69,8 @@ export default function SettingsView({
   setThemeMode,
   glassBars,
   setGlassBars,
+  animSpeed = '1',
+  setAnimSpeed,
   navStyle,
   setNavStyle,
   subsStyle,
@@ -1525,6 +1526,25 @@ export default function SettingsView({
                   right={<Segmented size="sm" className="w-[168px]" value={subsStyle} onChange={setSubsStyle} options={[{ id: 'flip', label: '3D Flip' }, { id: 'arc', label: 'Pass Deck' }]} />}
                 />
                 <Row label="Glass bars" sub="Translucent blur on bars and cards" right={<Toggle label="Toggle Glass Bars" checked={glassBars} onChange={setGlassBars} />} />
+                {setAnimSpeed && (
+                  <Row
+                    label="Animation speed"
+                    sub="Motion timing across tabs, sheets, and numbers"
+                    right={
+                      <Segmented
+                        size="sm"
+                        className="w-[168px]"
+                        value={animSpeed}
+                        onChange={setAnimSpeed}
+                        options={[
+                          { id: '0.85', label: '0.85x' },
+                          { id: '1', label: '1x' },
+                          { id: '1.25', label: '1.25x' },
+                        ]}
+                      />
+                    }
+                  />
+                )}
               </Section>
 
               <Section title="Interface" footer="Classic keeps the original interface on the same data and Google Sheet. Switch back from Settings › Appearance anytime.">

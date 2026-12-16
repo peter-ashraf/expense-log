@@ -1,7 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion } from 'motion/react';
-import NumberFlow from '@number-flow/react';
+import {
+  MagneticTiltCard,
+  SlotNumberFlow as NumberFlow,
+  appToast as toast,
+  scaleDur,
+  scaleSpring,
+  useAnimSpeed,
+} from '../lib/motionConfig';
 import confetti from 'canvas-confetti';
 import {
   Eye,
@@ -14,7 +21,6 @@ import {
   ArrowUpRight,
   Check,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import {
   buildPaceSeries,
   formatAmt,
@@ -84,6 +90,8 @@ export default function HomeView({
   const chartSvgRef = useRef(null);
   const [scrubDay, setScrubDay] = useState(null);
   const [streakAnimating, setStreakAnimating] = useState(false);
+  const [hoveredCat, setHoveredCat] = useState(null);
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
 
   const springConfig =
     concept === 'kinetic'
@@ -357,13 +365,14 @@ export default function HomeView({
       )}
 
       {/* Hero Balance Card */}
-      <motion.div
-        ref={heroRef}
-        onPointerMove={handleHeroPointerMove}
-        whileTap={isKinetic ? { scale: 0.985 } : undefined}
-        transition={springConfig}
-        className={`relative p-4 overflow-hidden ${heroClass}`}
-      >
+      <MagneticTiltCard className="rounded-[24px]">
+        <motion.div
+          ref={heroRef}
+          onPointerMove={handleHeroPointerMove}
+          whileTap={isKinetic ? { scale: 0.985 } : undefined}
+          transition={springConfig}
+          className={`relative p-4 overflow-hidden ${heroClass}`}
+        >
         {concept === 'obsidian' && <div className="hero-obsidian-glare" />}
 
         <div className="relative z-10">
@@ -480,10 +489,16 @@ export default function HomeView({
                   backgroundColor: isKinetic ? 'rgba(255,255,255,0.22)' : 'var(--bg-pill)',
                 }}
               >
-                <div
-                  className="h-full rounded-full transition-[width] duration-300 ease-out"
+                <motion.div
+                  initial={prefersReducedMotion ? false : { width: 0 }}
+                  animate={{ width: `${budgetPct}%` }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : scaleSpring({ type: 'spring', stiffness: 220, damping: 24 }, speedNum)
+                  }
+                  className="h-full rounded-full"
                   style={{
-                    width: `${budgetPct}%`,
                     background: isKinetic
                       ? '#FFFFFF'
                       : concept === 'obsidian'
@@ -601,6 +616,7 @@ export default function HomeView({
           </div>
         </div>
       </motion.div>
+      </MagneticTiltCard>
 
       {/* Touch-Scrubbable Spending Pace Chart */}
       <div className="surface-card p-3.5">
@@ -982,11 +998,18 @@ export default function HomeView({
               No expenses recorded for this selection
             </div>
           ) : (
-            topCats.map((item) => (
-              <button
+            topCats.map((item, idx) => {
+              const dimmed = !prefersReducedMotion && hoveredCat && hoveredCat !== item.cat;
+              const focused = !prefersReducedMotion && hoveredCat === item.cat;
+              return (
+              <motion.button
                 key={item.cat}
                 type="button"
                 onClick={() => onNavigateActivity({ category: item.cat })}
+                onMouseEnter={() => setHoveredCat(item.cat)}
+                onMouseLeave={() => setHoveredCat(null)}
+                animate={{ opacity: dimmed ? 0.42 : 1, scale: focused ? 1.02 : 1 }}
+                transition={scaleSpring({ type: 'spring', stiffness: 400, damping: 28 }, speedNum)}
                 className="w-full text-left group"
               >
                 <div className="flex items-center justify-between text-[12px] mb-1">
@@ -1011,13 +1034,24 @@ export default function HomeView({
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
-                  <div
-                    className="h-full rounded-full transition-[width] duration-300"
-                    style={{ width: `${item.pct}%`, backgroundColor: item.color }}
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { width: 0 }}
+                    animate={{ width: `${item.pct}%` }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : {
+                            ...scaleSpring({ type: 'spring', stiffness: 240, damping: 26 }, speedNum),
+                            delay: scaleDur(idx * 0.045, speedNum),
+                          }
+                    }
+                    className="h-full rounded-full"
+                    style={{ backgroundColor: item.color }}
                   />
                 </div>
-              </button>
-            ))
+              </motion.button>
+              );
+            })
           )}
         </div>
       </div>
@@ -1045,21 +1079,39 @@ export default function HomeView({
         ) : (
           <div className="space-y-2">
             {latestFive.map((tx, idx) => (
-              <SwipeableTxRow
+              <motion.div
                 key={tx.id}
-                tx={tx}
-                accounts={accounts}
-                catOrder={catOrder}
-                currency={currency}
-                onEdit={onEditTx}
-                onDelete={onDeleteTx}
-                onInstallments={onInstallmentsTx}
-                privacyBlur={privacyBlur}
-                showSwipeHint={idx === 0 && !hasSwipedHint}
-                onFirstSwipe={onFirstSwipe}
-                showDate
-                isViewer={isViewer}
-              />
+                layout={prefersReducedMotion ? false : 'position'}
+                initial={
+                  prefersReducedMotion
+                    ? false
+                    : { opacity: 0, x: -14, y: 8, scale: 0.96, filter: 'blur(6px)' }
+                }
+                animate={{ opacity: 1, x: 0, y: 0, scale: 1, filter: 'blur(0px)' }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : {
+                        ...scaleSpring({ type: 'spring', stiffness: 320, damping: 22 }, speedNum),
+                        delay: scaleDur(idx * 0.035, speedNum),
+                      }
+                }
+              >
+                <SwipeableTxRow
+                  tx={tx}
+                  accounts={accounts}
+                  catOrder={catOrder}
+                  currency={currency}
+                  onEdit={onEditTx}
+                  onDelete={onDeleteTx}
+                  onInstallments={onInstallmentsTx}
+                  privacyBlur={privacyBlur}
+                  showSwipeHint={idx === 0 && !hasSwipedHint}
+                  onFirstSwipe={onFirstSwipe}
+                  showDate
+                  isViewer={isViewer}
+                />
+              </motion.div>
             ))}
           </div>
         )}

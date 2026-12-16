@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, AnimatePresence, useMotionValue, useSpring } from 'motion/react';
-import NumberFlow from '@number-flow/react';
+import { SlotNumberFlow as NumberFlow, scaleSpring, useAnimSpeed } from '../lib/motionConfig';
 import { X, TrendingUp, TrendingDown, RotateCw } from 'lucide-react';
 import { formatAmt, getCategoryColor } from '../lib/helpers';
 
@@ -336,6 +336,10 @@ export function HeroFlipModal({
   const [side, setSide] = useState(normalizedInitial);
   const [prevOpen, setPrevOpen] = useState(false);
   const [flipStage, setFlipStage] = useState('idle');
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const fanSpring = prefersReducedMotion
+    ? { duration: 0.15 }
+    : scaleSpring({ type: 'spring', stiffness: 320, damping: 22 }, speedNum);
 
   const flightRef = useRef(null);
   const sheenRef = useRef(null);
@@ -550,7 +554,7 @@ export function HeroFlipModal({
               initial={{ rotateY: 0 }}
               animate={{ rotateY: -180 }}
               exit={{ rotateY: 0, transition: CLOSE_ROTATE_TRANSITION }}
-              transition={OPEN_FLIGHT_TRANSITION}
+              transition={fanSpring}
               style={{
                 position: 'absolute',
                 inset: 0,
@@ -571,7 +575,7 @@ export function HeroFlipModal({
               initial={{ rotateY: 180 }}
               animate={{ rotateY: contentRotateY }}
               exit={{ rotateY: 180, transition: CLOSE_ROTATE_TRANSITION }}
-              transition={contentTransition}
+              transition={flipStage === 'idle' ? fanSpring : contentTransition}
               style={{
                 position: 'absolute',
                 inset: 0,

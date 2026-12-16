@@ -2,10 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Priv from './Priv';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useIsPresent } from 'motion/react';
-import NumberFlow from '@number-flow/react';
+import {
+  SlotNumberFlow as NumberFlow,
+  appToast as toast,
+  scaleDur,
+  scaleSpring,
+  useAnimSpeed,
+} from '../lib/motionConfig';
 import { Search, X, MapPin, CheckSquare, Square, Copy, Trash2, ArrowRightLeft, Tag, Calendar } from 'lucide-react';
 import { getDayLabel, getMonthKey } from '../lib/helpers';
-import { toast } from 'sonner';
 import { plainTotal, formatTotal, copyText } from '../lib/copyTotal';
 import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
@@ -35,6 +40,7 @@ export default function ActivityView({
   isViewer = false,
 }) {
   const isPresent = useIsPresent();
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'expense' | 'income'
   const [onlyLocation, setOnlyLocation] = useState(false);
   const [allMonths, setAllMonths] = useState(false);
@@ -341,26 +347,48 @@ export default function ActivityView({
               </div>
 
               <div className="space-y-1.5">
-                {group.items.map((tx, tIdx) => (
-                  <SwipeableTxRow
+                {group.items.map((tx, tIdx) => {
+                  const rowIdx = gIdx * 4 + tIdx;
+                  const staggerIdx = Math.min(rowIdx, 7);
+                  return (
+                  <motion.div
                     key={tx.id}
-                    tx={tx}
-                    accounts={accounts}
-                    catOrder={categories.order}
-                    currency={currency}
-                    onEdit={onEditTx}
-                    onDelete={onDeleteTx}
-                    onInstallments={onInstallmentsTx}
-                    privacyBlur={privacyBlur}
-                    selectMode={selectMode}
-                    isSelected={selectedSet.has(tx.id)}
-                    onToggleSelect={toggleSelect}
-                    onLongPressSelect={startSelectWith}
-                    showSwipeHint={gIdx === 0 && tIdx === 0 && !hasSwipedHint}
-                    onFirstSwipe={onFirstSwipe}
-                    isViewer={isViewer}
-                  />
-                ))}
+                    layout={prefersReducedMotion ? false : 'position'}
+                    initial={
+                      prefersReducedMotion || rowIdx >= 8
+                        ? false
+                        : { opacity: 0, x: -14, y: 8, scale: 0.96, filter: 'blur(6px)' }
+                    }
+                    animate={{ opacity: 1, x: 0, y: 0, scale: 1, filter: 'blur(0px)' }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : {
+                            ...scaleSpring({ type: 'spring', stiffness: 320, damping: 22 }, speedNum),
+                            delay: rowIdx < 8 ? scaleDur(staggerIdx * 0.035, speedNum) : 0,
+                          }
+                    }
+                  >
+                    <SwipeableTxRow
+                      tx={tx}
+                      accounts={accounts}
+                      catOrder={categories.order}
+                      currency={currency}
+                      onEdit={onEditTx}
+                      onDelete={onDeleteTx}
+                      onInstallments={onInstallmentsTx}
+                      privacyBlur={privacyBlur}
+                      selectMode={selectMode}
+                      isSelected={selectedSet.has(tx.id)}
+                      onToggleSelect={toggleSelect}
+                      onLongPressSelect={startSelectWith}
+                      showSwipeHint={gIdx === 0 && tIdx === 0 && !hasSwipedHint}
+                      onFirstSwipe={onFirstSwipe}
+                      isViewer={isViewer}
+                    />
+                  </motion.div>
+                  );
+                })}
               </div>
             </div>
           ))

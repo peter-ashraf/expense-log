@@ -1,0 +1,267 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import NumberFlow from '@number-flow/react';
+import { Toaster, toast as sonnerToast } from 'sonner';
+import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
+
+const SPEED_KEY = 'el_anim_speed';
+const VALID_SPEEDS = ['0.85', '1', '1.25'];
+
+const MotionContext = createContext({
+  animSpeed: '1',
+  speedNum: 1,
+  setAnimSpeed: () => {},
+  prefersReducedMotion: false,
+});
+
+export function MotionConfigProvider({ children }) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const [animSpeed, setAnimSpeedState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(SPEED_KEY);
+      return VALID_SPEEDS.includes(saved) ? saved : '1';
+    } catch {
+      return '1';
+    }
+  });
+
+  const setAnimSpeed = useCallback((next) => {
+    const val = VALID_SPEEDS.includes(String(next)) ? String(next) : '1';
+    setAnimSpeedState(val);
+    try {
+      localStorage.setItem(SPEED_KEY, val);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const speedNum = Number(animSpeed) || 1;
+  const value = useMemo(
+    () => ({ animSpeed, speedNum, setAnimSpeed, prefersReducedMotion }),
+    [animSpeed, speedNum, setAnimSpeed, prefersReducedMotion]
+  );
+
+  return <MotionContext.Provider value={value}>{children}</MotionContext.Provider>;
+}
+
+export function useAnimSpeed() {
+  return useContext(MotionContext);
+}
+
+export function scaleDur(sec, speedNum = 1) {
+  if (speedNum === 0.85) return sec * 1.18;
+  if (speedNum === 1.25) return sec * 0.78;
+  return sec;
+}
+
+export function scaleSpring(springObj, speedNum = 1) {
+  if (!springObj || springObj.type !== 'spring') return springObj;
+  const mult = speedNum === 0.85 ? 0.78 : speedNum === 1.25 ? 1.24 : 1;
+  return {
+    ...springObj,
+    stiffness: Math.round((springObj.stiffness || 360) * mult),
+    damping: Math.round(
+      (springObj.damping || 28) * (speedNum === 0.85 ? 0.92 : speedNum === 1.25 ? 1.04 : 1)
+    ),
+  };
+}
+
+/**
+ * MagneticTiltCard — 3D micro-tilt on desktop pointer move AND iOS touch press.
+ */
+export function MagneticTiltCard({ children, className = '', style }) {
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const cardRef = useRef(null);
+  const [tilt, setTilt] = useState({ x: 50, y: 50, rx: 0, ry: 0, active: false });
+
+  if (prefersReducedMotion) {
+    return (
+      <div className={className} style={style}>
+        {children}
+      </div>
+    );
+  }
+
+  const computeTilt = (clientX, clientY) => {
+    const el = cardRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const px = ((clientX - r.left) / Math.max(1, r.width)) * 100;
+    const py = ((clientY - r.top) / Math.max(1, r.height)) * 100;
+    const rx = ((py - 50) / 50) * -4.2;
+    const ry = ((px - 50) / 50) * 5.0;
+    setTilt({ x: px, y: py, rx, ry, active: true });
+  };
+
+  const resetTilt = () => {
+    if (tilt.active) setTilt((t) => ({ ...t, rx: 0, ry: 0, active: false }));
+  };
+
+  return (
+    <motion.div
+      ref={cardRef}
+      onMouseMove={(e) => computeTilt(e.clientX, e.clientY)}
+      onMouseLeave={resetTilt}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'touch') computeTilt(e.clientX, e.clientY);
+      }}
+      onPointerUp={resetTilt}
+      onPointerCancel={resetTilt}
+      animate={{ rotateX: tilt.rx, rotateY: tilt.ry }}
+      transition={scaleSpring({ type: 'spring', stiffness: 360, damping: 26 }, speedNum)}
+      className={`relative overflow-hidden ${className}`}
+      style={{ ...style, transformPerspective: 900 }}
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-200 z-20"
+        style={{
+          opacity: tilt.active ? 0.45 : 0,
+          background: `radial-gradient(210px circle at ${tilt.x}% ${tilt.y}%, rgba(255,255,255,0.16), transparent 70%)`,
+        }}
+      />
+      {children}
+    </motion.div>
+  );
+}
+
+/**
+ * SlotNumberFlow — Bouncy slot-spring NumberFlow respecting animSpeed and reduced motion.
+ */
+export function SlotNumberFlow({ value, format, locales = 'en-US', className = '', ...rest }) {
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const durMult = speedNum === 0.85 ? 1.22 : speedNum === 1.25 ? 0.78 : 1;
+
+  if (prefersReducedMotion) {
+    return (
+      <NumberFlow
+        value={value}
+        format={format}
+        locales={locales}
+        className={className}
+        animated={false}
+        {...rest}
+      />
+    );
+  }
+
+  return (
+    <NumberFlow
+      value={value}
+      format={format}
+      locales={locales}
+      className={className}
+      transformTiming={{
+        duration: Math.round(580 * durMult),
+        easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+      }}
+      spinTiming={{
+        duration: Math.round(580 * durMult),
+        easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+      }}
+      opacityTiming={{ duration: Math.round(280 * durMult), easing: 'ease-out' }}
+      {...rest}
+    />
+  );
+}
+
+const islandListeners = new Set();
+
+function emitIsland(type, message, opts = {}) {
+  const action = opts && typeof opts === 'object' && opts.action ? opts.action : null;
+  islandListeners.forEach((fn) =>
+    fn({ id: Date.now() + Math.random(), type, message: String(message || ''), action })
+  );
+}
+
+export const appToast = Object.assign(
+  (msg, opts) => {
+    emitIsland('info', msg, opts);
+  },
+  {
+    success: (msg, opts) => emitIsland('success', msg, opts),
+    error: (msg, opts) => emitIsland('error', msg, opts),
+    warning: (msg, opts) => emitIsland('error', msg, opts),
+    info: (msg, opts) => emitIsland('info', msg, opts),
+    dismiss: () => islandListeners.forEach((fn) => fn(null)),
+  }
+);
+
+/**
+ * DynamicIslandToaster — Apple Dynamic Island morphing pill with inline Undo action support.
+ */
+export function DynamicIslandToaster({ resolvedTheme }) {
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const [island, setIsland] = useState(null);
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    const handler = (evt) => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (!evt) {
+        setIsland(null);
+        return;
+      }
+      setIsland(evt);
+      timerRef.current = setTimeout(() => setIsland(null), evt.action ? 4200 : 2600);
+    };
+    islandListeners.add(handler);
+    return () => {
+      islandListeners.delete(handler);
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  return (
+    <>
+      <Toaster position="top-center" theme={resolvedTheme} />
+      <AnimatePresence>
+        {island && (
+          <motion.div
+            key={island.id}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.72 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16, scale: 0.78 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0.15 }
+                : scaleSpring({ type: 'spring', stiffness: 460, damping: 28 }, speedNum)
+            }
+            className="absolute left-1/2 -translate-x-1/2 z-[120] max-w-[90%]"
+            style={{ top: 'max(12px, var(--safe-t, env(safe-area-inset-top)))' }}
+          >
+            <div
+              className="px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border whitespace-nowrap"
+              style={{
+                backgroundColor: '#0B0D14',
+                borderColor: 'rgba(255,255,255,0.14)',
+                color: '#F8FAFC',
+                boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
+              }}
+            >
+              {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />}
+              {island.type === 'error' && <AlertCircle size={15} className="text-rose-400 shrink-0" />}
+              {island.type === 'info' && <Info size={15} className="text-sky-400 shrink-0" />}
+              <span className="text-[12px] font-semibold tracking-tight truncate">{island.message}</span>
+              {island.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      island.action.onClick?.();
+                    } finally {
+                      setIsland(null);
+                    }
+                  }}
+                  className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/15 hover:bg-white/25 text-white transition-colors shrink-0"
+                >
+                  {island.action.label}
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}

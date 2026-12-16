@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, useMotionValue, useTransform, animate } from 'motion/react';
+import { scaleSpring, useAnimSpeed } from '../lib/motionConfig';
 import { Pencil, Trash2, MapPin, Check, Layers, AlertTriangle } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
@@ -26,6 +27,14 @@ export default function SwipeableTxRow({
   isViewer = false,
 }) {
   const x = useMotionValue(0);
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const swipeSpring = prefersReducedMotion
+    ? { duration: 0.12 }
+    : scaleSpring({ type: 'spring', stiffness: 360, damping: 16, mass: 0.9 }, speedNum);
+  const leftActScale = useTransform(x, [-136, -60, 0], [1.05, 0.88, 0.6]);
+  const leftActOpacity = useTransform(x, [-95, -25, 0], [1, 0.65, 0]);
+  const rightActScale = useTransform(x, [0, 35, 92], [0.6, 0.88, 1.05]);
+  const rightActOpacity = useTransform(x, [0, 20, 70], [0, 0.65, 1]);
   const [openSide, setOpenSide] = useState(null);   // 'left' (Edit/Delete) | 'right' (Installments) | null
   const isOpen = openSide !== null;
   const draggingRef = useRef(false);
@@ -86,7 +95,7 @@ export default function SwipeableTxRow({
 
   const closeRow = () => {
     setOpenSide(null);
-    animate(x, 0, { type: 'spring', stiffness: 480, damping: 36 });
+    animate(x, 0, swipeSpring);
   };
 
   const handleDragStart = () => {
@@ -100,10 +109,10 @@ export default function SwipeableTxRow({
     const snap = resolveSwipeSnap({ startState: startStateRef.current, offset: x.get(), velocity: info.velocity.x, canRight: canInst });
     if (snap === 'left') {
       setOpenSide('left');
-      animate(x, -SWIPE_WIDTHS.left, { type: 'spring', stiffness: 480, damping: 36 });
+      animate(x, -SWIPE_WIDTHS.left, swipeSpring);
     } else if (snap === 'right') {
       setOpenSide('right');
-      animate(x, SWIPE_WIDTHS.right, { type: 'spring', stiffness: 480, damping: 36 });
+      animate(x, SWIPE_WIDTHS.right, swipeSpring);
     } else {
       closeRow();
     }
@@ -131,7 +140,7 @@ export default function SwipeableTxRow({
       {/* Revealed Swipe Actions */}
       {canInst && (
         <div className="absolute inset-y-0 left-0 flex items-center pl-1.5">
-          <button
+          <motion.button
             type="button"
             data-testid="swipe-installments"
             tabIndex={openSide === 'right' ? 0 : -1}
@@ -142,16 +151,20 @@ export default function SwipeableTxRow({
               onInstallments?.(tx);
             }}
             className="h-[calc(100%-8px)] w-[82px] rounded-xl text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+              ...(prefersReducedMotion ? {} : { scale: rightActScale, opacity: rightActOpacity }),
+            }}
           >
             <Layers size={14} />
             <span>{tx.converted ? 'Plan' : 'Installments'}</span>
-          </button>
+          </motion.button>
         </div>
       )}
       {canSwipe && (
         <div className="absolute inset-y-0 right-0 flex items-center gap-1.5 pr-1.5">
-          <button
+          <motion.button
             type="button"
             tabIndex={isOpen ? 0 : -1}
             aria-hidden={isOpen ? undefined : true}
@@ -160,12 +173,13 @@ export default function SwipeableTxRow({
               closeRow();
               onEdit?.(tx);
             }}
+            style={prefersReducedMotion ? undefined : { scale: leftActScale, opacity: leftActOpacity }}
             className="h-[calc(100%-8px)] w-[58px] rounded-xl bg-indigo-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
           >
             <Pencil size={14} />
             <span>Edit</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
             tabIndex={isOpen ? 0 : -1}
             aria-hidden={isOpen ? undefined : true}
@@ -174,11 +188,12 @@ export default function SwipeableTxRow({
               closeRow();
               onDelete?.(tx);
             }}
+            style={prefersReducedMotion ? undefined : { scale: leftActScale, opacity: leftActOpacity }}
             className="h-[calc(100%-8px)] w-[58px] rounded-xl bg-rose-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold active:scale-95 transition-transform"
           >
             <Trash2 size={14} />
             <span>Delete</span>
-          </button>
+          </motion.button>
         </div>
       )}
 
@@ -200,7 +215,7 @@ export default function SwipeableTxRow({
           left: openSide === 'right' ? 0 : -136,
           right: openSide === 'left' ? 0 : canInst ? 96 : 0,
         }}
-        dragElastic={0.12}
+        dragElastic={0.36}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onClick={handleRowClick}

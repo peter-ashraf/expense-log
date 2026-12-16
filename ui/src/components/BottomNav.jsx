@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { Home, ArrowLeftRight, PieChart, Settings, Plus } from 'lucide-react';
 import SlidingHighlight from './SlidingHighlight';
+import { scaleDur, scaleSpring, useAnimSpeed } from '../lib/motionConfig';
 
 const TABS = [
   { id: 'home', label: 'Home', Icon: Home },
@@ -19,10 +20,37 @@ export default function BottomNav({
   hidden = false,
   isViewer = false,
 }) {
-  const springConfig =
+  const { speedNum, prefersReducedMotion } = useAnimSpeed();
+  const springConfig = scaleSpring(
     concept === 'kinetic'
       ? { type: 'spring', stiffness: 520, damping: 28 }
-      : { type: 'spring', stiffness: 460, damping: 34 };
+      : { type: 'spring', stiffness: 460, damping: 34 },
+    speedNum
+  );
+
+  const renderChoreoIcon = (id, Icon, active, size) => {
+    if (prefersReducedMotion || !active) {
+      return <Icon size={size} strokeWidth={active ? 2.4 : 1.9} />;
+    }
+    const choreo =
+      id === 'home'
+        ? { y: [0, -3.5, 0] }
+        : id === 'activity'
+          ? { x: [0, -2.5, 2.5, 0] }
+          : id === 'insights'
+            ? { rotate: [0, 16, 0], scale: [1, 1.12, 1] }
+            : { rotate: [0, 60, 0] };
+    return (
+      <motion.span
+        key={`${id}-active`}
+        animate={choreo}
+        transition={{ duration: scaleDur(0.42, speedNum), ease: [0.22, 1, 0.36, 1] }}
+        className="inline-flex"
+      >
+        <Icon size={size} strokeWidth={2.4} />
+      </motion.span>
+    );
+  };
 
   if (navStyle === 'orb') {
     return (
@@ -65,7 +93,7 @@ export default function BottomNav({
                     color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
                   }}
                 >
-                  <Icon size={17} strokeWidth={active ? 2.4 : 2} />
+                  {renderChoreoIcon(id, Icon, active, 17)}
                   <span className="text-[10px] font-semibold tracking-tight">{label}</span>
                 </button>
               );
@@ -79,7 +107,7 @@ export default function BottomNav({
               whileTap={{ scale: 0.9 }}
               transition={springConfig}
               onClick={onOpenAdd}
-              className="w-14 h-14 rounded-full flex items-center justify-center shadow-2xl border shrink-0"
+              className="w-14 h-14 rounded-full flex items-center justify-center shadow-2xl border shrink-0 el-fab-halo"
               style={{
                 backgroundColor: 'var(--accent)',
                 color: 'var(--accent-fg)',
@@ -113,7 +141,7 @@ export default function BottomNav({
           color: active ? 'var(--accent)' : 'var(--text-secondary)',
         }}
       >
-        <Icon size={18} strokeWidth={active ? 2.4 : 1.9} />
+        {renderChoreoIcon(id, Icon, active, 18)}
         <span className="text-[10px] font-semibold tracking-tight">{label}</span>
       </button>
     );
@@ -153,7 +181,7 @@ export default function BottomNav({
               whileTap={{ scale: 0.9 }}
               transition={springConfig}
               onClick={onOpenAdd}
-              className="w-[52px] h-[52px] -mt-5 rounded-[20px] flex items-center justify-center border shadow-xl"
+              className="w-[52px] h-[52px] -mt-5 rounded-[20px] flex items-center justify-center border shadow-xl el-fab-halo"
               style={{
                 background:
                   concept === 'obsidian'
