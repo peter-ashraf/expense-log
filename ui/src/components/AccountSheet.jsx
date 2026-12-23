@@ -26,7 +26,7 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
       {open && (
         <motion.div
           key="acc-sheet"
-          className="fixed inset-0 z-50 flex items-end justify-center"
+          className="tt-modal-overlay fixed inset-0 z-50 flex items-end justify-center"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -42,15 +42,15 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
               e.preventDefault();
               onSave();
             }}
-            className="set-sheet relative w-full max-w-[440px] rounded-t-[26px] max-h-[90%] overflow-y-auto no-scrollbar"
+            className="tt-modal-sheet set-sheet relative w-full max-w-[440px] rounded-t-[26px] max-h-[90%] overflow-y-auto no-scrollbar"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', stiffness: 420, damping: 40 }}
             style={{ paddingBottom: 'calc(20px + var(--safe-b))' }}
           >
-            <div className="sticky top-0 z-10 pt-2 pb-2 px-4" style={{ background: 'var(--bg-sheet)' }}>
-              <div className="mx-auto w-9 h-[5px] rounded-full mb-2" style={{ backgroundColor: 'var(--border-strong)' }} />
+            <div className="tt-modal-header sticky top-0 z-10 pt-2 pb-2 px-4 border-b" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
+              <div className="tt-modal-grabber mx-auto w-9 h-[5px] rounded-full mb-2" style={{ backgroundColor: 'var(--border-strong)' }} />
               <div className="grid grid-cols-[1fr_auto_1fr] items-center">
                 <button type="button" onClick={() => setSheet(null)} className="justify-self-start h-9 text-[15px] font-medium" style={{ color: 'var(--accent)' }}>
                   Cancel
@@ -58,13 +58,13 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                 <h3 className="text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {isAdd ? 'New account' : isCash ? 'Edit cash' : 'Edit card'}
                 </h3>
-                <button type="submit" className="justify-self-end h-9 px-4 rounded-full text-[14px] font-semibold" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                <button type="submit" className="tt-modal-primary-btn justify-self-end h-9 px-4 rounded-full text-[14px] font-semibold" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
                   Save
                 </button>
               </div>
             </div>
 
-            <div className="px-4 pt-2 space-y-5">
+            <div className="tt-modal-body px-4 pt-3 space-y-5">
               {isAdd && (
                 <Segmented
                   value={sheet.type}

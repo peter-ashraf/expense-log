@@ -9,6 +9,7 @@ import {
   Share2,
   Trash2,
   ChevronRight,
+  ChevronDown,
   Plus,
   Check,
   RotateCcw,
@@ -61,12 +62,17 @@ import WalletStack3D from './WalletStack3D';
 import ArcWalletStack from './ArcWalletStack';
 import { SubForm, SubLogo, CancelSheet, fmtDate } from './SubParts';
 import { PlansCard, StatementCard, ordinal } from './Installments';
+import StylePicker from './StylePicker';
+import RedesignSelect from './RedesignSelect';
+import { isRedesignStyle } from '../lib/styles';
 
 export default function SettingsView({
   concept,
   setConcept,
   themeMode,
   setThemeMode,
+  userName = '',
+  setUserName,
   glassBars,
   setGlassBars,
   animSpeed = '1',
@@ -148,6 +154,8 @@ export default function SettingsView({
   const [scriptUpdateBlocked, setScriptUpdateBlocked] = useState(false);
   const [copiedLoader, setCopiedLoader] = useState(false);
   const [armedDisconnect, setArmedDisconnect] = useState(false);
+  const [openAccordion, setOpenAccordion] = useState('money');
+  const [slateSettingsTab, setSlateSettingsTab] = useState('money');
   const [demoOffline, setDemoOffline] = useState(() => {
     try { return localStorage.getItem('el_demo_offline') === '1'; } catch { return false; }
   });
@@ -670,7 +678,18 @@ export default function SettingsView({
   const activeSubs = subscriptions.filter((s) => !s.paused && !s.ended).length;
   const canShare = isDemo || scriptVersion === undefined || scriptVersion >= 10;
   const scriptOutdated = !isDemo && scriptVersion && scriptVersion < SCRIPT_LATEST;
-  const conceptName = { obsidian: 'Obsidian', kinetic: 'Kinetic', editorial: 'Editorial' }[concept] || concept;
+  const isRedesign = isRedesignStyle(concept);
+  const isAccordionStyle = concept === 'atelier' || concept === 'sage';
+  const isSlateSettings = concept === 'slate';
+  const conceptName = {
+    obsidian: 'Obsidian',
+    kinetic: 'Kinetic',
+    editorial: 'Editorial',
+    daybreak: 'Daybreak',
+    atelier: 'Atelier',
+    sage: 'Sage',
+    slate: 'Slate',
+  }[concept] || concept;
   const themeName = { light: 'Light', dark: 'Dark', system: 'System' }[themeMode] || themeMode;
 
   const cardAccName = settingsPage.startsWith('card:') ? settingsPage.slice(5) : null;
@@ -748,7 +767,7 @@ export default function SettingsView({
   };
 
   return (
-    <div className="px-4 pt-1" style={{ paddingBottom: 'calc(140px + var(--safe-b))' }}>
+    <div className={`${isRedesign ? 'tt-screen-inner' : ''} px-4 pt-2`} style={{ paddingBottom: 'calc(140px + var(--safe-b))' }}>
       <input
         ref={fileInputRef}
         type="file"
@@ -771,7 +790,7 @@ export default function SettingsView({
         >
           {/* SETTINGS HOME */}
           {settingsPage === 'home' && (
-            <div className="space-y-6" data-testid="settings-home">
+            <div className="space-y-5" data-testid="settings-home">
               {syncRow}
 
               {isViewer ? (
@@ -784,72 +803,191 @@ export default function SettingsView({
                     <Row icon={Smartphone} color="#6366F1" label="About & updates" sub={`v${APP_VERSION}`} onClick={() => setSettingsPage('about')} />
                   </Section>
                 </>
-              ) : (
-                <>
-                  <Section title="Money">
-                    <Row
-                      icon={Wallet}
-                      color="#6366F1"
-                      label="Wallets & cards"
-                      sub={`${cardCount} card${cardCount === 1 ? '' : 's'} · ${cashCount} cash${archivedAccs.length ? ` · ${archivedAccs.length} archived` : ''}`}
-                      onClick={() => setSettingsPage('wallets')}
-                      testId="row-wallets"
-                    />
-                    <Row
-                      icon={Gauge}
-                      color="#0EA5E9"
-                      label="Budget & rules"
-                      sub={`${monthlyBudget > 0 ? `${formatEGP(monthlyBudget)} ${currency}/mo` : 'No monthly cap'}${installmentsOn ? ` · installments ≥ ${formatEGP(instThreshold)}` : ''}`}
-                      onClick={() => setSettingsPage('budget')}
-                    />
-                    <Row
-                      icon={Repeat}
-                      color="#8B5CF6"
-                      label="Subscriptions"
-                      sub={`${activeSubs} active${nextSub ? ` · next: ${nextSub.name}` : ''}`}
-                      value={subscriptions.length ? String(subscriptions.length) : null}
-                      onClick={() => setSettingsPage('subscriptions')}
-                    />
-                  </Section>
-
-                  <Section title="App">
-                    <Row icon={Palette} color="#EC4899" label="Appearance" sub={`${conceptName} · ${themeName} · ${navStyle === 'orb' ? 'Side Orb' : 'Center +'}`} onClick={() => setSettingsPage('appearance')} />
-                    <Row icon={ShieldCheck} color="#10B981" label="Privacy & security" sub={`${lockLabel} · ${vaultMode ? 'Encrypted' : 'Not encrypted'}`} onClick={() => setSettingsPage('privacy')} />
-                  </Section>
-
-                  <Section title="Data & sharing">
-                    {canShare && (
+              ) : (() => {
+                const groups = [
+                  {
+                    id: 'money',
+                    label: 'Money',
+                    desc: 'Wallets, budgets & subscriptions',
+                    icon: Wallet,
+                    color: '#6366F1',
+                    rows: (
+                      <>
+                        <Row
+                          icon={Wallet}
+                          color="#6366F1"
+                          label="Wallets & cards"
+                          sub={`${cardCount} card${cardCount === 1 ? '' : 's'} · ${cashCount} cash${archivedAccs.length ? ` · ${archivedAccs.length} archived` : ''}`}
+                          onClick={() => setSettingsPage('wallets')}
+                          testId="row-wallets"
+                        />
+                        <Row
+                          icon={Gauge}
+                          color="#0EA5E9"
+                          label="Budget & rules"
+                          sub={`${monthlyBudget > 0 ? `${formatEGP(monthlyBudget)} ${currency}/mo` : 'No monthly cap'}${installmentsOn ? ` · installments ≥ ${formatEGP(instThreshold)}` : ''}`}
+                          onClick={() => setSettingsPage('budget')}
+                        />
+                        <Row
+                          icon={Repeat}
+                          color="#8B5CF6"
+                          label="Subscriptions"
+                          sub={`${activeSubs} active${nextSub ? ` · next: ${nextSub.name}` : ''}`}
+                          value={subscriptions.length ? String(subscriptions.length) : null}
+                          onClick={() => setSettingsPage('subscriptions')}
+                        />
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'app',
+                    label: 'App',
+                    desc: 'Themes, greeting, lock & encryption',
+                    icon: Palette,
+                    color: '#EC4899',
+                    rows: (
+                      <>
+                        <Row icon={Palette} color="#EC4899" label="Appearance" sub={`${conceptName} · ${themeName} · ${navStyle === 'orb' ? 'Side Orb' : 'Center +'}`} onClick={() => setSettingsPage('appearance')} />
+                        <Row icon={ShieldCheck} color="#10B981" label="Privacy & security" sub={`${lockLabel} · ${vaultMode ? 'Encrypted' : 'Not encrypted'}`} onClick={() => setSettingsPage('privacy')} />
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'data',
+                    label: 'Data & sharing',
+                    desc: 'View-only links, Excel/CSV & trash',
+                    icon: FileSpreadsheet,
+                    color: '#22A06B',
+                    rows: (
+                      <>
+                        {canShare && (
+                          <Row
+                            icon={Share2}
+                            color="#06B6D4"
+                            label="Share view-only"
+                            sub={viewersList?.length ? `${viewersList.length} ${viewersList.length === 1 ? 'person has' : 'people have'} a link` : 'Read-only link for family or accountant'}
+                            onClick={() => setSettingsPage('share')}
+                          />
+                        )}
+                        <Row icon={FileSpreadsheet} color="#22A06B" label="Export & import" sub="Excel (.xlsx) and CSV" onClick={() => setSettingsPage('data')} />
+                        <Row
+                          icon={Trash2}
+                          color="#F43F5E"
+                          label="Recently deleted"
+                          sub={trash.length ? `${trash.length} item${trash.length === 1 ? '' : 's'} · kept for 60 days` : 'Empty · items are kept for 60 days'}
+                          badge={trash.length ? String(trash.length) : null}
+                          onClick={() => setSettingsPage('trash')}
+                        />
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'about',
+                    label: 'About',
+                    desc: 'Version, updates & sync details',
+                    icon: Smartphone,
+                    color: '#64748B',
+                    rows: (
                       <Row
-                        icon={Share2}
-                        color="#06B6D4"
-                        label="Share view-only"
-                        sub={viewersList?.length ? `${viewersList.length} ${viewersList.length === 1 ? 'person has' : 'people have'} a link` : 'Read-only link for family or accountant'}
-                        onClick={() => setSettingsPage('share')}
+                        icon={Smartphone}
+                        color="#64748B"
+                        label="About & updates"
+                        sub={`App v${APP_VERSION}${!isDemo && scriptVersion ? ` · Script v${scriptVersion}` : ''}`}
+                        badge={scriptOutdated ? 'Update' : null}
+                        onClick={() => setSettingsPage('about')}
                       />
-                    )}
-                    <Row icon={FileSpreadsheet} color="#22A06B" label="Export & import" sub="Excel (.xlsx) and CSV" onClick={() => setSettingsPage('data')} />
-                    <Row
-                      icon={Trash2}
-                      color="#F43F5E"
-                      label="Recently deleted"
-                      sub={trash.length ? `${trash.length} item${trash.length === 1 ? '' : 's'} · kept for 60 days` : 'Empty · items are kept for 60 days'}
-                      badge={trash.length ? String(trash.length) : null}
-                      onClick={() => setSettingsPage('trash')}
-                    />
-                  </Section>
+                    ),
+                  },
+                ];
 
-                  <Section title="About">
-                    <Row
-                      icon={Smartphone}
-                      color="#64748B"
-                      label="About & updates"
-                      sub={`App v${APP_VERSION}${!isDemo && scriptVersion ? ` · Script v${scriptVersion}` : ''}`}
-                      badge={scriptOutdated ? 'Update' : null}
-                      onClick={() => setSettingsPage('about')}
-                    />
-                  </Section>
-                </>
-              )}
+                // ATELIER & SAGE: Smooth CSS-grid accordions where collapsed headers scale down cleanly
+                if (isAccordionStyle) {
+                  return (
+                    <div className={`tt-acc-list ${openAccordion ? 'has-open' : ''}`}>
+                      {groups.map((g) => {
+                        const isOpen = openAccordion === g.id;
+                        const GIcon = g.icon;
+                        return (
+                          <div key={g.id} className={`tt-acc-item ${isOpen ? 'open' : ''}`}>
+                            <button
+                              type="button"
+                              className="tt-acc-head"
+                              aria-expanded={isOpen}
+                              onClick={() => setOpenAccordion(isOpen ? null : g.id)}
+                            >
+                              <div className="tt-acc-head-main">
+                                {concept === 'sage' && (
+                                  <span
+                                    className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center shrink-0"
+                                    style={{ backgroundColor: 'var(--tt-accent-soft)', color: 'var(--tt-accent)' }}
+                                  >
+                                    <GIcon size={15} />
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <div
+                                    className={concept === 'atelier' ? 'tt-serif' : ''}
+                                    style={{ fontSize: 15, fontWeight: 700, color: 'var(--tt-text)' }}
+                                  >
+                                    {g.label}
+                                  </div>
+                                  <div className="tt-acc-desc" style={{ fontSize: 11.5, color: 'var(--tt-text-3)' }}>
+                                    {g.desc}
+                                  </div>
+                                </div>
+                              </div>
+                              <ChevronDown size={17} className="tt-acc-chev" aria-hidden="true" />
+                            </button>
+                            <div className="tt-acc-body">
+                              <div className="tt-acc-body-inner">
+                                <div className="tt-acc-pad">
+                                  <Section>{g.rows}</Section>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                }
+
+                // SLATE: Crisp top segmented tab strip switching category panels
+                if (isSlateSettings) {
+                  const activeGroup = groups.find((g) => g.id === slateSettingsTab) || groups[0];
+                  return (
+                    <div className="space-y-4">
+                      <div className="tt-seg-bar" role="tablist" aria-label="Settings sections">
+                        {groups.map((g) => {
+                          const active = g.id === slateSettingsTab;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              className={`tt-seg-btn ${active ? 'active' : ''}`}
+                              onClick={() => setSlateSettingsTab(g.id)}
+                            >
+                              {g.id === 'data' ? 'Data' : g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <Section title={activeGroup.label}>{activeGroup.rows}</Section>
+                    </div>
+                  );
+                }
+
+                // DAYBREAK & EXISTING STYLES: Clean grouped drill-down list
+                return (
+                  <div className="space-y-6">
+                    {groups.map((g) => (
+                      <Section key={g.id} title={g.label}>{g.rows}</Section>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1475,40 +1613,25 @@ export default function SettingsView({
               <PageHeader title="Appearance" />
 
               <section>
-                <div className="set-label px-4 mb-1.5">Visual direction</div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {[
-                    { id: 'obsidian', name: 'Obsidian', bg: 'linear-gradient(150deg,#1E1B4B 0%,#312E81 45%,#0B0D17 100%)', ring: '#6366F1' },
-                    { id: 'kinetic', name: 'Kinetic', bg: 'linear-gradient(150deg,#22C55E 0%,#0EA5E9 55%,#111827 100%)', ring: '#10B981' },
-                    { id: 'editorial', name: 'Editorial', bg: 'linear-gradient(150deg,#FBF6EE 0%,#E9D9C2 55%,#B45309 100%)', ring: '#B45309' },
-                  ].map((c) => {
-                    const active = concept === c.id;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setConcept(c.id)}
-                        aria-pressed={active}
-                        className="surface-card p-1.5 text-center transition-transform active:scale-[0.97]"
-                        style={{ borderRadius: 18, borderColor: active ? 'var(--accent)' : undefined, boxShadow: active ? '0 0 0 1.5px var(--accent)' : undefined }}
-                      >
-                        <div className="h-[68px] rounded-[13px] relative overflow-hidden" style={{ background: c.bg }}>
-                          <div className="absolute left-2 right-6 bottom-2.5 h-1.5 rounded-full bg-white/70" />
-                          <div className="absolute left-2 right-10 bottom-5 h-1.5 rounded-full bg-white/40" />
-                          {active && (
-                            <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-white inline-flex items-center justify-center">
-                              <Check size={12} strokeWidth={3} color={c.ring} />
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[13px] font-semibold py-1.5" style={{ color: active ? 'var(--accent)' : 'var(--text-primary)' }}>
-                          {c.name}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                <StylePicker value={concept} onChange={setConcept} />
               </section>
+
+              {setUserName && (
+                <Section title="Greeting" footer="Shown in the header for Daybreak, Atelier, Sage, and Slate.">
+                  <FieldRow label="First name" htmlFor="set-user-name">
+                    <input
+                      id="set-user-name"
+                      type="text"
+                      maxLength={32}
+                      placeholder="e.g. Peter"
+                      value={userName}
+                      onChange={(e) => setUserName(e.target.value)}
+                      className="set-input"
+                      style={{ width: 152, textAlign: 'left' }}
+                    />
+                  </FieldRow>
+                </Section>
+              )}
 
               <Section title="Theme">
                 <Block>
@@ -2051,9 +2174,9 @@ export default function SettingsView({
       {/* Import Preview Modal */}
       <AnimatePresence>
         {importPreview && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="tt-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
             <div
-              className="w-full max-w-[380px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
+              className="tt-modal-sheet tt-modal-sheet--compact w-full max-w-[380px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
               style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
             >
               <div className="flex items-center justify-between">
@@ -2106,9 +2229,9 @@ export default function SettingsView({
       {/* Delete Account Modal */}
       <AnimatePresence>
         {deleteAccState && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="tt-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
             <div
-              className="w-full max-w-[360px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
+              className="tt-modal-sheet tt-modal-sheet--compact w-full max-w-[360px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
               style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
             >
               <h3 className="font-display text-[16px] font-bold">Delete &ldquo;{deleteAccState.name}&rdquo;?</h3>
@@ -2136,18 +2259,29 @@ export default function SettingsView({
                 ))}
               </div>
               {deleteAccState.mode === 'keep' && (
-                <select
-                  value={deleteAccState.to}
-                  onChange={(e) => setDeleteAccState((s) => ({ ...s, to: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px]"
-                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                >
-                  {allAccounts.filter((a) => a.name !== deleteAccState.name).map((a) => (
-                    <option key={a.name} value={a.name} style={{ color: '#000' }}>
-                      Move to {a.name}
-                    </option>
-                  ))}
-                </select>
+                isRedesign ? (
+                  <RedesignSelect
+                    value={deleteAccState.to}
+                    onChange={(e) => setDeleteAccState((s) => ({ ...s, to: e.target.value }))}
+                    ariaLabel="Move entries to account"
+                    options={allAccounts
+                      .filter((a) => a.name !== deleteAccState.name)
+                      .map((a) => ({ value: a.name, label: `Move to ${a.name}` }))}
+                  />
+                ) : (
+                  <select
+                    value={deleteAccState.to}
+                    onChange={(e) => setDeleteAccState((s) => ({ ...s, to: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px]"
+                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                  >
+                    {allAccounts.filter((a) => a.name !== deleteAccState.name).map((a) => (
+                      <option key={a.name} value={a.name} style={{ color: '#000' }}>
+                        Move to {a.name}
+                      </option>
+                    ))}
+                  </select>
+                )
               )}
               <div className="flex gap-2">
                 <button
@@ -2185,10 +2319,10 @@ export default function SettingsView({
       {/* PIN Setup / Ask Modal */}
       <AnimatePresence>
         {pinModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="tt-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
             <form
               onSubmit={handlePinSubmit}
-              className="w-full max-w-[340px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
+              className="tt-modal-sheet tt-modal-sheet--compact w-full max-w-[340px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
               style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
             >
               <h3 className="font-display text-[15px] font-bold">
@@ -2247,10 +2381,10 @@ export default function SettingsView({
       {/* Vault Passphrase Modal */}
       <AnimatePresence>
         {vaultModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="tt-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
             <form
               onSubmit={handleVaultSubmit}
-              className="w-full max-w-[350px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
+              className="tt-modal-sheet tt-modal-sheet--compact w-full max-w-[350px] rounded-[24px] border p-4 space-y-3 shadow-2xl"
               style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
             >
               <h3 className="font-display text-[15px] font-bold">

@@ -2,6 +2,8 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { Home, ArrowLeftRight, PieChart, Settings, Plus } from 'lucide-react';
 import SlidingHighlight from './SlidingHighlight';
+import RedesignBottomNav from './RedesignBottomNav';
+import { isRedesignStyle } from '../lib/styles';
 import { scaleDur, scaleSpring, useAnimSpeed } from '../lib/motionConfig';
 
 const TABS = [
@@ -20,6 +22,19 @@ export default function BottomNav({
   hidden = false,
   isViewer = false,
 }) {
+  if (isRedesignStyle(concept)) {
+    return (
+      <RedesignBottomNav
+        activeTab={activeTab}
+        onSelectTab={onSelectTab}
+        onOpenAdd={onOpenAdd}
+        concept={concept}
+        hidden={hidden}
+        isViewer={isViewer}
+      />
+    );
+  }
+
   const { speedNum, prefersReducedMotion } = useAnimSpeed();
   const springConfig = scaleSpring(
     concept === 'kinetic'

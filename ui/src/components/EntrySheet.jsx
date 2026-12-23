@@ -40,6 +40,13 @@ import {
 import CategoryIcon from './CategoryIcon';
 import SlidingHighlight from './SlidingHighlight';
 import { magicMovePill, sparkleBurst, popElement } from '../lib/quickAnim';
+import { isRedesignStyle } from '../lib/styles';
+import {
+  RedesignEntryHeader,
+  RedesignEntryKeypad,
+  RedesignEntryDetails,
+  RedesignEntryFooter,
+} from './RedesignEntryForms';
 
 const SpeechRec =
   typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -67,6 +74,7 @@ function useDesktopInput() {
 }
 
 export default function EntrySheet({
+  concept,
   open,
   onClose,
   editingTx,
@@ -203,7 +211,7 @@ export default function EntrySheet({
       setNoteEdited(false);
       setQuickText(initialQuickText);
     } else {
-      setMode('keypad');
+      setMode(concept === 'atelier' || concept === 'slate' ? 'details' : 'keypad');
       setTxType('expense');
       setExpr('0');
       setCategory(defCat);
@@ -635,13 +643,15 @@ export default function EntrySheet({
   const keyStateRef = useRef({});
   keyStateRef.current = { mode, handleSave, handleAmountEnter, onClose };
 
+  const isRedesign = isRedesignStyle(concept);
+
   useEffect(() => {
-    if (open && isDesktop && mode === 'keypad') {
+    if (open && isDesktop && (mode === 'keypad' || (isRedesign && mode === 'details' && !editingTx && (concept === 'atelier' || concept === 'slate' || concept === 'sage')))) {
       const t = setTimeout(() => amountInputRef.current?.focus({ preventScroll: true }), 60);
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [open, isDesktop, mode]);
+  }, [open, isDesktop, mode, isRedesign, editingTx, concept]);
 
   useEffect(() => {
     if (!open || !isDesktop) return undefined;
@@ -695,7 +705,7 @@ export default function EntrySheet({
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end items-center pointer-events-auto">
+        <div className="tt-modal-overlay fixed inset-0 z-50 flex flex-col justify-end items-center pointer-events-auto">
           {/* Sibling 1: Scrim */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -706,7 +716,7 @@ export default function EntrySheet({
             onClick={onClose}
           />
 
-          {/* Sibling 2: Solid Sheet slides up/down cleanly inside centered 480px column */}
+          {/* Sibling 2: Solid Sheet slides up/down cleanly inside centered column */}
           <motion.div
             initial={{ y: '105%' }}
             animate={{ y: 0 }}
@@ -725,22 +735,37 @@ export default function EntrySheet({
               if (info.offset.y > 95 || info.velocity.y > 420) onClose();
             }}
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 w-full max-w-[480px] max-h-[90%] rounded-t-[30px] border-t flex flex-col overflow-hidden shadow-2xl"
+            className={`tt-modal-sheet ${isRedesign && concept === 'slate' ? 'is-slate-entry' : ''} relative z-10 w-full max-w-[480px] max-h-[90%] rounded-t-[30px] border-t flex flex-col overflow-hidden shadow-2xl`}
             style={{
               backgroundColor: 'var(--bg-sheet)',
               borderColor: 'var(--border-strong)',
             }}
           >
             {/* Drag Handle + Header (ONLY top strip initiates drag) */}
+            {isRedesign ? (
+              <RedesignEntryHeader
+                concept={concept}
+                mode={mode}
+                setMode={setMode}
+                isEditingLatched={isEditingLatched}
+                showBackButton={showBackButton}
+                handleBack={handleBack}
+                txType={txType}
+                handleTypeSwitch={handleTypeSwitch}
+                headerTitle={headerTitle}
+                onClose={onClose}
+                dragControls={dragControls}
+              />
+            ) : (
             <div
               onPointerDown={(e) => {
                 if (!e.target.closest('button')) dragControls.start(e);
               }}
-              className="sheet-top px-4 pt-2.5 pb-2.5 border-b shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+              className="tt-modal-header sheet-top px-4 pt-2.5 pb-2.5 border-b shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <div
-                className="w-10 h-1 rounded-full mx-auto mb-2.5"
+                className="tt-modal-grabber w-10 h-1 rounded-full mx-auto mb-2.5"
                 style={{ backgroundColor: 'var(--border-strong)' }}
               />
               <div className="grid grid-cols-[72px_1fr_72px] items-center gap-2">
@@ -778,20 +803,43 @@ export default function EntrySheet({
                 </div>
               </div>
             </div>
+            )}
 
             {/* Body */}
             <div
-              className={`flex-1 min-h-0 overflow-y-auto px-4 py-3 ${
+              className={`tt-modal-body flex-1 min-h-0 overflow-y-auto px-4 py-3 ${
                 mode === 'calendar' ? 'pb-[max(20px,var(--safe-b,env(safe-area-inset-bottom)))]' : ''
               }`}
             >
               {/* MODE 1: KEYPAD */}
-              {mode === 'keypad' && (
+              {mode === 'keypad' && isRedesign && (
+                <RedesignEntryKeypad
+                  concept={concept}
+                  txType={txType}
+                  handleTypeSwitch={handleTypeSwitch}
+                  expr={expr}
+                  setExpr={setExpr}
+                  evaluatedAmount={evaluatedAmount}
+                  hasOperator={hasOperator}
+                  currency={currency}
+                  isDesktop={isDesktop}
+                  amountInputRef={amountInputRef}
+                  sanitizeExpr={sanitizeExpr}
+                  handleAmountEnter={handleAmountEnter}
+                  handleKeyPress={handleKeyPress}
+                  tappedKey={tappedKey}
+                  setTappedKey={setTappedKey}
+                  prefersReducedMotion={prefersReducedMotion}
+                  convertOffer={convertOffer}
+                  convertChip={convertChip}
+                />
+              )}
+              {mode === 'keypad' && !isRedesign && (
                 <div className="space-y-3">
                   <SlidingHighlight
                     activeKey={txType}
                     onSelect={handleTypeSwitch}
-                    activeTextColor="#FFFFFF"
+                    activeTextColor="var(--accent-fg)"
                     className="grid grid-cols-2 p-1 rounded-2xl border max-w-[230px] mx-auto"
                     style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
                     pillClassName="rounded-[11px]"
@@ -811,7 +859,7 @@ export default function EntrySheet({
                           data-hl={t.id}
                           onClick={() => handleTypeSwitch(t.id)}
                           className="relative py-1.5 text-[12px] font-bold rounded-[11px] z-10 transition-colors"
-                          style={{ color: active ? '#FFFFFF' : 'var(--text-secondary)' }}
+                          style={{ color: active ? 'var(--accent-fg)' : 'var(--text-secondary)' }}
                         >
                           {t.label}
                         </button>
@@ -918,7 +966,66 @@ export default function EntrySheet({
               )}
 
               {/* MODE 2: DETAILS */}
-              {mode === 'details' && (
+              {mode === 'details' && isRedesign && (
+                <RedesignEntryDetails
+                  concept={concept}
+                  txType={txType}
+                  handleTypeSwitch={handleTypeSwitch}
+                  expr={expr}
+                  setExpr={setExpr}
+                  sanitizeExpr={sanitizeExpr}
+                  evaluatedAmount={evaluatedAmount}
+                  hasOperator={hasOperator}
+                  currency={currency}
+                  amountInputRef={amountInputRef}
+                  setMode={setMode}
+                  catNames={catNames}
+                  category={category}
+                  setCategory={setCategory}
+                  subList={subList}
+                  subCategory={subCategory}
+                  setSubCategory={setSubCategory}
+                  categories={categories}
+                  addingCat={addingCat}
+                  setAddingCat={setAddingCat}
+                  newCatName={newCatName}
+                  setNewCatName={setNewCatName}
+                  handleAddCatSubmit={handleAddCatSubmit}
+                  addingSub={addingSub}
+                  setAddingSub={setAddingSub}
+                  newSubName={newSubName}
+                  setNewSubName={setNewSubName}
+                  handleAddSubSubmit={handleAddSubSubmit}
+                  date={date}
+                  setDate={setDate}
+                  today={today}
+                  yesterday={yesterday}
+                  accounts={accounts}
+                  account={account}
+                  setAccount={setAccount}
+                  seller={seller}
+                  setSeller={setSeller}
+                  note={note}
+                  setNote={setNote}
+                  setNoteEdited={setNoteEdited}
+                  suggestedReason={suggestedReason}
+                  placeText={placeText}
+                  handlePlaceChange={handlePlaceChange}
+                  locationRaw={locationRaw}
+                  setLocationRaw={setLocationRaw}
+                  setPlaceText={setPlaceText}
+                  handleUseMyLocation={handleUseMyLocation}
+                  handleSave={handleSave}
+                  activeEditTarget={activeEditTarget}
+                  onDuplicateTx={onDuplicateTx}
+                  onDeleteTx={onDeleteTx}
+                  onClose={onClose}
+                  confirmDelete={confirmDelete}
+                  setConfirmDelete={setConfirmDelete}
+                  convertChip={convertChip}
+                />
+              )}
+              {mode === 'details' && !isRedesign && (
                 <form id="entry-details-form" onSubmit={handleSave} className="space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
@@ -1614,7 +1721,105 @@ export default function EntrySheet({
             </div>
 
             {/* Sticky Bottom Bar — 4-col grid aligns Quick Add directly under operator column */}
-            {mode !== 'calendar' && (
+            {mode !== 'calendar' && (() => {
+              const isFromQuick = editingQuickIdx !== null;
+              const currentReady =
+                evaluatedAmount > 0 && (txType === 'income' || Boolean(category && subCategory));
+              const nonInstItems = effectiveQuickItems.filter((r) => !r.installment);
+              const otherReady = effectiveQuickItems
+                .filter((r, i) => i !== editingQuickIdx && !r.installment)
+                .every((r) => canQuickAddRow(r));
+              const canSaveAllFromDetails =
+                isFromQuick && nonInstItems.length > 1 && currentReady && otherReady;
+
+              const buildCurrentDetailsRow = () => {
+                const orig = effectiveQuickItems[editingQuickIdx] || {};
+                const finalLoc =
+                  locationRaw || (placeText.trim() ? util.fmtLoc({ place: placeText.trim() }) : '');
+                return {
+                  ...orig,
+                  type: txType === 'income' ? 'Income' : 'Expense',
+                  amount: Math.round(evaluatedAmount * 100) / 100,
+                  category: txType === 'income' ? 'Income' : category,
+                  sub: txType === 'income' ? 'Income' : subCategory,
+                  account: account || orig.account || accounts[0]?.name || '',
+                  date,
+                  seller: seller.trim(),
+                  description: note.trim() || seller.trim() || orig.description || '',
+                  location: finalLoc || '',
+                };
+              };
+
+              const handleDetailsPrimary = () => {
+                if (canSaveAllFromDetails) {
+                  const updated = buildCurrentDetailsRow();
+                  const allRows = effectiveQuickItems
+                    .map((r, i) => (i === editingQuickIdx ? updated : r))
+                    .filter((r) => !r.installment);
+                  commitQuickRows(allRows, { dismissAll: true });
+                  return;
+                }
+                if (isFromQuick && nonInstItems.length > 1) {
+                  const orig = effectiveQuickItems[editingQuickIdx];
+                  const updated = buildCurrentDetailsRow();
+                  if (orig) {
+                    setQuickEdits((prev) => ({
+                      ...prev,
+                      [quickKey(orig, editingQuickIdx)]: updated,
+                    }));
+                    if (canQuickAddRow(updated)) {
+                      setSelectedQuickIdx((prev) =>
+                        prev.includes(editingQuickIdx) ? prev : [...prev, editingQuickIdx]
+                      );
+                    }
+                  }
+                  setEditingQuickIdx(null);
+                  setMode('quick');
+                  return;
+                }
+                handleSave();
+              };
+
+              const primaryLabel = isEditingLatched
+                ? 'Save Changes'
+                : canSaveAllFromDetails
+                  ? `Save All (${nonInstItems.length})`
+                  : isFromQuick && nonInstItems.length > 1
+                    ? 'Apply & Back'
+                    : 'Save Transaction';
+
+              const onQuickCommit = () => {
+                if (missingCatIndices.length > 0) {
+                  setMissingCatModalOpen(true);
+                  return;
+                }
+                commitQuickRows(readySelectedRows);
+              };
+
+              if (isRedesign) {
+                return (
+                  <RedesignEntryFooter
+                    concept={concept}
+                    mode={mode}
+                    setMode={setMode}
+                    isEditingLatched={isEditingLatched}
+                    evaluatedAmount={evaluatedAmount}
+                    txType={txType}
+                    category={category}
+                    subCategory={subCategory}
+                    currency={currency}
+                    primaryLabel={primaryLabel}
+                    handleDetailsPrimary={handleDetailsPrimary}
+                    readySelectedRows={readySelectedRows}
+                    missingCatIndices={missingCatIndices}
+                    addSelectedBtnRef={addSelectedBtnRef}
+                    onQuickCommit={onQuickCommit}
+                    setEditingQuickIdx={setEditingQuickIdx}
+                  />
+                );
+              }
+
+              return (
               <div
                 className={`sheet-foot px-4 pt-2.5 border-t shrink-0 grid gap-2 ${
                   mode === 'details' && isEditingLatched ? 'grid-cols-1' : 'grid-cols-4'
@@ -1655,107 +1860,39 @@ export default function EntrySheet({
                   </>
                 )}
 
-                {mode === 'details' && (() => {
-                  const isFromQuick = editingQuickIdx !== null;
-                  const currentReady =
-                    evaluatedAmount > 0 && (txType === 'income' || Boolean(category && subCategory));
-                  const nonInstItems = effectiveQuickItems.filter((r) => !r.installment);
-                  const otherReady = effectiveQuickItems
-                    .filter((r, i) => i !== editingQuickIdx && !r.installment)
-                    .every((r) => canQuickAddRow(r));
-                  const canSaveAllFromDetails =
-                    isFromQuick && nonInstItems.length > 1 && currentReady && otherReady;
-
-                  const buildCurrentDetailsRow = () => {
-                    const orig = effectiveQuickItems[editingQuickIdx] || {};
-                    const finalLoc =
-                      locationRaw || (placeText.trim() ? util.fmtLoc({ place: placeText.trim() }) : '');
-                    return {
-                      ...orig,
-                      type: txType === 'income' ? 'Income' : 'Expense',
-                      amount: Math.round(evaluatedAmount * 100) / 100,
-                      category: txType === 'income' ? 'Income' : category,
-                      sub: txType === 'income' ? 'Income' : subCategory,
-                      account: account || orig.account || accounts[0]?.name || '',
-                      date,
-                      seller: seller.trim(),
-                      description: note.trim() || seller.trim() || orig.description || '',
-                      location: finalLoc || '',
-                    };
-                  };
-
-                  const handleDetailsPrimary = () => {
-                    if (canSaveAllFromDetails) {
-                      const updated = buildCurrentDetailsRow();
-                      const allRows = effectiveQuickItems
-                        .map((r, i) => (i === editingQuickIdx ? updated : r))
-                        .filter((r) => !r.installment);
-                      commitQuickRows(allRows, { dismissAll: true });
-                      return;
-                    }
-                    if (isFromQuick && nonInstItems.length > 1) {
-                      const orig = effectiveQuickItems[editingQuickIdx];
-                      const updated = buildCurrentDetailsRow();
-                      if (orig) {
-                        setQuickEdits((prev) => ({
-                          ...prev,
-                          [quickKey(orig, editingQuickIdx)]: updated,
-                        }));
-                        if (canQuickAddRow(updated)) {
-                          setSelectedQuickIdx((prev) =>
-                            prev.includes(editingQuickIdx) ? prev : [...prev, editingQuickIdx]
-                          );
-                        }
-                      }
-                      setEditingQuickIdx(null);
-                      setMode('quick');
-                      return;
-                    }
-                    handleSave();
-                  };
-
-                  const primaryLabel = isEditingLatched
-                    ? 'Save Changes'
-                    : canSaveAllFromDetails
-                      ? `Save All (${nonInstItems.length})`
-                      : isFromQuick && nonInstItems.length > 1
-                        ? 'Apply & Back'
-                        : 'Save Transaction';
-
-                  return (
-                    <>
+                {mode === 'details' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDetailsPrimary}
+                      className={`${
+                        isEditingLatched ? 'col-span-1' : 'col-span-3'
+                      } py-3.5 rounded-2xl text-[14px] font-bold shadow-lg active:scale-[0.98] transition-transform`}
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      {primaryLabel}
+                    </button>
+                    {!isEditingLatched && (
                       <button
                         type="button"
-                        onClick={handleDetailsPrimary}
-                        className={`${
-                          isEditingLatched ? 'col-span-1' : 'col-span-3'
-                        } py-3.5 rounded-2xl text-[14px] font-bold shadow-lg active:scale-[0.98] transition-transform`}
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                        onClick={() => {
+                          setEditingQuickIdx(null);
+                          setMode('quick');
+                        }}
+                        aria-label="Quick Add"
+                        className="col-span-1 py-3.5 px-1 rounded-2xl text-[12px] font-bold border flex items-center justify-center gap-1 active:scale-[0.97] transition-transform"
+                        style={{
+                          backgroundColor: 'var(--bg-pill)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
                       >
-                        {primaryLabel}
+                        <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+                        <span>Quick</span>
                       </button>
-                      {!isEditingLatched && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingQuickIdx(null);
-                            setMode('quick');
-                          }}
-                          aria-label="Quick Add"
-                          className="col-span-1 py-3.5 px-1 rounded-2xl text-[12px] font-bold border flex items-center justify-center gap-1 active:scale-[0.97] transition-transform"
-                          style={{
-                            backgroundColor: 'var(--bg-pill)',
-                            borderColor: 'var(--border-strong)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          <Sparkles size={14} style={{ color: 'var(--accent)' }} />
-                          <span>Quick</span>
-                        </button>
-                      )}
-                    </>
-                  );
-                })()}
+                    )}
+                  </>
+                )}
 
                 {mode === 'quick' && (
                   <>
@@ -1763,13 +1900,7 @@ export default function EntrySheet({
                       ref={addSelectedBtnRef}
                       type="button"
                       disabled={readySelectedRows.length === 0 && missingCatIndices.length === 0}
-                      onClick={() => {
-                        if (missingCatIndices.length > 0) {
-                          setMissingCatModalOpen(true);
-                          return;
-                        }
-                        commitQuickRows(readySelectedRows);
-                      }}
+                      onClick={onQuickCommit}
                       className="col-span-3 py-3.5 rounded-2xl text-[14px] font-bold shadow-lg disabled:opacity-40 active:scale-[0.98] transition-transform"
                       style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                     >
@@ -1790,7 +1921,8 @@ export default function EntrySheet({
                   </>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Warning modal when Quick Add has items missing a category */}
             {missingCatModalOpen && (

@@ -11,8 +11,17 @@ import { MapPin, ArrowRight, Sparkles, Store } from 'lucide-react';
 import { formatAmt, formatEGP, getCategoryColor } from '../lib/helpers';
 import { computeAllTime, computeInsights, scopedMonth, topMerchants, util, weeklySeries } from '../lib/bridge';
 import SlidingHighlight from './SlidingHighlight';
+import RedesignInsightsView from './RedesignInsightsView';
+import { isRedesignStyle } from '../lib/styles';
 
-export default function InsightsView({
+export default function InsightsView(props) {
+  if (isRedesignStyle(props.concept)) {
+    return <RedesignInsightsView {...props} />;
+  }
+  return <LegacyInsightsView {...props} />;
+}
+
+function LegacyInsightsView({
   viewData,
   month,
   months = [],
@@ -240,7 +249,8 @@ export default function InsightsView({
     tone === 'good' ? '#10B981' : tone === 'warn' ? '#F59E0B' : 'var(--accent)';
 
   return (
-    <div className="px-4 pt-1 pb-28 space-y-3.5">
+    <div className="tt-screen-inner px-4 pt-2 pb-28 space-y-3.5">
+      <div className="tt-ins-grid">
       {/* Interactive Tappable Donut */}
       <div className="surface-card p-4">
         <div className="flex items-center justify-between mb-2">
@@ -687,7 +697,7 @@ export default function InsightsView({
       )}
 
       {/* Real Smart Insights */}
-      <div className="surface-card p-3.5 space-y-2.5">
+      <div className="surface-card p-3.5 space-y-2.5 tt-ins-span-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <Sparkles size={15} style={{ color: 'var(--accent)' }} />
@@ -763,6 +773,7 @@ export default function InsightsView({
             ))}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

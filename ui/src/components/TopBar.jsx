@@ -1,8 +1,20 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChevronDown, ChevronLeft, RefreshCw, Check, Eye } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  RefreshCw,
+  Check,
+  Eye,
+  Sun,
+  Moon,
+  Monitor,
+  Palette,
+} from 'lucide-react';
 import { formatEGP } from '../lib/helpers';
+import { getExpenseHeaderGreeting } from '../lib/headerGreeting';
+import StylePicker from './StylePicker';
 
 export default function TopBar({
   activeTab,
@@ -17,13 +29,28 @@ export default function TopBar({
   isViewer = false,
   currency = 'EGP',
   privacyBlur = false,
+  isRedesign = false,
+  concept = 'obsidian',
+  onSetConcept,
+  themeMode = 'dark',
+  resolvedTheme = 'dark',
+  onSetTheme,
+  userName = '',
+  onSetUserName,
+  allEntries = [],
+  monthSpent = 0,
+  effectiveBudget = 0,
+  nextSub = null,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [stylePopOpen, setStylePopOpen] = useState(false);
   const [hoveredKey, setHoveredKey] = useState(null);
   const [hlRect, setHlRect] = useState({ top: 0, height: 48 });
+  const [now, setNow] = useState(() => new Date());
 
   const pillRef = useRef(null);
   const menuRef = useRef(null);
+  const stylePopRef = useRef(null);
   const suppressClickUntilRef = useRef(0);
   const gestureRef = useRef({
     source: null,
@@ -36,6 +63,32 @@ export default function TopBar({
     hoveredKey: null,
     cleanup: null,
   });
+
+  useEffect(() => {
+    if (!isRedesign) return undefined;
+    const timer = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, [isRedesign]);
+
+  useEffect(() => {
+    if (!stylePopOpen) return undefined;
+    const onDocDown = (e) => {
+      if (stylePopRef.current && !stylePopRef.current.contains(e.target)) {
+        setStylePopOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setStylePopOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('touchstart', onDocDown, { passive: true });
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('touchstart', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [stylePopOpen]);
 
   const currentMonthObj = months.find((m) => m.key === month) || months[0] || {
     key: month || '',
@@ -206,9 +259,429 @@ export default function TopBar({
     dotColor = '#10B981';
   }
 
+  const pageTitle =
+    activeTab === 'home'
+      ? 'Home'
+      : activeTab === 'activity'
+        ? 'Activity'
+        : activeTab === 'insights'
+          ? 'Insights'
+          : 'Settings';
+
+  const { greeting, subtitle } = useMemo(
+    () =>
+      getExpenseHeaderGreeting({
+        displayName: userName,
+        allEntries,
+        monthSpent,
+        effectiveBudget,
+        nextSub,
+        month,
+        now,
+      }),
+    [userName, allEntries, monthSpent, effectiveBudget, nextSub, month, now]
+  );
+
+  const renderMonthDropdown = (compact = false) => (
+    <div className="relative" style={{ zIndex: menuOpen ? 90 : undefined }}>
+      <button
+        ref={pillRef}
+        type="button"
+        disabled={!months.length}
+        aria-expanded={menuOpen}
+        aria-haspopup="listbox"
+        onPointerDown={(e) => {
+          if (!menuOpen) beginPointerGesture(e, 'pill');
+        }}
+        onClick={() => {
+          if (performance.now() < suppressClickUntilRef.current) return;
+          if (months.length) setMenuOpen((o) => !o);
+        }}
+        className={
+          isRedesign
+            ? `tt-month-pill ${menuOpen ? 'open' : ''}`
+            : `month-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-bold border active:scale-95 transition-transform ${
+                menuOpen ? 'open' : ''
+              }`
+        }
+        style={{
+          ...(isRedesign
+            ? {}
+            : {
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }),
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          WebkitTouchCallout: 'none',
+        }}
+      >
+        <span className="font-display">{compact ? currentMonthObj.short || currentMonthObj.label : currentMonthObj.label}</span>
+        <ChevronDown
+          size={14}
+          className={`transition-transform duration-200 ${menuOpen ? 'rotate-180' : ''}`}
+          style={{ color: 'var(--text-secondary)' }}
+        />
+      </button>
+
+      <AnimatePresence>
+        {menuOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              className="fixed inset-0 z-[240]"
+              onClick={() => {
+                if (performance.now() < suppressClickUntilRef.current) return;
+                setMenuOpen(false);
+              }}
+            />
+            <motion.div
+              ref={menuRef}
+              role="listbox"
+              initial={{ opacity: 0, y: -8, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+              className={`absolute left-0 top-full mt-2 w-64 max-h-[60vh] overflow-y-auto no-scrollbar rounded-2xl border p-1.5 shadow-2xl z-[250] ${isRedesign ? 'tt-month-menu' : ''}`}
+              style={{
+                transformOrigin: '24px 0',
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                backdropFilter: isRedesign ? 'none' : 'blur(24px)',
+                WebkitBackdropFilter: isRedesign ? 'none' : 'blur(24px)',
+                touchAction: months.length > 7 ? 'pan-y' : 'none',
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+              }}
+            >
+              <div
+                aria-hidden="true"
+                className="menu-hl"
+                style={{
+                  position: 'absolute',
+                  left: 6,
+                  right: 6,
+                  top: 0,
+                  borderRadius: 12,
+                  pointerEvents: 'none',
+                  zIndex: 0,
+                  backgroundColor: 'color-mix(in srgb, var(--text-primary) 11%, transparent)',
+                  transition:
+                    'transform 180ms cubic-bezier(0.3, 1.25, 0.5, 1), height 160ms ease, opacity 120ms ease',
+                  transform: `translateY(${hlRect.top}px)`,
+                  height: `${hlRect.height}px`,
+                  opacity: hoveredKey ? 1 : 0,
+                }}
+              />
+
+              {months.map((m, idx) => {
+                const active = m.key === month;
+                return (
+                  <motion.button
+                    key={m.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-month-key={m.key}
+                    initial={{ opacity: 0, y: -5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: idx * 0.02, duration: 0.18 }}
+                    onPointerDown={(e) => {
+                      if (months.length <= 7) beginPointerGesture(e, 'menu');
+                    }}
+                    onClick={() => {
+                      if (performance.now() < suppressClickUntilRef.current) return;
+                      setMonth(m.key);
+                      setMenuOpen(false);
+                    }}
+                    className="relative z-10 w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                    }}
+                  >
+                    <div>
+                      <div
+                        className="text-[13px] font-bold flex items-center gap-1.5"
+                        style={{ color: active ? 'var(--accent)' : 'var(--text-primary)' }}
+                      >
+                        {m.label}
+                        {active && <Check size={13} />}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {m.count} {m.count === 1 ? 'entry' : 'entries'}
+                      </div>
+                    </div>
+                    <div
+                      className="text-[12px] font-bold tabular-nums"
+                      style={{ color: m.available >= 0 ? 'var(--positive)' : 'var(--negative)' }}
+                    >
+                      <Priv on={privacyBlur} mask="••••">{`${formatEGP(m.available)} ${currency}`}</Priv>
+                    </div>
+                  </motion.button>
+                );
+              })}
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+  const initials = userName.trim()
+    ? userName
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase() || '')
+        .join('')
+    : '';
+
+  const renderStyleStudioTrigger = () => (
+    <div className="relative" ref={stylePopRef}>
+      <button
+        type="button"
+        onClick={() => setStylePopOpen((o) => !o)}
+        className={
+          isRedesign
+            ? 'tt-avatar-btn'
+            : 'h-[30px] min-w-[30px] px-2 rounded-full inline-flex items-center justify-center border active:scale-95 transition-transform'
+        }
+        style={
+          isRedesign
+            ? undefined
+            : {
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--accent)',
+              }
+        }
+        title="Switch Style & Display Name"
+        aria-label="Switch Style and Display Name"
+        aria-expanded={stylePopOpen}
+      >
+        {initials ? initials : <Palette size={15} />}
+      </button>
+
+      <AnimatePresence>
+        {stylePopOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.96 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="tt-style-pop space-y-3"
+          >
+            <div
+              className="flex items-center justify-between gap-2 pb-2 border-b"
+              style={{ borderColor: 'var(--tt-divider, var(--border-subtle))' }}
+            >
+              <div>
+                <div
+                  className="text-[13px] font-bold"
+                  style={{ color: 'var(--tt-text, var(--text-primary))' }}
+                >
+                  Appearance
+                </div>
+                <div
+                  className="text-[11px]"
+                  style={{ color: 'var(--tt-text-3, var(--text-muted))' }}
+                >
+                  Switch style, theme &amp; greeting
+                </div>
+              </div>
+              <div
+                className="flex items-center gap-1 p-0.5 rounded-lg border"
+                style={{
+                  backgroundColor: 'var(--tt-surface-2, var(--bg-pill))',
+                  borderColor: 'var(--tt-border, var(--border-subtle))',
+                }}
+              >
+                {[
+                  { id: 'light', icon: Sun, label: 'Light mode' },
+                  { id: 'dark', icon: Moon, label: 'Dark mode' },
+                  { id: 'system', icon: Monitor, label: 'System mode' },
+                ].map(({ id, icon: MIcon, label }) => {
+                  const active = themeMode === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={label}
+                      title={label}
+                      onClick={() => onSetTheme?.(id)}
+                      className="w-7 h-7 rounded-md inline-flex items-center justify-center transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--tt-surface, var(--bg-card-solid))' : 'transparent',
+                        color: active ? 'var(--tt-accent, var(--accent))' : 'var(--tt-text-3, var(--text-muted))',
+                        boxShadow: active ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
+                      }}
+                    >
+                      <MIcon size={13} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="quick-display-name"
+                className="block text-[10px] font-bold uppercase tracking-wider mb-1"
+                style={{ color: 'var(--tt-text-3, var(--text-muted))' }}
+              >
+                First Name (Greeting)
+              </label>
+              <input
+                id="quick-display-name"
+                type="text"
+                value={userName}
+                onChange={(e) => onSetUserName?.(e.target.value)}
+                placeholder="e.g. Peter"
+                maxLength={32}
+                className="tt-field w-full h-10 px-3 text-[13px] rounded-xl border outline-none"
+                style={{
+                  backgroundColor: 'var(--tt-surface-2, var(--bg-pill))',
+                  borderColor: 'var(--tt-border-strong, var(--border-strong))',
+                  color: 'var(--tt-text, var(--text-primary))',
+                }}
+              />
+            </div>
+
+            <StylePicker
+              compact
+              value={concept}
+              onChange={(next) => {
+                onSetConcept?.(next);
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+  // REDESIGN HEADER (Daybreak / Atelier / Sage / Slate)
+  if (isRedesign) {
+    const cycleTheme = () => {
+      const next = themeMode === 'light' ? 'dark' : themeMode === 'dark' ? 'system' : 'light';
+      onSetTheme?.(next);
+    };
+    const ModeIcon = themeMode === 'system' ? Monitor : resolvedTheme === 'dark' ? Sun : Moon;
+    const modeLabel =
+      themeMode === 'system'
+        ? 'Theme: System'
+        : resolvedTheme === 'dark'
+          ? 'Theme: Dark'
+          : 'Theme: Light';
+
+    return (
+      <>
+        <header className="tt-header">
+          <div className="tt-header-inner">
+            {/* Desktop Left: Title / Back Pill + Month switcher */}
+            <div className="tt-header-left">
+              {isSettingsSubpage ? (
+                <button
+                  type="button"
+                  onClick={onBackSettings}
+                  className="tt-month-pill"
+                >
+                  <ChevronLeft size={15} />
+                  <span>{settingsPage?.startsWith('card:') ? 'Wallets' : 'Settings'}</span>
+                </button>
+              ) : (
+                <>
+                  <h1 className="tt-header-title">{pageTitle}</h1>
+                  {!isSettings && renderMonthDropdown(true)}
+                </>
+              )}
+            </div>
+
+            {/* Center on Desktop, Left-Aligned on Mobile (page title hidden on mobile) */}
+            <div className="tt-header-center">
+              <div className="tt-header-greeting">{greeting}</div>
+              <div className="tt-header-quote">{subtitle}</div>
+            </div>
+
+            {/* Right: Sync pill + Mode Toggle + Quick Style Switcher */}
+            <div className="tt-header-right">
+              {isViewer && (
+                <span
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold"
+                  style={{ backgroundColor: 'var(--tt-ok-soft)', color: 'var(--tt-ok)' }}
+                >
+                  <Eye size={11} />
+                  <span>View</span>
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={onSync}
+                aria-label="Sync now"
+                title={syncLabel}
+                className="tt-sync-pill"
+              >
+                {isSyncing ? (
+                  <RefreshCw size={12} className="animate-spin" style={{ color: 'var(--tt-accent)' }} />
+                ) : (
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: dotColor }}
+                  />
+                )}
+                <span className="tt-sync-pill-text">{syncLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleTheme}
+                className="tt-icon-btn"
+                title={modeLabel}
+                aria-label={modeLabel}
+              >
+                <ModeIcon size={15} />
+              </button>
+
+              {renderStyleStudioTrigger()}
+            </div>
+          </div>
+        </header>
+
+        {/* Mobile sub-bar for Month picker or Settings Back button (keeps header clean & compact) */}
+        {(isSettingsSubpage || !isSettings) && (
+          <div className="tt-mobile-subbar">
+            {isSettingsSubpage ? (
+              <button type="button" onClick={onBackSettings} className="tt-month-pill">
+                <ChevronLeft size={15} />
+                <span>{settingsPage?.startsWith('card:') ? 'Wallets' : 'Settings'}</span>
+              </button>
+            ) : (
+              renderMonthDropdown(false)
+            )}
+            {isViewer && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold"
+                style={{ backgroundColor: 'var(--tt-ok-soft)', color: 'var(--tt-ok)' }}
+              >
+                <Eye size={11} />
+                <span>View only</span>
+              </span>
+            )}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // EXISTING STYLES HEADER (Obsidian / Kinetic / Editorial — 100% preserved)
   return (
     <div className="relative px-4 pt-2.5 pb-1.5 flex items-center justify-between gap-2 shrink-0 z-20">
-      {/* Left: Settings Title / Settings Back Pill OR Month Switcher */}
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.div
           key={isSettingsSubpage ? 'settings-back' : isSettings ? 'settings-title' : 'month-picker'}
@@ -217,173 +690,33 @@ export default function TopBar({
           exit={{ opacity: 0, y: 4 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
         >
-      {isSettingsSubpage ? (
-        <button
-          type="button"
-          onClick={onBackSettings}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] font-semibold border active:scale-95 transition-transform"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <ChevronLeft size={15} />
-          <span>{settingsPage?.startsWith('card:') ? 'Wallets' : 'Settings'}</span>
-        </button>
-      ) : isSettings ? (
-        <h1
-          className="font-display text-[20px] font-extrabold tracking-tight"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          Settings
-        </h1>
-      ) : (
-        <div className="relative">
-          <button
-            ref={pillRef}
-            type="button"
-            disabled={!months.length}
-            aria-expanded={menuOpen}
-            aria-haspopup="listbox"
-            onPointerDown={(e) => {
-              if (!menuOpen) beginPointerGesture(e, 'pill');
-            }}
-            onClick={() => {
-              if (performance.now() < suppressClickUntilRef.current) return;
-              if (months.length) setMenuOpen((o) => !o);
-            }}
-            className={`month-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-bold border active:scale-95 transition-transform ${
-              menuOpen ? 'open' : ''
-            }`}
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-              touchAction: 'none',
-              userSelect: 'none',
-              WebkitUserSelect: 'none',
-              WebkitTouchCallout: 'none',
-            }}
-          >
-            <span className="font-display">{currentMonthObj.label}</span>
-            <ChevronDown
-              size={14}
-              className={`transition-transform duration-200 ${menuOpen ? 'rotate-180' : ''}`}
-              style={{ color: 'var(--text-secondary)' }}
-            />
-          </button>
-
-          <AnimatePresence>
-            {menuOpen && (
-              <>
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.14 }}
-                  className="fixed inset-0 z-30"
-                  onClick={() => {
-                    if (performance.now() < suppressClickUntilRef.current) return;
-                    setMenuOpen(false);
-                  }}
-                />
-                <motion.div
-                  ref={menuRef}
-                  role="listbox"
-                  initial={{ opacity: 0, y: -8, scale: 0.86 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.94 }}
-                  transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                  className="absolute left-0 top-full mt-2 w-64 max-h-[60vh] overflow-y-auto no-scrollbar rounded-2xl border p-1.5 shadow-2xl z-40"
-                  style={{
-                    transformOrigin: '24px 0',
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-strong)',
-                    backdropFilter: 'blur(24px)',
-                    WebkitBackdropFilter: 'blur(24px)',
-                    touchAction: months.length > 7 ? 'pan-y' : 'none',
-                    userSelect: 'none',
-                    WebkitUserSelect: 'none',
-                  }}
-                >
-                  {/* Native iOS press-and-slide highlight pill */}
-                  <div
-                    aria-hidden="true"
-                    className="menu-hl"
-                    style={{
-                      position: 'absolute',
-                      left: 6,
-                      right: 6,
-                      top: 0,
-                      borderRadius: 12,
-                      pointerEvents: 'none',
-                      zIndex: 0,
-                      backgroundColor: 'color-mix(in srgb, var(--text-primary) 11%, transparent)',
-                      transition:
-                        'transform 180ms cubic-bezier(0.3, 1.25, 0.5, 1), height 160ms ease, opacity 120ms ease',
-                      transform: `translateY(${hlRect.top}px)`,
-                      height: `${hlRect.height}px`,
-                      opacity: hoveredKey ? 1 : 0,
-                    }}
-                  />
-
-                  {months.map((m, idx) => {
-                    const active = m.key === month;
-                    return (
-                      <motion.button
-                        key={m.key}
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        data-month-key={m.key}
-                        initial={{ opacity: 0, y: -5 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: idx * 0.025, duration: 0.2 }}
-                        onPointerDown={(e) => {
-                          if (months.length <= 7) beginPointerGesture(e, 'menu');
-                        }}
-                        onClick={() => {
-                          if (performance.now() < suppressClickUntilRef.current) return;
-                          setMonth(m.key);
-                          setMenuOpen(false);
-                        }}
-                        className="relative z-10 w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                        }}
-                      >
-                        <div>
-                          <div
-                            className="text-[13px] font-bold flex items-center gap-1.5"
-                            style={{ color: active ? 'var(--accent)' : 'var(--text-primary)' }}
-                          >
-                            {m.label}
-                            {active && <Check size={13} />}
-                          </div>
-                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            {m.count} {m.count === 1 ? 'entry' : 'entries'}
-                          </div>
-                        </div>
-                        <div
-                          className={`text-[12px] font-bold tabular-nums`}
-                          style={{ color: m.available >= 0 ? 'var(--positive)' : 'var(--negative)' }}
-                        >
-                          <Priv on={privacyBlur} mask="••••">{`${formatEGP(m.available)} ${currency}`}</Priv>
-                        </div>
-                      </motion.button>
-                    );
-                  })}
-                </motion.div>
-              </>
-            )}
-          </AnimatePresence>
-        </div>
-      )}
+          {isSettingsSubpage ? (
+            <button
+              type="button"
+              onClick={onBackSettings}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] font-semibold border active:scale-95 transition-transform"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ChevronLeft size={15} />
+              <span>{settingsPage?.startsWith('card:') ? 'Wallets' : 'Settings'}</span>
+            </button>
+          ) : isSettings ? (
+            <h1
+              className="font-display text-[20px] font-extrabold tracking-tight"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Settings
+            </h1>
+          ) : (
+            renderMonthDropdown(false)
+          )}
         </motion.div>
       </AnimatePresence>
 
-      {/* Right: View-only indicator (if applicable) + Synced Pill */}
       <div className="flex items-center gap-1.5">
         {isViewer && (
           <span

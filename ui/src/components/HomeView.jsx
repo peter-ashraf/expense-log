@@ -31,6 +31,8 @@ import { computeStreak, util } from '../lib/bridge';
 import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
 import { PlansCard, StatementCard } from './Installments';
+import RedesignHomeView from './RedesignHomeView';
+import { isRedesignStyle } from '../lib/styles';
 
 function pointsToSmoothPath(pts) {
   if (!pts.length) return '';
@@ -51,7 +53,14 @@ function pointsToSmoothPath(pts) {
   return d;
 }
 
-export default function HomeView({
+export default function HomeView(props) {
+  if (isRedesignStyle(props.concept)) {
+    return <RedesignHomeView {...props} />;
+  }
+  return <LegacyHomeView {...props} />;
+}
+
+function LegacyHomeView({
   concept,
   account,
   setAccount,
@@ -293,14 +302,29 @@ export default function HomeView({
     setTimeout(() => setStreakAnimating(false), 650);
   };
 
+  const isKinetic = concept === 'kinetic';
+  const isRedesign = ['daybreak', 'atelier', 'sage', 'slate'].includes(concept);
+  const isSlate = concept === 'slate';
+  const isAtelier = concept === 'atelier';
+  const isSage = concept === 'sage';
   const heroClass =
     concept === 'obsidian'
       ? 'hero-obsidian'
-      : concept === 'kinetic'
+      : isKinetic
         ? 'hero-kinetic'
-        : 'hero-editorial';
-
-  const isKinetic = concept === 'kinetic';
+        : isRedesign
+          ? 'tt-hero-card'
+          : 'hero-editorial';
+  const heroMutedColor = isKinetic
+    ? 'rgba(255,255,255,0.78)'
+    : isSlate
+      ? 'var(--tt-banner-muted)'
+      : 'var(--text-secondary)';
+  const heroFgColor = isKinetic
+    ? '#FFFFFF'
+    : isSlate
+      ? 'var(--tt-banner-fg)'
+      : 'var(--text-primary)';
   const accPillColor =
     isKinetic && account !== 'all' && activeAccountObj
       ? activeAccountObj.color
@@ -309,7 +333,7 @@ export default function HomeView({
   const chipItems = [{ id: 'all', name: 'All accounts' }, ...accounts];
 
   return (
-    <div className="px-4 pt-1 pb-28 space-y-3.5">
+    <div className={`${isRedesign ? 'tt-screen-inner' : ''} px-4 pt-2 pb-28 space-y-3.5`}>
       {/* View-only Greeting Banner */}
       {isViewer && viewerInfo && (
         <div className="surface-card p-3 flex items-center justify-between gap-2">
@@ -364,8 +388,10 @@ export default function HomeView({
         </div>
       )}
 
+      <div className={isRedesign ? 'tt-home-grid' : 'space-y-3.5'}>
+      <div className={isRedesign ? 'tt-home-col' : 'space-y-3.5'}>
       {/* Hero Balance Card */}
-      <MagneticTiltCard className="rounded-[24px]">
+      <MagneticTiltCard className={isRedesign ? 'tt-hero-tilt' : 'rounded-[24px]'}>
         <motion.div
           ref={heroRef}
           onPointerMove={handleHeroPointerMove}
@@ -378,9 +404,9 @@ export default function HomeView({
         <div className="relative z-10">
           <div className="flex items-center justify-between">
             <span
-              className="text-[11px] font-semibold uppercase tracking-wider"
+              className={`text-[11px] font-semibold uppercase tracking-wider ${isSlate ? 'tt-eyebrow' : ''}`}
               style={{
-                color: isKinetic ? 'rgba(255,255,255,0.78)' : 'var(--text-secondary)',
+                color: heroMutedColor,
               }}
             >
               {heroLabel}
@@ -391,8 +417,8 @@ export default function HomeView({
               onClick={onTogglePrivacy}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors"
               style={{
-                backgroundColor: isKinetic ? 'rgba(255,255,255,0.18)' : 'var(--bg-pill)',
-                color: isKinetic ? '#FFFFFF' : 'var(--text-secondary)',
+                backgroundColor: isKinetic ? 'rgba(255,255,255,0.18)' : isSlate ? 'var(--tt-banner-tile-bg)' : 'var(--bg-pill)',
+                color: isKinetic ? '#FFFFFF' : heroMutedColor,
               }}
             >
               {privacyBlur ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -407,10 +433,10 @@ export default function HomeView({
             className="mt-1.5 flex items-baseline gap-2 text-left w-full"
           >
             <span
-              className={`font-display text-[36px] leading-none tracking-tight tabular-nums transition-[filter] duration-200 ${
+              className={`font-display ${isAtelier ? 'tt-hero-amount' : ''} text-[36px] leading-none tracking-tight tabular-nums transition-[filter] duration-200 ${
                 isKinetic ? 'font-extrabold' : 'font-bold'
               }`}
-              style={{ color: isKinetic ? '#FFFFFF' : 'var(--text-primary)' }}
+              style={{ color: heroFgColor }}
             >
               <Priv on={privacyBlur} mask="••••••">
                 <NumberFlow value={heroAmount} format={{ maximumFractionDigits: 2 }} />
@@ -418,15 +444,15 @@ export default function HomeView({
             </span>
             <span
               className="text-[13px] font-semibold"
-              style={{ color: isKinetic ? 'rgba(255,255,255,0.78)' : 'var(--text-secondary)' }}
+              style={{ color: heroMutedColor }}
             >
               {currency}
             </span>
           </button>
 
           <div
-            className={`mt-1 text-[11px]`}
-            style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : 'var(--text-secondary)' }}
+            className="mt-1 text-[11px]"
+            style={{ color: heroMutedColor }}
           >
             <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
@@ -434,7 +460,7 @@ export default function HomeView({
             <div
               className="mt-0.5 text-[11px]"
               data-testid="hero-available-credit"
-              style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : heroCredit < 0 ? 'var(--negative)' : 'var(--text-secondary)' }}
+              style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : heroCredit < 0 ? 'var(--negative)' : heroMutedColor }}
             >
               Available credit: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heroCredit)} of ${formatAmt(activeAccountObj.creditLimit)} ${currency}`}</Priv>
             </div>
@@ -443,7 +469,7 @@ export default function HomeView({
             <div
               className="mt-0.5 text-[11px]"
               data-testid="hero-plans-left"
-              style={{ color: isKinetic ? 'rgba(255,255,255,0.75)' : 'var(--text-secondary)' }}
+              style={{ color: heroMutedColor }}
             >
               Installment plans: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heroHeld)} ${currency}`}</Priv> left
             </div>
@@ -455,10 +481,10 @@ export default function HomeView({
               <div className="flex items-center justify-between text-[11px] mb-1.5">
                 <span
                   className="font-medium tabular-nums"
-                  style={{ color: isKinetic ? 'rgba(255,255,255,0.84)' : 'var(--text-secondary)' }}
+                  style={{ color: isKinetic ? 'rgba(255,255,255,0.84)' : heroMutedColor }}
                 >
                   {effectiveBudget > 0 ? 'Budget: ' : 'Spent: '}
-                  <strong>
+                  <strong style={{ color: heroFgColor }}>
                     <Priv on={privacyBlur} mask="••••"><NumberFlow value={monthSpent} format={{ maximumFractionDigits: 0 }} /></Priv>
                   </strong>
                   {effectiveBudget > 0 ? (
@@ -484,9 +510,9 @@ export default function HomeView({
                 </span>
               </div>
               <div
-                className="h-2 rounded-full overflow-hidden"
+                className={`relative rounded-full ${isSage ? 'h-2.5 overflow-visible' : 'h-2 overflow-hidden'}`}
                 style={{
-                  backgroundColor: isKinetic ? 'rgba(255,255,255,0.22)' : 'var(--bg-pill)',
+                  backgroundColor: isKinetic ? 'rgba(255,255,255,0.22)' : isSlate ? 'var(--tt-banner-tile-bg)' : 'var(--bg-pill)',
                 }}
               >
                 <motion.div
@@ -506,17 +532,33 @@ export default function HomeView({
                         : 'var(--accent)',
                   }}
                 />
+                {isSage && isCurrentMonth && (
+                  <span
+                    aria-hidden="true"
+                    title={`Day ${currentDay} of ${daysInMonth}`}
+                    style={{
+                      position: 'absolute',
+                      top: -3,
+                      left: `${Math.min(100, Math.round((currentDay / Math.max(1, daysInMonth)) * 100))}%`,
+                      width: 4,
+                      height: 16,
+                      borderRadius: 3,
+                      background: 'var(--tt-warn)',
+                      transform: 'translateX(-50%)',
+                    }}
+                  />
+                )}
               </div>
               <div
                 className="mt-1.5 text-[11px] flex items-center justify-between"
-                style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : 'var(--text-muted)' }}
+                style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : isSlate ? 'var(--tt-banner-muted)' : 'var(--text-muted)' }}
               >
                 {effectiveBudget > 0 ? (
                   <span>
                     Safe daily spend:{' '}
                     <strong
-                      className={`tabular-nums`}
-                      style={{ color: isKinetic ? '#FFFFFF' : 'var(--text-primary)' }}
+                      className="tabular-nums"
+                      style={{ color: heroFgColor }}
                     >
                       <Priv on={privacyBlur} mask="••••">
                         <>
@@ -541,12 +583,12 @@ export default function HomeView({
           )}
 
           {/* Tappable Income / Spent Tiles */}
-          <div className="mt-3.5 grid grid-cols-2 gap-2.5">
+          <div className={`mt-3.5 grid grid-cols-2 gap-2.5 ${isAtelier ? 'tt-hero-tiles' : ''}`}>
             <button
               type="button"
               data-flip-tile="income"
               onClick={(e) => onOpenBreakdown('income', e.currentTarget.getBoundingClientRect())}
-              className="p-2.5 rounded-2xl text-left border active:scale-[0.97] transition-[transform,opacity] duration-150"
+              className={`tt-tile-btn p-2.5 rounded-2xl text-left border active:scale-[0.97] transition-[transform,opacity] duration-150`}
               style={{
                 backgroundColor: isKinetic ? 'rgba(255,255,255,0.14)' : 'var(--bg-pill)',
                 borderColor: isKinetic ? 'rgba(255,255,255,0.2)' : 'var(--border-subtle)',
@@ -555,8 +597,8 @@ export default function HomeView({
             >
               <div className="flex items-center justify-between">
                 <span
-                  className="text-[11px] font-semibold flex items-center gap-1"
-                  style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : 'var(--text-secondary)' }}
+                  className={`text-[11px] font-semibold flex items-center gap-1 ${isSlate ? 'tt-eyebrow' : ''}`}
+                  style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : heroMutedColor }}
                 >
                   <TrendingUp size={12} className={isKinetic ? 'text-emerald-200' : 'text-emerald-500'} />
                   Income
@@ -567,7 +609,7 @@ export default function HomeView({
                 />
               </div>
               <div
-                className={`mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200`}
+                className="mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200"
                 style={{ color: isKinetic ? '#FFFFFF' : 'var(--positive)' }}
               >
                 <Priv on={privacyBlur} mask="••••">
@@ -582,7 +624,7 @@ export default function HomeView({
               type="button"
               data-flip-tile="spent"
               onClick={(e) => onOpenBreakdown('spent', e.currentTarget.getBoundingClientRect())}
-              className="p-2.5 rounded-2xl text-left border active:scale-[0.97] transition-[transform,opacity] duration-150"
+              className={`tt-tile-btn p-2.5 rounded-2xl text-left border active:scale-[0.97] transition-[transform,opacity] duration-150`}
               style={{
                 backgroundColor: isKinetic ? 'rgba(255,255,255,0.14)' : 'var(--bg-pill)',
                 borderColor: isKinetic ? 'rgba(255,255,255,0.2)' : 'var(--border-subtle)',
@@ -591,8 +633,8 @@ export default function HomeView({
             >
               <div className="flex items-center justify-between">
                 <span
-                  className="text-[11px] font-semibold flex items-center gap-1"
-                  style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : 'var(--text-secondary)' }}
+                  className={`text-[11px] font-semibold flex items-center gap-1 ${isSlate ? 'tt-eyebrow' : ''}`}
+                  style={{ color: isKinetic ? 'rgba(255,255,255,0.82)' : heroMutedColor }}
                 >
                   <TrendingDown size={12} className={isKinetic ? 'text-rose-200' : 'text-rose-500'} />
                   Spent
@@ -603,8 +645,8 @@ export default function HomeView({
                 />
               </div>
               <div
-                className={`mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200`}
-                style={{ color: isKinetic ? '#FFFFFF' : 'var(--text-primary)' }}
+                className="mt-0.5 text-[16px] font-bold tabular-nums transition-[filter] duration-200"
+                style={{ color: heroFgColor }}
               >
                 <Priv on={privacyBlur} mask="••••">
                   <>
@@ -887,6 +929,8 @@ export default function HomeView({
         <PlansCard view={view} account={account} currency={currency} privacyBlur={privacyBlur} onOpen={isViewer ? undefined : onOpenPlan} />
       )}
 
+      </div>
+      <div className={isRedesign ? 'tt-home-col' : 'space-y-3.5'}>
       {/* Accounts Overview */}
       {accounts.length > 1 && (
         <div className="surface-card p-3.5">
@@ -1115,6 +1159,8 @@ export default function HomeView({
             ))}
           </div>
         )}
+      </div>
+      </div>
       </div>
     </div>
   );

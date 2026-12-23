@@ -1,0 +1,3187 @@
+/* ============================================================================
+   CC Expense Tracker — Unified 4-Style Redesign System
+   Ported faithfully from TimeTrackerApp-V0.2 (commit 217f4bd)
+   Styles: daybreak | atelier | sage | slate  ×  Modes: light | dark
+   Strictly scoped under html[data-redesign="on"] so Obsidian, Kinetic,
+   and Editorial remain 100% untouched.
+   ============================================================================ */
+
+/* 1. DAYBREAK — Native iOS Craft */
+html[data-redesign="on"][data-style="daybreak"][data-theme="light"] {
+  --tt-bg: #F2F3F7;
+  --tt-bg-2: #E8EBF0;
+  --tt-surface: #FFFFFF;
+  --tt-surface-2: #F2F4F8;
+  --tt-surface-3: #E4E7EE;
+  --tt-border: rgba(15, 23, 42, 0.09);
+  --tt-border-strong: rgba(15, 23, 42, 0.17);
+  --tt-divider: rgba(15, 23, 42, 0.08);
+  --tt-text: #0F172A;
+  --tt-text-2: #475569;
+  --tt-text-3: #64748B;
+  --tt-accent: #007AFF;
+  --tt-accent-2: #5856D6;
+  --tt-accent-soft: rgba(0, 122, 255, 0.12);
+  --tt-accent-fg: #FFFFFF;
+  --tt-ok: #16A34A;
+  --tt-ok-soft: rgba(22, 163, 74, 0.12);
+  --tt-warn: #D97706;
+  --tt-warn-soft: rgba(217, 119, 6, 0.13);
+  --tt-danger: #DC2626;
+  --tt-danger-soft: rgba(220, 38, 38, 0.11);
+  --tt-info: #0284C7;
+  --tt-info-soft: rgba(2, 132, 199, 0.12);
+  --tt-r-card: 20px;
+  --tt-r-btn: 13px;
+  --tt-r-sheet: 28px;
+  --tt-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+  --tt-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14);
+  --tt-dock-bg: #FFFFFF;
+  --tt-dock-border: rgba(15, 23, 42, 0.09);
+  --tt-dock-muted: #64748B;
+  --tt-dock-shadow: 0 6px 22px rgba(15, 23, 42, 0.10);
+  --tt-dock-radius: 9999px;
+  --tt-pill-bg: rgba(0, 122, 255, 0.12);
+  --tt-pill-fg: #007AFF;
+  --tt-pill-radius: 9999px;
+  --tt-pill-border: transparent;
+  --tt-zebra: rgba(15, 23, 42, 0.02);
+  --tt-row-hover: rgba(0, 122, 255, 0.05);
+  --tt-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+html[data-redesign="on"][data-style="daybreak"][data-theme="dark"] {
+  --tt-bg: #000000;
+  --tt-bg-2: #0D0F14;
+  --tt-surface: #16181F;
+  --tt-surface-2: #20232C;
+  --tt-surface-3: #2B2F3B;
+  --tt-border: rgba(255, 255, 255, 0.10);
+  --tt-border-strong: rgba(255, 255, 255, 0.18);
+  --tt-divider: rgba(255, 255, 255, 0.09);
+  --tt-text: #F8FAFC;
+  --tt-text-2: #A7B0BF;
+  --tt-text-3: #7A8496;
+  --tt-accent: #0A84FF;
+  --tt-accent-2: #5E5CE6;
+  --tt-accent-soft: rgba(10, 132, 255, 0.18);
+  --tt-accent-fg: #FFFFFF;
+  --tt-ok: #30D158;
+  --tt-ok-soft: rgba(48, 209, 88, 0.16);
+  --tt-warn: #FF9F0A;
+  --tt-warn-soft: rgba(255, 159, 10, 0.16);
+  --tt-danger: #FF453A;
+  --tt-danger-soft: rgba(255, 69, 58, 0.16);
+  --tt-info: #64D2FF;
+  --tt-info-soft: rgba(100, 210, 255, 0.16);
+  --tt-r-card: 20px;
+  --tt-r-btn: 13px;
+  --tt-r-sheet: 28px;
+  --tt-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --tt-shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.55);
+  --tt-dock-bg: #16181F;
+  --tt-dock-border: rgba(255, 255, 255, 0.12);
+  --tt-dock-muted: #7A8496;
+  --tt-dock-shadow: 0 8px 26px rgba(0, 0, 0, 0.48);
+  --tt-dock-radius: 9999px;
+  --tt-pill-bg: rgba(10, 132, 255, 0.18);
+  --tt-pill-fg: #0A84FF;
+  --tt-pill-radius: 9999px;
+  --tt-pill-border: transparent;
+  --tt-zebra: rgba(255, 255, 255, 0.02);
+  --tt-row-hover: rgba(10, 132, 255, 0.08);
+  --tt-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+/* 2. ATELIER — Warm Editorial Ledger */
+html[data-redesign="on"][data-style="atelier"][data-theme="light"] {
+  --tt-bg: #F6F2EB;
+  --tt-bg-2: #EDE7DC;
+  --tt-surface: #FFFDF9;
+  --tt-surface-2: #F2ECE1;
+  --tt-surface-3: #E4DCCE;
+  --tt-border: rgba(42, 32, 22, 0.11);
+  --tt-border-strong: rgba(42, 32, 22, 0.22);
+  --tt-divider: rgba(42, 32, 22, 0.12);
+  --tt-text: #1F1914;
+  --tt-text-2: #594D42;
+  --tt-text-3: #7D6E61;
+  --tt-accent: #C24D2C;
+  --tt-accent-2: #9A3412;
+  --tt-accent-soft: rgba(194, 77, 44, 0.11);
+  --tt-accent-fg: #FFFDF9;
+  --tt-ok: #2A6F4E;
+  --tt-ok-soft: rgba(42, 111, 78, 0.11);
+  --tt-warn: #B57010;
+  --tt-warn-soft: rgba(181, 112, 16, 0.12);
+  --tt-danger: #B43228;
+  --tt-danger-soft: rgba(180, 50, 40, 0.11);
+  --tt-info: #286985;
+  --tt-info-soft: rgba(40, 105, 133, 0.11);
+  --tt-r-card: 12px;
+  --tt-r-btn: 9px;
+  --tt-r-sheet: 14px;
+  --tt-shadow: 0 1px 2px rgba(42, 32, 22, 0.06);
+  --tt-shadow-lg: 0 18px 44px rgba(42, 32, 22, 0.18);
+  --tt-dock-bg: #FFFDF9;
+  --tt-dock-border: rgba(42, 32, 22, 0.20);
+  --tt-dock-muted: #7D6E61;
+  --tt-dock-shadow: 0 4px 14px rgba(42, 32, 22, 0.08);
+  --tt-dock-radius: 9999px;
+  --tt-pill-bg: rgba(194, 77, 44, 0.11);
+  --tt-pill-fg: #C24D2C;
+  --tt-pill-radius: 9999px;
+  --tt-pill-border: rgba(194, 77, 44, 0.25);
+  --tt-zebra: rgba(42, 32, 22, 0.02);
+  --tt-row-hover: rgba(194, 77, 44, 0.05);
+  --tt-font-display: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+html[data-redesign="on"][data-style="atelier"][data-theme="dark"] {
+  --tt-bg: #151210;
+  --tt-bg-2: #1C1815;
+  --tt-surface: #211C18;
+  --tt-surface-2: #2A241F;
+  --tt-surface-3: #362E28;
+  --tt-border: rgba(246, 238, 226, 0.11);
+  --tt-border-strong: rgba(246, 238, 226, 0.21);
+  --tt-divider: rgba(246, 238, 226, 0.11);
+  --tt-text: #F6EFE5;
+  --tt-text-2: #C2B6A8;
+  --tt-text-3: #958778;
+  --tt-accent: #E47654;
+  --tt-accent-2: #F09372;
+  --tt-accent-soft: rgba(228, 118, 84, 0.18);
+  --tt-accent-fg: #151210;
+  --tt-ok: #52B788;
+  --tt-ok-soft: rgba(82, 183, 136, 0.16);
+  --tt-warn: #E9B44C;
+  --tt-warn-soft: rgba(233, 180, 76, 0.16);
+  --tt-danger: #E76F51;
+  --tt-danger-soft: rgba(231, 111, 81, 0.16);
+  --tt-info: #6CB4CC;
+  --tt-info-soft: rgba(108, 180, 204, 0.16);
+  --tt-r-card: 12px;
+  --tt-r-btn: 9px;
+  --tt-r-sheet: 14px;
+  --tt-shadow: 0 2px 10px rgba(0, 0, 0, 0.30);
+  --tt-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.50);
+  --tt-dock-bg: #211C18;
+  --tt-dock-border: rgba(246, 238, 226, 0.18);
+  --tt-dock-muted: #958778;
+  --tt-dock-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  --tt-dock-radius: 9999px;
+  --tt-pill-bg: rgba(228, 118, 84, 0.18);
+  --tt-pill-fg: #E47654;
+  --tt-pill-radius: 9999px;
+  --tt-pill-border: rgba(228, 118, 84, 0.32);
+  --tt-zebra: rgba(246, 238, 226, 0.025);
+  --tt-row-hover: rgba(228, 118, 84, 0.08);
+  --tt-font-display: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+/* 3. SAGE — Nordic Botanical Calm */
+html[data-redesign="on"][data-style="sage"][data-theme="light"] {
+  --tt-bg: #F3F5F2;
+  --tt-bg-2: #E8ECE7;
+  --tt-surface: #FFFFFF;
+  --tt-surface-2: #EDF1EC;
+  --tt-surface-3: #DCE3DA;
+  --tt-border: rgba(20, 42, 32, 0.10);
+  --tt-border-strong: rgba(20, 42, 32, 0.19);
+  --tt-divider: rgba(20, 42, 32, 0.09);
+  --tt-text: #14221C;
+  --tt-text-2: #445A50;
+  --tt-text-3: #647B70;
+  --tt-accent: #1F6F54;
+  --tt-accent-2: #2D8E6D;
+  --tt-accent-soft: rgba(31, 111, 84, 0.12);
+  --tt-accent-fg: #FFFFFF;
+  --tt-ok: #1F6F54;
+  --tt-ok-soft: rgba(31, 111, 84, 0.12);
+  --tt-warn: #B86E08;
+  --tt-warn-soft: rgba(184, 110, 8, 0.13);
+  --tt-danger: #BC3A33;
+  --tt-danger-soft: rgba(188, 58, 51, 0.11);
+  --tt-info: #226B87;
+  --tt-info-soft: rgba(34, 107, 135, 0.11);
+  --tt-r-card: 16px;
+  --tt-r-btn: 11px;
+  --tt-r-sheet: 24px;
+  --tt-shadow: 0 2px 10px rgba(20, 42, 32, 0.05);
+  --tt-shadow-lg: 0 14px 36px rgba(20, 42, 32, 0.14);
+  --tt-dock-bg: #EDF1EC;
+  --tt-dock-border: rgba(20, 42, 32, 0.11);
+  --tt-dock-muted: #647B70;
+  --tt-dock-shadow: 0 6px 20px rgba(20, 42, 32, 0.09);
+  --tt-dock-radius: 9999px;
+  --tt-pill-bg: #1F6F54;
+  --tt-pill-fg: #FFFFFF;
+  --tt-pill-radius: 9999px;
+  --tt-pill-border: transparent;
+  --tt-zebra: rgba(20, 42, 32, 0.02);
+  --tt-row-hover: rgba(31, 111, 84, 0.05);
+  --tt-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+html[data-redesign="on"][data-style="sage"][data-theme="dark"] {
+  --tt-bg: #0F1412;
+  --tt-bg-2: #151C19;
+  --tt-surface: #19211E;
+  --tt-surface-2: #212B27;
+  --tt-surface-3: #2B3732;
+  --tt-border: rgba(214, 238, 226, 0.10);
+  --tt-border-strong: rgba(214, 238, 226, 0.20);
+  --tt-divider: rgba(214, 238, 226, 0.09);
+  --tt-text: #ECF2EE;
+  --tt-text-2: #A5B8AF;
+  --tt-text-3: #788D83;
+  --tt-accent: #4ADEA8;
+  --tt-accent-2: #34D399;
+  --tt-accent-soft: rgba(74, 222, 168, 0.16);
+  --tt-accent-fg: #0A1B14;
+  --tt-ok: #4ADEA8;
+  --tt-ok-soft: rgba(74, 222, 168, 0.16);
+  --tt-warn: #FBBF24;
+  --tt-warn-soft: rgba(251, 191, 36, 0.16);
+  --tt-danger: #F87171;
+  --tt-danger-soft: rgba(248, 113, 113, 0.16);
+  --tt-info: #67E8F9;
+  --tt-info-soft: rgba(103, 232, 249, 0.15);
+  --tt-r-card: 16px;
+  --tt-r-btn: 11px;
+  --tt-r-sheet: 24px;
+  --tt-shadow: 0 4px 18px rgba(0, 0, 0, 0.34);
+  --tt-shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.50);
+  --tt-dock-bg: #212B27;
+  --tt-dock-border: rgba(214, 238, 226, 0.14);
+  --tt-dock-muted: #788D83;
+  --tt-dock-shadow: 0 8px 26px rgba(0, 0, 0, 0.44);
+  --tt-dock-radius: 9999px;
+  --tt-pill-bg: #4ADEA8;
+  --tt-pill-fg: #0A1B14;
+  --tt-pill-radius: 9999px;
+  --tt-pill-border: transparent;
+  --tt-zebra: rgba(214, 238, 226, 0.025);
+  --tt-row-hover: rgba(74, 222, 168, 0.07);
+  --tt-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+/* 4. SLATE — Pro Studio Tabular (Light-Native Banner: zero dark slabs!) */
+html[data-redesign="on"][data-style="slate"][data-theme="light"] {
+  --tt-bg: #F5F6FA;
+  --tt-bg-2: #EBEEF5;
+  --tt-surface: #FFFFFF;
+  --tt-surface-2: #F0F3F8;
+  --tt-surface-3: #E2E6F0;
+  --tt-border: rgba(15, 23, 42, 0.09);
+  --tt-border-strong: rgba(15, 23, 42, 0.18);
+  --tt-divider: rgba(15, 23, 42, 0.08);
+  --tt-text: #0F172A;
+  --tt-text-2: #475569;
+  --tt-text-3: #64748B;
+  --tt-accent: #2563EB;
+  --tt-accent-2: #0284C7;
+  --tt-accent-soft: rgba(37, 99, 235, 0.11);
+  --tt-accent-fg: #FFFFFF;
+  --tt-ok: #059669;
+  --tt-ok-soft: rgba(5, 150, 105, 0.11);
+  --tt-warn: #D97706;
+  --tt-warn-soft: rgba(217, 119, 6, 0.12);
+  --tt-danger: #DC2626;
+  --tt-danger-soft: rgba(220, 38, 38, 0.10);
+  --tt-info: #0284C7;
+  --tt-info-soft: rgba(2, 132, 199, 0.11);
+  --tt-r-card: 12px;
+  --tt-r-btn: 9px;
+  --tt-r-sheet: 14px;
+  --tt-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --tt-shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.14);
+  --tt-banner-bg: linear-gradient(135deg, #FFFFFF 0%, #EEF2FF 100%);
+  --tt-banner-fg: #0F172A;
+  --tt-banner-muted: #475569;
+  --tt-banner-border: rgba(37, 99, 235, 0.22);
+  --tt-banner-line: rgba(37, 99, 235, 0.14);
+  --tt-banner-tile-bg: #F1F5F9;
+  --tt-banner-tile-border: rgba(15, 23, 42, 0.10);
+  --tt-banner-sec-bg: #F1F5F9;
+  --tt-banner-sec-fg: #0F172A;
+  --tt-banner-sec-border: rgba(15, 23, 42, 0.12);
+  --tt-banner-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  --tt-dock-bg: #FFFFFF;
+  --tt-dock-border: rgba(15, 23, 42, 0.10);
+  --tt-dock-muted: #64748B;
+  --tt-dock-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+  --tt-dock-radius: 15px;
+  --tt-pill-bg: #2563EB;
+  --tt-pill-fg: #FFFFFF;
+  --tt-pill-radius: 11px;
+  --tt-pill-border: transparent;
+  --tt-zebra: rgba(15, 23, 42, 0.025);
+  --tt-row-hover: rgba(37, 99, 235, 0.06);
+  --tt-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+html[data-redesign="on"][data-style="slate"][data-theme="dark"] {
+  --tt-bg: #101218;
+  --tt-bg-2: #151821;
+  --tt-surface: #181C26;
+  --tt-surface-2: #202533;
+  --tt-surface-3: #2A3142;
+  --tt-border: rgba(226, 232, 240, 0.10);
+  --tt-border-strong: rgba(226, 232, 240, 0.19);
+  --tt-divider: rgba(226, 232, 240, 0.09);
+  --tt-text: #F1F5F9;
+  --tt-text-2: #A3B1C6;
+  --tt-text-3: #76859E;
+  --tt-accent: #60A5FA;
+  --tt-accent-2: #38BDF8;
+  --tt-accent-soft: rgba(96, 165, 250, 0.16);
+  --tt-accent-fg: #0B1220;
+  --tt-ok: #34D399;
+  --tt-ok-soft: rgba(52, 211, 153, 0.16);
+  --tt-warn: #FBBF24;
+  --tt-warn-soft: rgba(251, 191, 36, 0.16);
+  --tt-danger: #F87171;
+  --tt-danger-soft: rgba(248, 113, 113, 0.16);
+  --tt-info: #38BDF8;
+  --tt-info-soft: rgba(56, 189, 248, 0.16);
+  --tt-r-card: 12px;
+  --tt-r-btn: 9px;
+  --tt-r-sheet: 14px;
+  --tt-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
+  --tt-shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.50);
+  --tt-banner-bg: linear-gradient(135deg, #172033 0%, #1E293B 100%);
+  --tt-banner-fg: #F8FAFC;
+  --tt-banner-muted: #93A5C0;
+  --tt-banner-border: rgba(96, 165, 250, 0.22);
+  --tt-banner-line: rgba(96, 165, 250, 0.18);
+  --tt-banner-tile-bg: rgba(255, 255, 255, 0.06);
+  --tt-banner-tile-border: rgba(255, 255, 255, 0.12);
+  --tt-banner-sec-bg: rgba(255, 255, 255, 0.10);
+  --tt-banner-sec-fg: #F8FAFC;
+  --tt-banner-sec-border: rgba(255, 255, 255, 0.14);
+  --tt-banner-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  --tt-dock-bg: #1C2230;
+  --tt-dock-border: rgba(226, 232, 240, 0.14);
+  --tt-dock-muted: #93A5C0;
+  --tt-dock-shadow: 0 8px 26px rgba(0, 0, 0, 0.42);
+  --tt-dock-radius: 15px;
+  --tt-pill-bg: #60A5FA;
+  --tt-pill-fg: #0B1220;
+  --tt-pill-radius: 11px;
+  --tt-pill-border: transparent;
+  --tt-zebra: rgba(255, 255, 255, 0.025);
+  --tt-row-hover: rgba(96, 165, 250, 0.09);
+  --tt-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --tt-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+/* ============================================================================
+   TOKEN BRIDGE — Harmonizes every expense-log view, card, chart, and modal
+   ============================================================================ */
+html[data-redesign="on"] {
+  --bg-app: var(--tt-bg);
+  --bg-desktop: var(--tt-bg);
+  --bg-card: var(--tt-surface);
+  --bg-card-solid: var(--tt-surface);
+  --bg-elevated: var(--tt-surface-2);
+  --bg-pill: var(--tt-surface-2);
+  --bg-nav: var(--tt-dock-bg);
+  --bg-sheet: var(--tt-surface);
+  --border-subtle: var(--tt-border);
+  --border-strong: var(--tt-border-strong);
+  --text-primary: var(--tt-text);
+  --text-secondary: var(--tt-text-2);
+  --text-muted: var(--tt-text-3);
+  --accent: var(--tt-accent);
+  --accent-2: var(--tt-accent-2);
+  --accent-soft: var(--tt-accent-soft);
+  --accent-fg: var(--tt-accent-fg);
+  --positive: var(--tt-ok);
+  --negative: var(--tt-danger);
+  --warning: var(--tt-warn);
+  --card-blur: none;
+  --card-shadow: var(--tt-shadow);
+  --font-display: var(--tt-font-display);
+  --font-body: var(--tt-font-body);
+  --radius-card: var(--tt-r-card);
+  --grain-opacity: 0;
+}
+
+html[data-redesign="on"] .tt-serif {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+}
+
+html[data-redesign="on"] .tt-mono {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   RESPONSIVE APP SHELL (Full-bleed mobile, spacious 1040px stage on desktop)
+   ============================================================================ */
+html[data-redesign="on"] #desktop-backdrop {
+  background: var(--tt-bg);
+}
+
+html[data-redesign="on"] #phone-shell {
+  max-width: 100%;
+  border-left: none;
+  border-right: none;
+  box-shadow: none;
+  background: var(--tt-bg);
+}
+
+html[data-redesign="on"] .tt-screen-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+/* Override harsh neon/glass overrides inside redesign */
+html[data-redesign="on"] .surface-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--tt-shadow);
+}
+
+html[data-redesign="on"][data-style="atelier"] .surface-card {
+  box-shadow: none;
+  border-color: var(--tt-border);
+}
+
+html[data-redesign="on"][data-style="slate"] .surface-card {
+  border-color: var(--tt-border-strong);
+}
+
+/* ============================================================================
+   STREAMLINED HEADER (Centered desktop greeting, left-aligned mobile greeting)
+   ============================================================================ */
+.tt-header {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 40;
+  background: var(--tt-bg);
+  border-bottom: 1px solid var(--tt-divider);
+}
+
+.tt-header-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  min-height: 54px;
+  padding: 8px 16px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tt-header-left {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tt-header-center {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.tt-header-greeting {
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--tt-text);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-style="atelier"] .tt-header-greeting {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.tt-header-quote {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--tt-text-3);
+  line-height: 1.25;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-header-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+@media (min-width: 769px) {
+  .tt-header-inner {
+    height: 64px;
+    padding: 0 24px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .tt-header-left {
+    display: flex;
+  }
+
+  .tt-header-center {
+    max-width: 460px;
+    text-align: center;
+  }
+
+  .tt-header-right {
+    justify-self: end;
+  }
+
+  .tt-mobile-subbar {
+    display: none !important;
+  }
+}
+
+.tt-mobile-subbar {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 6px 16px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  position: relative;
+  z-index: 35;
+}
+
+.tt-header-title {
+  margin: 0;
+  font-size: 1.22rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--tt-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-style="atelier"] .tt-header-title {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-weight: 600;
+  font-size: 1.32rem;
+}
+
+.tt-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--tt-r-btn);
+  border: 1px solid var(--tt-border);
+  background: var(--tt-surface);
+  color: var(--tt-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+
+.tt-icon-btn:hover {
+  color: var(--tt-text);
+  background: var(--tt-surface-2);
+  border-color: var(--tt-border-strong);
+}
+
+.tt-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.tt-avatar-btn {
+  height: 36px;
+  min-width: 36px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--tt-border);
+  background: var(--tt-accent-soft);
+  color: var(--tt-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 160ms ease;
+}
+
+html[data-style="slate"] .tt-avatar-btn {
+  border-radius: 9px;
+}
+
+.tt-avatar-btn:active {
+  transform: scale(0.95);
+}
+
+.tt-sync-pill {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--tt-border);
+  background: var(--tt-surface);
+  color: var(--tt-text-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+html[data-style="slate"] .tt-sync-pill {
+  border-radius: 9px;
+}
+
+.tt-sync-pill:hover {
+  color: var(--tt-text);
+  background: var(--tt-surface-2);
+}
+
+.tt-sync-pill-text {
+  display: none;
+}
+
+@media (min-width: 520px) {
+  .tt-sync-pill-text {
+    display: inline;
+  }
+}
+
+.tt-month-pill {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  border: 1px solid var(--tt-border);
+  background: var(--tt-surface);
+  color: var(--tt-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+
+html[data-style="slate"] .tt-month-pill {
+  border-radius: 9px;
+}
+
+.tt-month-pill:hover {
+  border-color: var(--tt-border-strong);
+}
+
+.tt-month-menu {
+  z-index: 250 !important;
+  background: var(--tt-surface) !important;
+  border: 1px solid var(--tt-border-strong) !important;
+  border-radius: var(--tt-r-card) !important;
+  box-shadow: var(--tt-shadow-lg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Header Quick Style Switcher Popover */
+.tt-style-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(320px, calc(100vw - 24px));
+  background: var(--tt-surface, var(--bg-card-solid));
+  border: 1px solid var(--tt-border-strong, var(--border-strong));
+  border-radius: var(--tt-r-card, 18px);
+  box-shadow: var(--tt-shadow-lg, 0 18px 42px rgba(0, 0, 0, 0.35));
+  padding: 13px;
+  z-index: 260;
+  transform-origin: top right;
+}
+
+/* ============================================================================
+   FLOATING BOTTOM-CENTER PILL NAVBAR (Mobile expanding + Desktop always labeled)
+   Timings matched to TimeTrackerApp-V0.2 commit 217f4bd:
+   - Material ripple: 720ms
+   - Sliding pill: 560ms
+   - Icon spring-pop: 640ms
+   - Semantic SVG icon animations: 740ms
+   ============================================================================ */
+.tt-mob-dock-wrap {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 6px 12px max(12px, env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+  z-index: 30;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+.tt-mob-dock-wrap.is-hidden {
+  transform: translateY(110px);
+  opacity: 0;
+}
+
+.tt-dock-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  max-width: calc(100% - 4px);
+}
+
+.tt-mob-dock-wrap.is-hidden .tt-dock-row {
+  pointer-events: none;
+}
+
+.tt-mobile-dock {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 4px;
+  gap: 2px;
+  background: var(--tt-dock-bg);
+  border: 1px solid var(--tt-dock-border);
+  box-shadow: var(--tt-dock-shadow);
+  border-radius: var(--tt-dock-radius);
+  transition: width 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-sliding-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: 0;
+  pointer-events: none;
+  border-radius: var(--tt-pill-radius);
+  background: var(--tt-pill-bg);
+  border: 1px solid var(--tt-pill-border);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 280ms ease;
+  z-index: 0;
+}
+
+.mob-nav-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--tt-pill-radius);
+  background: transparent;
+  color: var(--tt-dock-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-family: inherit;
+  overflow: hidden;
+  transition:
+    color 260ms ease,
+    padding 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms ease;
+}
+
+.tt-nav-ripple {
+  position: absolute;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0);
+  animation: ttNavRipple 720ms cubic-bezier(0.2, 0, 0, 1) forwards;
+  z-index: 0;
+}
+
+@keyframes ttNavRipple {
+  0% { transform: scale(0); opacity: 0.28; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+.mob-nav-btn svg,
+.mob-nav-btn .mob-nav-label {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes ttNavIconPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(0.86); }
+  70% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+.mob-nav-btn.is-animating svg {
+  animation: ttNavIconPop 640ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mob-nav-btn:active {
+  transform: scale(0.95);
+}
+
+.mob-nav-btn.active {
+  color: var(--tt-pill-fg);
+  padding: 0 15px;
+}
+
+html[data-style="atelier"] .mob-nav-btn .mob-nav-label {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-weight: 600;
+}
+
+.mob-nav-label {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  margin-left: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  transition:
+    max-width 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms ease,
+    margin-left 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mob-nav-btn.active .mob-nav-label {
+  max-width: 96px;
+  opacity: 1;
+  margin-left: 6px;
+}
+
+/* Companion floating + action button matching the dock geometry */
+.tt-dock-add-btn {
+  position: relative;
+  overflow: hidden;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--tt-dock-radius);
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 28%, transparent);
+  background: var(--tt-accent);
+  color: var(--tt-accent-fg);
+  box-shadow: var(--tt-dock-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 160ms ease, filter 160ms ease;
+}
+
+.tt-dock-add-btn:hover {
+  filter: brightness(1.06);
+}
+
+.tt-dock-add-btn:active {
+  transform: scale(0.92);
+}
+
+.tt-dock-add-btn svg {
+  position: relative;
+  z-index: 1;
+}
+
+@media (min-width: 769px) {
+  .tt-mob-dock-wrap {
+    padding: 8px 24px 18px;
+  }
+
+  .tt-mobile-dock {
+    padding: 5px;
+    gap: 4px;
+  }
+
+  .nav-sliding-pill {
+    top: 5px;
+    bottom: 5px;
+  }
+
+  .mob-nav-btn,
+  .mob-nav-btn.active {
+    height: 42px;
+    padding: 0 16px;
+  }
+
+  .mob-nav-btn:not(.active):hover {
+    color: var(--tt-text);
+  }
+
+  .mob-nav-btn .mob-nav-label,
+  .mob-nav-btn.active .mob-nav-label {
+    max-width: 110px;
+    opacity: 1;
+    margin-left: 7px;
+    font-size: 13px;
+  }
+
+  .tt-dock-add-btn {
+    width: 52px;
+    height: 52px;
+  }
+}
+
+/* Semantic SVG Icon Animations (740ms cubic-bezier) */
+.ic-roof, .ic-door, .ic-line, .ic-gear, .ic-pie-slice {
+  transform-box: fill-box;
+}
+.ic-roof { transform-origin: center bottom; }
+.ic-door { transform-origin: center bottom; }
+.ic-line { transform-origin: left center; }
+.ic-gear { transform-box: view-box; transform-origin: 12px 12px; }
+.ic-pie-slice { transform-origin: bottom left; }
+
+@keyframes ttAnimHomeRoof {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-1.8px) scale(1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes ttAnimHomeDoor {
+  0% { transform: scaleY(1); }
+  45% { transform: scaleY(1.09); }
+  100% { transform: scaleY(1); }
+}
+@keyframes ttAnimTableScan {
+  0% { transform: scaleX(0.35); opacity: 0.55; }
+  70% { transform: scaleX(1.02); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 1; }
+}
+@keyframes ttAnimPieSlice {
+  0% { transform: translate(0, 0); }
+  42% { transform: translate(1.8px, -1.8px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes ttAnimGearTurn {
+  0% { transform: rotate(0deg); }
+  72% { transform: rotate(95deg); }
+  100% { transform: rotate(90deg); }
+}
+
+.is-animating .ic-roof { animation: ttAnimHomeRoof 740ms cubic-bezier(0.22, 1, 0.36, 1); }
+.is-animating .ic-door { animation: ttAnimHomeDoor 740ms cubic-bezier(0.22, 1, 0.36, 1); }
+.is-animating .ic-line-1 { animation: ttAnimTableScan 740ms cubic-bezier(0.22, 1, 0.36, 1) 0ms both; }
+.is-animating .ic-line-2 { animation: ttAnimTableScan 740ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both; }
+.is-animating .ic-line-3 { animation: ttAnimTableScan 740ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both; }
+.is-animating .ic-pie-slice { animation: ttAnimPieSlice 740ms cubic-bezier(0.22, 1, 0.36, 1); }
+.is-animating .ic-gear { animation: ttAnimGearTurn 740ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tt-nav-ripple,
+  .mob-nav-btn.is-animating svg,
+  .is-animating .ic-roof,
+  .is-animating .ic-door,
+  .is-animating .ic-line-1,
+  .is-animating .ic-line-2,
+  .is-animating .ic-line-3,
+  .is-animating .ic-pie-slice,
+  .is-animating .ic-gear {
+    animation: none !important;
+  }
+  .nav-sliding-pill,
+  .mob-nav-btn,
+  .mob-nav-label {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   UNIFORM 40px INPUTS, INSET FOCUS RINGS, & STACKED DROPDOWNS
+   ============================================================================ */
+.tt-dd {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.tt-dd.open {
+  position: relative;
+  z-index: 80;
+}
+
+.tt-dd-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  min-height: 40px;
+  background: var(--tt-surface-2, var(--bg-pill));
+  border: 1px solid var(--tt-border-strong, var(--border-strong));
+  color: var(--tt-text, var(--text-primary));
+  border-radius: var(--tt-r-btn, 12px);
+  padding: 0 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.tt-dd.open .tt-dd-btn,
+.tt-dd-btn:focus-visible {
+  border-color: var(--tt-accent, var(--accent));
+  box-shadow: inset 0 0 0 1px var(--tt-accent, var(--accent));
+}
+
+.tt-dd-chev {
+  display: inline-flex;
+  color: var(--tt-text-3, var(--text-muted));
+}
+
+.tt-dd-chev svg {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tt-dd-chev svg.rotated {
+  transform: rotate(180deg);
+}
+
+.tt-dd-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 170px;
+  max-height: 220px;
+  overflow-y: auto;
+  z-index: 250;
+  background: var(--tt-surface, var(--bg-card-solid));
+  border: 1px solid var(--tt-border-strong, var(--border-strong));
+  border-radius: var(--tt-r-card, 16px);
+  box-shadow: var(--tt-shadow-lg, 0 16px 36px rgba(0, 0, 0, 0.24));
+  padding: 5px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: top center;
+  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 160ms ease;
+}
+
+.tt-dd.drop-up .tt-dd-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform-origin: bottom center;
+  transform: translateY(4px) scale(0.98);
+}
+
+.tt-dd.open .tt-dd-menu {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.tt-dd-group {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tt-text-3, var(--text-muted));
+  padding: 6px 9px 3px;
+}
+
+.tt-dd-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--tt-text, var(--text-primary));
+  border-radius: var(--tt-r-btn, 10px);
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background-color 120ms ease;
+}
+
+.tt-dd-item:hover {
+  background: var(--tt-surface-2, var(--bg-pill));
+}
+
+.tt-dd-item.sel {
+  background: var(--tt-accent-soft, var(--accent-soft));
+  color: var(--tt-accent, var(--accent));
+}
+
+/* Keep open dropdown containers stacked cleanly above sibling cards */
+html[data-redesign="on"] .surface-card:has(.tt-dd.open),
+html[data-redesign="on"] .tt-modal-sheet .tt-field-card:has(.tt-dd.open),
+html[data-redesign="on"] .tt-modal-sheet label:has(.tt-dd.open),
+html[data-redesign="on"] .tt-modal-sheet div:has(> .tt-dd.open) {
+  position: relative;
+  z-index: 60;
+}
+
+/* Uniform 40px height & inset focus rings (never clip inside scroll containers) */
+html[data-redesign="on"] .tt-field,
+html[data-redesign="on"] .tt-search-bar,
+html[data-redesign="on"] .set-input:not([type="range"]),
+html[data-redesign="on"] .tt-modal-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-redesign="on"] .tt-modal-sheet select {
+  height: 40px;
+  min-height: 40px;
+  border-radius: var(--tt-r-btn);
+  box-sizing: border-box;
+  outline: none;
+}
+
+html[data-redesign="on"] .tt-search-bar {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  padding: 0 12px;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+html[data-redesign="on"] .tt-search-bar:focus-within {
+  border-color: var(--tt-accent);
+  box-shadow: inset 0 0 0 1px var(--tt-accent);
+}
+
+html[data-redesign="on"] .tt-search-bar input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+html[data-redesign="on"] .tt-field:focus,
+html[data-redesign="on"] .set-input:not([type="range"]):focus,
+html[data-redesign="on"] .tt-modal-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+html[data-redesign="on"] .tt-modal-sheet textarea:focus,
+html[data-redesign="on"] .tt-modal-sheet select:focus {
+  border-color: var(--tt-accent) !important;
+  box-shadow: inset 0 0 0 1px var(--tt-accent) !important;
+  outline: none !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-dd-btn,
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet select {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1.5px solid var(--tt-border-strong) !important;
+  border-radius: 0 !important;
+  padding-left: 2px !important;
+  padding-right: 2px !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-dd.open .tt-dd-btn,
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet select:focus {
+  border-bottom-color: var(--tt-accent) !important;
+  box-shadow: none !important;
+}
+
+html[data-redesign="on"][data-style="sage"] .tt-modal-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-redesign="on"][data-style="sage"] .tt-modal-sheet select,
+html[data-redesign="on"][data-style="sage"] .tt-dd-btn {
+  background: var(--tt-surface-2);
+  border-color: var(--tt-border);
+  border-radius: 13px;
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-modal-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-redesign="on"][data-style="slate"] .tt-modal-sheet select,
+html[data-redesign="on"][data-style="slate"] .tt-dd-btn {
+  background: var(--tt-surface);
+  border-color: var(--tt-border-strong);
+  border-radius: 8px;
+}
+
+/* Style Picker Cards (shared cleanly across all 7 styles) */
+.tt-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tt-style-card {
+  border: 1.5px solid var(--tt-border, var(--border-subtle));
+  background: var(--tt-surface-2, var(--bg-pill));
+  border-radius: var(--tt-r-btn, 12px);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--tt-text, var(--text-primary));
+  font-family: inherit;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 120ms ease;
+}
+
+.tt-style-card:active {
+  transform: scale(0.98);
+}
+
+.tt-style-card.active {
+  border-color: var(--tt-accent, var(--accent));
+  background: var(--tt-accent-soft, var(--accent-soft));
+}
+
+.tt-swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.tt-swatch {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+}
+
+/* ============================================================================
+   HOME VIEW — 4 Distinct Hero & Layout Personalities + Desktop 2-Col Grid
+   ============================================================================ */
+html[data-redesign="on"] .tt-home-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  html[data-redesign="on"] .tt-home-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  html[data-redesign="on"] .tt-home-col {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+}
+
+html[data-redesign="on"] .tt-home-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 1. Daybreak Hero — Native iOS clean elevated card */
+html[data-redesign="on"][data-style="daybreak"] .tt-hero-tilt {
+  border-radius: 22px;
+}
+html[data-redesign="on"][data-style="daybreak"] .tt-hero-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: 22px;
+  box-shadow: var(--tt-shadow);
+  color: var(--tt-text);
+}
+
+/* 2. Atelier Hero — Warm Editorial Ledger with hairline rules & serif numerals */
+html[data-redesign="on"][data-style="atelier"] .tt-hero-tilt {
+  border-radius: 12px;
+}
+html[data-redesign="on"][data-style="atelier"] .tt-hero-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  border-radius: 12px;
+  box-shadow: none;
+  color: var(--tt-text);
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-hero-amount {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-hero-tiles {
+  border-top: 1px solid var(--tt-divider);
+  padding-top: 12px;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-ledger-row + .tt-ledger-row {
+  border-top: 1px solid var(--tt-divider);
+}
+
+/* 3. Sage Hero — Nordic Botanical Calm soft rounded card */
+html[data-redesign="on"][data-style="sage"] .tt-hero-tilt {
+  border-radius: 18px;
+}
+html[data-redesign="on"][data-style="sage"] .tt-hero-card {
+  background: var(--tt-surface);
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 16%, var(--tt-border));
+  border-radius: 18px;
+  box-shadow: var(--tt-shadow);
+  color: var(--tt-text);
+}
+
+/* 4. Slate Hero — Pro Studio Light-Native / Dark-Studio Banner */
+html[data-redesign="on"][data-style="slate"] .tt-hero-tilt {
+  border-radius: 12px;
+}
+html[data-redesign="on"][data-style="slate"] .tt-hero-card {
+  background: var(--tt-banner-bg);
+  border: 1px solid var(--tt-banner-border);
+  border-radius: 12px;
+  box-shadow: var(--tt-banner-shadow);
+  color: var(--tt-banner-fg);
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-eyebrow {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace !important;
+  font-size: 10.5px !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-tile-btn {
+  background: var(--tt-banner-tile-bg) !important;
+  border-color: var(--tt-banner-tile-border) !important;
+  border-radius: 9px !important;
+}
+
+/* Insights Desktop 2-col Grid */
+html[data-redesign="on"] .tt-ins-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  html[data-redesign="on"] .tt-ins-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+
+  html[data-redesign="on"] .tt-ins-span-2 {
+    grid-column: span 2;
+  }
+}
+
+/* Activity Ledger Polish per style */
+html[data-redesign="on"][data-style="slate"] .tt-act-day-head {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--tt-surface-2);
+  border: 1px solid var(--tt-border);
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-act-day-head span:first-child {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-act-day-head span:first-child {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+/* ============================================================================
+   SMOOTH CSS GRID ACCORDIONS (Atelier & Sage Settings)
+   Collapsed headers smoothly scale down when one section is expanded!
+   ============================================================================ */
+.tt-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+html[data-style="atelier"] .tt-acc-list {
+  gap: 0;
+  border-top: 1px solid var(--tt-divider);
+}
+
+.tt-acc-item {
+  flex-shrink: 0;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  overflow: hidden;
+}
+
+html[data-style="atelier"] .tt-acc-item {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--tt-divider);
+  background: transparent;
+}
+
+.tt-acc-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--tt-text);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: padding 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tt-acc-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  transform-origin: left center;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+.tt-acc-desc {
+  max-height: 24px;
+  overflow: hidden;
+  opacity: 1;
+  transition: max-height 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+.tt-acc-list.has-open .tt-acc-item:not(.open) .tt-acc-head {
+  padding: 8px 14px;
+}
+
+.tt-acc-list.has-open .tt-acc-item:not(.open) .tt-acc-head-main {
+  transform: scale(0.9);
+  opacity: 0.78;
+}
+
+.tt-acc-list.has-open .tt-acc-item:not(.open) .tt-acc-desc {
+  max-height: 0;
+  opacity: 0;
+}
+
+.tt-acc-list.has-open .tt-acc-item:not(.open):hover .tt-acc-head-main {
+  opacity: 0.96;
+}
+
+.tt-acc-chev {
+  color: var(--tt-text-3);
+  flex-shrink: 0;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tt-acc-item.open .tt-acc-chev {
+  transform: rotate(180deg);
+}
+
+.tt-acc-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+}
+
+.tt-acc-item.open .tt-acc-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.tt-acc-body-inner {
+  overflow: hidden;
+}
+
+.tt-acc-pad {
+  padding: 2px 12px 12px;
+}
+
+.tt-acc-pad .surface-card.set-group {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+}
+
+html[data-style="atelier"] .tt-acc-pad {
+  padding: 2px 2px 12px;
+}
+
+/* Settings Slate Sliding Segmented Tabs */
+.tt-seg-bar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  padding: 3px;
+  background: var(--tt-surface-2);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-btn);
+  gap: 2px;
+  overflow: hidden;
+}
+
+.tt-seg-btn {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tt-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 6px;
+  border-radius: calc(var(--tt-r-btn) - 3px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 200ms ease, background-color 200ms ease;
+}
+
+.tt-seg-btn.active {
+  background: var(--tt-accent);
+  color: var(--tt-accent-fg);
+}
+
+/* ============================================================================
+   MODAL & SHEET SYSTEM — 4 Distinct Personalities
+   - Daybreak: Unified modal surface (no two-tone bands)
+   - Atelier: Centered editorial dialog, no grabber, serif title, hairline rules
+   - Sage: Detached floating card sheet, tinted header, full-pill buttons
+   - Slate: Crisp studio panel, monospace eyebrows, 6px–8px buttons
+   ============================================================================ */
+html[data-redesign="on"] .tt-modal-sheet {
+  background: var(--tt-surface) !important;
+  color: var(--tt-text) !important;
+  border-color: var(--tt-border-strong) !important;
+  box-shadow: var(--tt-shadow-lg) !important;
+}
+
+html[data-redesign="on"] .tt-modal-header,
+html[data-redesign="on"] .tt-modal-body,
+html[data-redesign="on"] .tt-modal-footer {
+  background: var(--tt-surface) !important;
+  border-color: var(--tt-divider) !important;
+}
+
+/* Daybreak — Unified surface (zero two-tone header/body band) */
+html[data-redesign="on"][data-style="daybreak"] .tt-modal-sheet {
+  background: var(--tt-surface) !important;
+  border-radius: 26px 26px 0 0 !important;
+}
+
+@media (min-width: 769px) {
+  html[data-redesign="on"] .tt-modal-overlay {
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 20px !important;
+  }
+
+  html[data-redesign="on"] .tt-modal-sheet {
+    max-width: 520px !important;
+    border-radius: var(--tt-r-sheet) !important;
+    border: 1px solid var(--tt-border-strong) !important;
+    max-height: 86dvh !important;
+  }
+
+  html[data-redesign="on"] .tt-modal-grabber {
+    display: none !important;
+  }
+}
+
+/* Atelier — Centered Editorial Print Card on BOTH mobile & desktop */
+html[data-redesign="on"][data-style="atelier"] .tt-modal-overlay {
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 16px !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet {
+  border-radius: 10px !important;
+  border: 1px solid var(--tt-border-strong) !important;
+  max-width: min(calc(100vw - 28px), 520px) !important;
+  max-height: 88dvh !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-modal-grabber {
+  display: none !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-modal-header h3 {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif !important;
+  font-weight: 600 !important;
+  font-size: 19px !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet .surface-card,
+html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet .set-group {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--tt-divider) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Sage — Floating Detached Organic Sheet + Tinted Header + Full-Pill Buttons */
+html[data-redesign="on"][data-style="sage"] .tt-modal-overlay {
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px)) !important;
+}
+
+html[data-redesign="on"][data-style="sage"] .tt-modal-sheet {
+  border-radius: 26px !important;
+  border: 1px solid var(--tt-border) !important;
+}
+
+html[data-redesign="on"][data-style="sage"] .tt-modal-header {
+  background: color-mix(in srgb, var(--tt-accent-soft) 52%, var(--tt-surface)) !important;
+}
+
+html[data-redesign="on"][data-style="sage"] .tt-modal-sheet button[type="submit"],
+html[data-redesign="on"][data-style="sage"] .tt-modal-primary-btn {
+  border-radius: 9999px !important;
+}
+
+/* Slate — Technical Studio Panel */
+html[data-redesign="on"][data-style="slate"] .tt-modal-sheet {
+  border-radius: 12px 12px 0 0 !important;
+  border: 1px solid var(--tt-border-strong) !important;
+}
+
+@media (min-width: 769px) {
+  html[data-redesign="on"][data-style="slate"] .tt-modal-sheet {
+    border-radius: 12px !important;
+  }
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-modal-header,
+html[data-redesign="on"][data-style="slate"] .tt-modal-footer {
+  background: var(--tt-surface-2) !important;
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-modal-sheet label > span:first-child,
+html[data-redesign="on"][data-style="slate"] .tt-modal-sheet .set-label {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace !important;
+  letter-spacing: 0.06em !important;
+}
+
+/* Compact dialog styling */
+html[data-redesign="on"] .tt-modal-sheet--compact {
+  border-radius: var(--tt-r-sheet) !important;
+  border: 1px solid var(--tt-border-strong) !important;
+  box-shadow: var(--tt-shadow-lg) !important;
+}
+
+/* 4-Style Toast Treatments */
+html[data-redesign="on"][data-style="daybreak"] .tt-toast-pill {
+  border-radius: 9999px;
+  background: #111318;
+  color: #F8FAFC;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+html[data-redesign="on"][data-style="atelier"] .tt-toast-pill {
+  border-radius: 4px;
+  background: var(--tt-surface);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border-strong);
+  border-left: 3px solid var(--tt-accent);
+  box-shadow: var(--tt-shadow-lg);
+}
+
+html[data-redesign="on"][data-style="sage"] .tt-toast-pill {
+  border-radius: 22px;
+  background: var(--tt-surface);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  box-shadow: var(--tt-shadow-lg);
+}
+
+html[data-redesign="on"][data-style="slate"] .tt-toast-pill {
+  border-radius: 8px;
+  background: var(--tt-surface);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border-strong);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  box-shadow: var(--tt-shadow-lg);
+}
+
+/* Daybreak Dark: Income green (#30D158) uses dark ink for crisp AA+ contrast */
+html[data-redesign="on"][data-style="daybreak"][data-theme="dark"] .tt-modal-sheet [data-hl="income"][style*="var(--accent-fg)"] {
+  color: #0B1220 !important;
+}
+
+/* Clear bottom nav scroll padding inside redesign */
+html[data-redesign="on"] [data-screen-tab] > div {
+  padding-bottom: calc(108px + var(--safe-b, 0px));
+}
+
+/* ============================================================================
+   STRUCTURAL 4-STYLE VIEW PRIMITIVES (Home, Activity, Insights)
+   Modeled directly on TimeTrackerApp-V0.2 app-themes.css
+   ============================================================================ */
+.tt-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  box-shadow: var(--tt-shadow);
+}
+
+.tt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--tt-r-btn);
+  font-weight: 600;
+  font-size: 13px;
+  padding: 9px 14px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: opacity 150ms ease, transform 120ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+.tt-btn:active { transform: scale(0.97); }
+.tt-btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+.tt-btn--sm { padding: 7px 11px; font-size: 12px; }
+.tt-btn--primary { background: var(--tt-accent); color: var(--tt-accent-fg); }
+.tt-btn--secondary { background: var(--tt-surface-2); color: var(--tt-text); border-color: var(--tt-border); }
+.tt-btn--danger { background: var(--tt-danger-soft); color: var(--tt-danger); border-color: transparent; }
+
+.tt-dash {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  .tt-dash {
+    gap: 16px;
+  }
+}
+
+.tt-dash-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tt-text-2);
+  font-weight: 600;
+}
+
+.tt-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.tt-live-dot.is-live {
+  background: var(--tt-ok);
+  animation: ttPulse 1.8s ease-in-out infinite;
+}
+.tt-live-dot.is-idle {
+  background: var(--tt-text-3);
+}
+@keyframes ttPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.tt-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 769px) {
+  .tt-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.tt-metric-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  box-shadow: var(--tt-shadow);
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  color: var(--tt-text);
+  font-family: inherit;
+  transition: transform 120ms ease, border-color 150ms ease;
+}
+.tt-metric-card:hover { border-color: var(--tt-border-strong); }
+.tt-metric-card:active { transform: scale(0.985); }
+.tt-metric-card.is-static { cursor: default; }
+.tt-metric-card.is-static:active { transform: none; }
+
+.tt-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tt-text-3);
+}
+html[data-style="slate"] .tt-metric-top {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+.tt-metric-val {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--tt-text);
+}
+
+@media (min-width: 769px) {
+  .tt-metric-card { padding: 14px 16px; }
+  .tt-metric-val { font-size: 23px; }
+}
+
+.tt-metric-sub {
+  font-size: 11px;
+  color: var(--tt-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-pos { color: var(--tt-ok) !important; }
+.tt-neg { color: var(--tt-danger) !important; }
+.tt-acc { color: var(--tt-accent) !important; }
+.tt-info { color: var(--tt-info) !important; }
+
+/* 1. DAYBREAK — Native iOS Hero Ring */
+.tt-db-hero {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  box-shadow: var(--tt-shadow);
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+@media (min-width: 769px) {
+  .tt-db-hero {
+    padding: 20px 24px;
+  }
+}
+
+.tt-db-timer {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--tt-text);
+}
+
+@media (min-width: 769px) {
+  .tt-db-timer { font-size: 36px; }
+}
+
+.tt-ring-wrap {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (min-width: 769px) {
+  .tt-ring-wrap {
+    width: 100px;
+    height: 100px;
+  }
+}
+
+.tt-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--tt-text);
+}
+
+/* 2. ATELIER — Warm Editorial Brief & Flush Hairline Ledger */
+.tt-at-brief {
+  padding: 6px 2px 12px;
+  border-bottom: 2px solid var(--tt-text);
+}
+
+.tt-at-headline {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 4px 0 0;
+  color: var(--tt-text);
+}
+
+@media (min-width: 769px) {
+  .tt-at-headline { font-size: 26px; }
+}
+
+.tt-at-shift {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  border-radius: 2px;
+  box-shadow: none;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tt-at-panel {
+  background: var(--tt-surface);
+  border: 0;
+  border-top: 1px solid var(--tt-border-strong);
+  border-bottom: 1px solid var(--tt-border-strong);
+  border-radius: 2px;
+  box-shadow: none;
+  padding: 14px 4px;
+}
+
+.tt-at-ledger {
+  background: var(--tt-surface);
+  border-top: 1px solid var(--tt-divider);
+  border-bottom: 1px solid var(--tt-divider);
+}
+
+.tt-at-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 6px;
+  background: transparent;
+  border: 0;
+  width: 100%;
+  text-align: left;
+  color: var(--tt-text);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.tt-at-row:hover {
+  background: var(--tt-row-hover);
+}
+.tt-at-row + .tt-at-row {
+  border-top: 1px solid var(--tt-divider);
+}
+
+/* 3. SAGE — Horizontal Timeline Card */
+.tt-sg-hero {
+  background: linear-gradient(165deg, color-mix(in srgb, var(--tt-accent-soft) 45%, var(--tt-surface)) 0%, var(--tt-surface) 68%);
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 18%, var(--tt-border));
+  border-radius: 24px;
+  box-shadow: var(--tt-shadow);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tt-sg-track {
+  position: relative;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--tt-surface-2);
+  overflow: visible;
+}
+
+.tt-sg-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--tt-accent);
+  transition: width 400ms ease;
+}
+
+.tt-sg-break-mark {
+  position: absolute;
+  top: -3px;
+  width: 4px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--tt-warn);
+  transform: translateX(-50%);
+}
+
+/* 4. SLATE — Light-Native / Dark-Studio Command Banner & Strip */
+.tt-sl-banner {
+  background: var(--tt-banner-bg);
+  color: var(--tt-banner-fg);
+  border: 1px solid var(--tt-banner-border);
+  border-radius: var(--tt-r-card);
+  box-shadow: var(--tt-banner-shadow);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  .tt-sl-banner { padding: 18px 22px; }
+}
+
+.tt-sl-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.tt-sl-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tt-banner-muted);
+}
+
+.tt-sl-timer {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--tt-banner-fg);
+  margin: 4px 0 3px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+@media (min-width: 769px) {
+  .tt-sl-timer { font-size: 34px; }
+}
+
+.tt-sl-sub {
+  font-size: 11px;
+  color: var(--tt-banner-muted);
+}
+
+.tt-sl-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tt-banner-line);
+}
+
+.tt-sl-btn-sec {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--tt-banner-sec-border);
+  background: var(--tt-banner-sec-bg);
+  color: var(--tt-banner-sec-fg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tt-sl-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  overflow: hidden;
+}
+
+.tt-sl-strip-btn {
+  padding: 11px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--tt-text);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.tt-sl-strip-btn + .tt-sl-strip-btn {
+  border-left: 1px solid var(--tt-border);
+}
+.tt-sl-strip-btn:hover {
+  background: var(--tt-surface-2);
+}
+
+/* ============================================================================
+   ACTIVITY / LEDGER — 4 Distinct Representations
+   ============================================================================ */
+.tt-ts-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+}
+.tt-ts-controls::-webkit-scrollbar { display: none; }
+
+.tt-chip-btn {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: var(--tt-r-btn);
+  border: 1px solid var(--tt-border);
+  background: var(--tt-surface);
+  color: var(--tt-text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.tt-chip-btn.active {
+  background: var(--tt-accent-soft);
+  color: var(--tt-accent);
+  border-color: var(--tt-accent-soft);
+}
+
+.tt-ts-footer {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  padding: 11px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* 1. Daybreak inset cards with 4px left accent bar */
+.tt-ts-db-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tt-ts-db-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  box-shadow: var(--tt-shadow);
+  padding: 11px 13px;
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tt-ts-db-card:hover {
+  border-color: var(--tt-border-strong);
+}
+
+.tt-ts-bar {
+  width: 4px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+/* 2. Atelier flush hairline ledger with serif date column */
+.tt-ts-at-wrap {
+  background: var(--tt-surface);
+  border-top: 1px solid var(--tt-divider);
+  border-bottom: 1px solid var(--tt-divider);
+}
+
+.tt-ts-at-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 11px 8px;
+  transition: background-color 140ms ease;
+}
+.tt-ts-at-row:hover {
+  background: var(--tt-row-hover);
+}
+.tt-ts-at-row + .tt-ts-at-row {
+  border-top: 1px solid var(--tt-divider);
+}
+
+.tt-ts-at-date {
+  text-align: center;
+  line-height: 1.05;
+}
+
+.tt-ts-at-day {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--tt-text);
+}
+
+.tt-ts-at-dow {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--tt-text-3);
+}
+
+/* 3. Sage week-grouped calm cards with proportional bars */
+.tt-ts-sg-group {
+  margin-bottom: 6px;
+}
+
+.tt-ts-sg-head {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tt-text-3);
+  padding: 4px 4px 6px;
+}
+
+.tt-ts-sg-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: 22px;
+  overflow: hidden;
+}
+
+.tt-ts-sg-row {
+  padding: 10px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: background-color 140ms ease;
+}
+.tt-ts-sg-row:hover {
+  background: var(--tt-row-hover);
+}
+.tt-ts-sg-row + .tt-ts-sg-row {
+  border-top: 1px solid var(--tt-divider);
+}
+
+.tt-ts-sg-dur-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--tt-surface-2);
+  overflow: hidden;
+}
+
+.tt-ts-sg-dur-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--tt-accent);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 4. Slate sticky-header columnar data table */
+.tt-ts-sl-wrap {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-r-card);
+  box-shadow: var(--tt-shadow);
+  overflow-x: auto;
+}
+
+.tt-ts-sl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  min-width: 340px;
+}
+
+.tt-ts-sl-table th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--tt-surface-2);
+  color: var(--tt-text-3);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--tt-border);
+}
+
+.tt-ts-sl-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--tt-divider);
+  color: var(--tt-text);
+  vertical-align: middle;
+}
+
+.tt-ts-sl-table tbody tr:nth-child(even) { background: var(--tt-zebra); }
+.tt-ts-sl-table tbody tr:hover { background: var(--tt-row-hover); }
+.tt-ts-sl-table tbody tr:last-child td { border-bottom: 0; }
+
+.tt-entry-act {
+  border: 0;
+  background: transparent;
+  color: var(--tt-text-3);
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.tt-entry-act:hover {
+  background: var(--tt-surface-2);
+  color: var(--tt-text);
+}
+.tt-entry-act.del:hover {
+  background: var(--tt-danger-soft);
+  color: var(--tt-danger);
+}
+
+/* Slate sharp 8px-10px technical studio geometry */
+html[data-redesign="on"][data-style="slate"] .tt-metric-card,
+html[data-redesign="on"][data-style="slate"] .tt-card,
+html[data-redesign="on"][data-style="slate"] .tt-ts-footer,
+html[data-redesign="on"][data-style="slate"] .tt-ts-sl-wrap {
+  border-radius: 10px;
+}
+html[data-redesign="on"][data-style="slate"] .tt-chip-btn {
+  border-radius: 8px;
+}
+
+/* ============================================================================
+   DISTINCT STRUCTURAL ARCHITECTURES (Home, Activity, Insights & Settings)
+   ============================================================================ */
+
+/* Per-style desktop container widths */
+@media (min-width: 769px) {
+  html[data-redesign="on"][data-style="daybreak"] .tt-screen-inner { max-width: 960px; margin-inline: auto; }
+  html[data-redesign="on"][data-style="atelier"] .tt-screen-inner  { max-width: 820px; margin-inline: auto; }
+  html[data-redesign="on"][data-style="sage"] .tt-screen-inner     { max-width: 900px; margin-inline: auto; }
+  html[data-redesign="on"][data-style="slate"] .tt-screen-inner    { max-width: 1160px; margin-inline: auto; }
+}
+
+/* 1. DAYBREAK — Native iOS Bento & Stacked Wallet Deck */
+.tt-db-bento-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  .tt-db-bento-top {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .tt-db-bento-top.is-single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tt-ring-wrap-lg {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (min-width: 769px) {
+  .tt-ring-wrap-lg {
+    width: 110px;
+    height: 110px;
+  }
+}
+
+.tt-db-wallet-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tt-db-wallet-card {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: 18px;
+  box-shadow: var(--tt-shadow);
+  padding: 11px 13px;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  color: var(--tt-text);
+  font-family: inherit;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.tt-db-wallet-card:hover {
+  border-color: var(--tt-border-strong);
+}
+
+.tt-db-wallet-card:active {
+  transform: scale(0.985);
+}
+
+.tt-db-wallet-card.active {
+  border-color: var(--tt-accent);
+  background: var(--tt-accent-soft);
+}
+
+.tt-db-bento-mid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  .tt-db-bento-mid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+
+/* 2. ATELIER — Editorial Broadsheet (zero card boxes, hairline rules) */
+.tt-at-broadsheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tt-at-masthead {
+  border-top: 2px solid var(--tt-text);
+  border-bottom: 2px solid var(--tt-text);
+  padding: 12px 2px;
+}
+
+.tt-at-tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--tt-divider);
+  scrollbar-width: none;
+}
+
+.tt-at-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tt-at-tab {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--tt-text-3);
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.tt-at-tab:hover {
+  color: var(--tt-text);
+}
+
+.tt-at-tab.active {
+  color: var(--tt-accent);
+  border-bottom-color: var(--tt-accent);
+}
+
+.tt-at-folio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--tt-border-strong);
+}
+
+.tt-at-folio-cell {
+  padding: 12px 4px;
+  min-width: 0;
+}
+
+.tt-at-folio-cell + .tt-at-folio-cell {
+  border-top: 1px solid var(--tt-divider);
+}
+
+@media (min-width: 769px) {
+  .tt-at-folio {
+    grid-template-columns: 1.35fr 1fr 1fr;
+  }
+  .tt-at-folio-cell {
+    padding: 14px 16px;
+  }
+  .tt-at-folio-cell:first-child {
+    padding-left: 2px;
+  }
+  .tt-at-folio-cell:last-child {
+    padding-right: 2px;
+  }
+  .tt-at-folio-cell + .tt-at-folio-cell {
+    border-top: 0;
+    border-left: 1px solid var(--tt-divider);
+  }
+}
+
+.tt-at-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.tt-at-col-main,
+.tt-at-col-side {
+  min-width: 0;
+}
+
+@media (min-width: 769px) {
+  .tt-at-columns {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: 0;
+  }
+  .tt-at-col-main {
+    padding-right: 20px;
+    border-right: 1px solid var(--tt-divider);
+  }
+  .tt-at-col-side {
+    padding-left: 20px;
+  }
+}
+
+.tt-at-double-foot {
+  border-top: 2px solid var(--tt-text);
+  border-bottom: 1px solid var(--tt-text);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 2px;
+}
+
+.tt-at-num-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 2px solid var(--tt-text);
+  border-bottom: 1px solid var(--tt-border-strong);
+}
+
+.tt-at-num-cell {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--tt-divider);
+  min-width: 0;
+}
+
+.tt-at-num-cell:nth-child(odd) {
+  border-right: 1px solid var(--tt-divider);
+}
+
+.tt-at-num-cell:nth-last-child(-n+2) {
+  border-bottom: 0;
+}
+
+@media (min-width: 769px) {
+  .tt-at-num-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .tt-at-num-cell {
+    border-bottom: 0;
+  }
+  .tt-at-num-cell:nth-child(odd) {
+    border-right: 0;
+  }
+  .tt-at-num-cell + .tt-at-num-cell {
+    border-left: 1px solid var(--tt-divider);
+  }
+}
+
+/* 3. SAGE — Nordic Botanical Sanctuary */
+.tt-sg-sanctuary {
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--tt-accent-soft) 52%, var(--tt-surface)) 0%,
+    var(--tt-surface) 74%
+  );
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 18%, var(--tt-border));
+  border-radius: 28px;
+  box-shadow: var(--tt-shadow);
+  padding: 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (min-width: 769px) {
+  .tt-sg-sanctuary {
+    padding: 24px 28px;
+  }
+}
+
+.tt-sg-track-lg {
+  position: relative;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--tt-surface-2);
+  overflow: visible;
+}
+
+.tt-sg-today-wrap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.tt-sg-today-bubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--tt-accent);
+  color: var(--tt-accent-fg);
+}
+
+.tt-sg-break-mark-lg {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--tt-warn);
+}
+
+.tt-sg-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: var(--tt-surface-2);
+  border: 1px solid var(--tt-border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tt-text-2);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.tt-sg-stat-pill:hover {
+  border-color: var(--tt-border-strong);
+  color: var(--tt-text);
+}
+
+.tt-sg-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  .tt-sg-split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+.tt-sg-scale {
+  display: flex;
+  height: 12px;
+  border-radius: 9999px;
+  overflow: hidden;
+  gap: 3px;
+  background: var(--tt-surface-2);
+}
+
+.tt-sg-scale-in {
+  background: var(--tt-ok);
+  border-radius: 9999px 0 0 9999px;
+  transition: width 360ms ease;
+}
+
+.tt-sg-scale-out {
+  background: var(--tt-accent);
+  border-radius: 0 9999px 9999px 0;
+  transition: width 360ms ease;
+}
+
+/* 4. SLATE — Pro Financial Terminal */
+.tt-sl-cmdbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  border-radius: 10px;
+  padding: 7px 9px;
+}
+
+.tt-sl-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tt-text-2);
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 6px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.tt-sl-tab:hover {
+  background: var(--tt-surface-2);
+  color: var(--tt-text);
+}
+
+.tt-sl-tab.active {
+  background: var(--tt-accent);
+  color: var(--tt-accent-fg);
+}
+
+.tt-sl-telemetry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 769px) {
+  .tt-sl-telemetry {
+    grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 12px;
+    align-items: stretch;
+  }
+}
+
+.tt-sl-kv-box {
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.tt-sl-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--tt-text);
+  font-family: inherit;
+}
+
+.tt-sl-kv-row + .tt-sl-kv-row {
+  border-top: 1px solid var(--tt-divider);
+}
+
+.tt-sl-kv-k {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--tt-text-3);
+}
+
+.tt-sl-kv-v {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.tt-sl-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 769px) {
+  .tt-sl-workspace {
+    grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+}
+
+.tt-sl-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.tt-sl-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.tt-sl-metric-cell {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--tt-divider);
+  min-width: 0;
+}
+
+.tt-sl-metric-cell:nth-child(odd) {
+  border-right: 1px solid var(--tt-divider);
+}
+
+.tt-sl-metric-cell:nth-last-child(-n+2) {
+  border-bottom: 0;
+}
+
+@media (min-width: 769px) {
+  .tt-sl-metric-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .tt-sl-metric-cell {
+    border-bottom: 0;
+  }
+  .tt-sl-metric-cell:nth-child(odd) {
+    border-right: 0;
+  }
+  .tt-sl-metric-cell + .tt-sl-metric-cell {
+    border-left: 1px solid var(--tt-divider);
+  }
+}
+
+.tt-ts-sl-table tfoot td {
+  border-top: 1px solid var(--tt-border-strong);
+  padding: 9px 10px;
+  border-bottom: 0;
+}
+
+/* ============================================================================
+   SETTINGS SUBPAGES — Distinct Structure per Style (SettingsKit.jsx)
+   ============================================================================ */
+
+/* Atelier: flush top/bottom hairline rules, Georgia serif headings, muted icons */
+html[data-redesign="on"][data-style="atelier"] .set-group {
+  background: transparent !important;
+  border: 0 !important;
+  border-top: 1px solid var(--tt-border-strong) !important;
+  border-bottom: 1px solid var(--tt-border-strong) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] .set-label {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 11px;
+}
+
+html[data-redesign="on"][data-style="atelier"] .set-icon {
+  border-radius: 4px !important;
+  background: var(--tt-surface-2) !important;
+  color: var(--tt-text-2) !important;
+}
+
+html[data-redesign="on"][data-style="atelier"] h2.font-display {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif !important;
+  font-weight: 600 !important;
+}
+
+/* Sage: airy 22px botanical cards & circular icon badges */
+html[data-redesign="on"][data-style="sage"] .set-group {
+  border-radius: 22px !important;
+  border-color: color-mix(in srgb, var(--tt-accent) 16%, var(--tt-border)) !important;
+}
+
+html[data-redesign="on"][data-style="sage"] .set-icon {
+  border-radius: 9999px !important;
+}
+
+/* Slate: crisp 8px studio boxes, monospace uppercase labels, square-rounded icons */
+html[data-redesign="on"][data-style="slate"] .set-group {
+  border-radius: 8px !important;
+  border-color: var(--tt-border-strong) !important;
+}
+
+html[data-redesign="on"][data-style="slate"] .set-label {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.08em !important;
+  font-size: 10.5px !important;
+}
+
+html[data-redesign="on"][data-style="slate"] .set-icon {
+  border-radius: 6px !important;
+}
+
+/* ============================================================================
+   ADD & EDIT TRANSACTION SHEET — 4 Distinct Architectures (RedesignEntryForms)
+   ============================================================================ */
+
+/* Slate wider desktop terminal modal */
+@media (min-width: 769px) {
+  html[data-redesign="on"] .tt-modal-sheet.is-slate-entry {
+    max-width: 600px !important;
+  }
+}
+
+/* 1. Daybreak — Native iOS Grouped Inset Lists */
+.tt-entry-db-group {
+  background: var(--tt-surface-2);
+  border: 1px solid var(--tt-border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.tt-entry-db-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 13px;
+  min-height: 46px;
+}
+
+.tt-entry-db-row + .tt-entry-db-row {
+  border-top: 1px solid var(--tt-divider);
+}
+
+.tt-entry-db-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tt-text-2);
+  flex-shrink: 0;
+}
+
+/* 2. Atelier — Editorial Paper Ledger Voucher */
+.tt-entry-at-masthead {
+  border-top: 2px solid var(--tt-text);
+  border-bottom: 2px solid var(--tt-text);
+  padding: 10px 0;
+}
+
+.tt-entry-at-voucher {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 18px;
+}
+
+.tt-entry-at-amt-input {
+  width: 100%;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  font-size: 38px !important;
+  font-weight: 600 !important;
+  line-height: 1.05 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.tt-entry-at-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--tt-divider);
+  min-height: 48px;
+}
+
+.tt-entry-at-row:has(.tt-dd.open) {
+  z-index: 90;
+}
+
+.tt-entry-at-row input {
+  border: 0 !important;
+  border-bottom: 0 !important;
+  padding: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.tt-entry-at-label {
+  width: 78px;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--tt-text-3);
+}
+
+/* 3. Sage — Organic Floating Sanctuary Cards */
+.tt-entry-sg-hero {
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--tt-accent-soft) 56%, var(--tt-surface)) 0%,
+    var(--tt-surface) 78%
+  );
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 18%, var(--tt-border));
+  border-radius: 26px;
+  padding: 18px 16px;
+}
+
+.tt-entry-sg-card {
+  background: var(--tt-surface-2);
+  border: 1px solid var(--tt-border);
+  border-radius: 22px;
+  padding: 14px;
+}
+
+/* 4. Slate — Pro Financial Terminal 2-Column Console */
+.tt-entry-sl-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+@media (min-width: 520px) {
+  .tt-entry-sl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 11px 12px;
+  }
+}
+
+.tt-entry-sl-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tt-entry-sl-field:has(.tt-dd.open) {
+  z-index: 90;
+}
+
+.tt-entry-sl-label {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tt-text-3);
+}
+
+.tt-entry-sl-status {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}

@@ -31,6 +31,10 @@ const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
   kinetic: { light: '#F7F8FC', dark: '#090B10' },
   editorial: { light: '#FAF8F4', dark: '#111215' },
+  daybreak: { light: '#F2F3F7', dark: '#000000' },
+  atelier: { light: '#F6F2EB', dark: '#151210' },
+  sage: { light: '#F3F5F2', dark: '#0F1412' },
+  slate: { light: '#F5F6FA', dark: '#101218' },
 };
 
 const RATING_EMOJI_TO_ID = { '🔥': 'love', '😐': 'meh', '💤': 'sleep', love: 'love', meh: 'meh', sleep: 'sleep' };
@@ -631,17 +635,36 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
       }
 
       store.sync();
+      const isLocalPreview =
+        location.hostname === '127.0.0.1' || location.hostname === 'localhost';
       if ('serviceWorker' in navigator) {
-        const had = !!navigator.serviceWorker.controller;
-        let reloaded = false;
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (had && !reloaded) {
-            reloaded = true;
-            vault.stashForReload();
-            location.reload();
+        if (isLocalPreview) {
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((rs) => Promise.all(rs.map((r) => r.unregister())))
+            .catch(() => {});
+          if (typeof caches !== 'undefined') {
+            caches
+              .keys()
+              .then((keys) =>
+                Promise.all(
+                  keys.filter((k) => k.startsWith('expense-log')).map((k) => caches.delete(k))
+                )
+              )
+              .catch(() => {});
           }
-        });
-        navigator.serviceWorker.register('sw.js').catch(() => {});
+        } else {
+          const had = !!navigator.serviceWorker.controller;
+          let reloaded = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (had && !reloaded) {
+              reloaded = true;
+              vault.stashForReload();
+              location.reload();
+            }
+          });
+          navigator.serviceWorker.register('sw.js').catch(() => {});
+        }
       }
     } catch (e) {
       console.error(e);

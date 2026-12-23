@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Upload, Globe, X, Pause, Play, Ban, Undo2 } from 'lucide-react';
 import { BUNDLED_LOGOS, brandOf, cleanDomain, resolveLogo, util } from '../lib/bridge';
+import { useIsRedesign } from '../lib/styles';
+import RedesignSelect from './RedesignSelect';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -271,6 +273,7 @@ const lblStyle = { color: 'var(--text-secondary)' };
 
 // Add / edit form. `initial` is a raw (store) subscription or a preset; onSave gets the whole record for saveSubscription.
 export function SubForm({ initial = {}, accounts = [], categories, currency = 'EGP', title, onSave, onCancel, saveLabel = 'Save', yearlySupported = true, formId, compact = false }) {
+  const isRedesign = useIsRedesign();
   const cats = (categories?.order || []).filter((c) => c !== 'Income');
   const initYearly = /^yearly-/.test(initial.cycle || '');
   const [name, setName] = useState(initial.name || '');
@@ -342,28 +345,46 @@ export function SubForm({ initial = {}, accounts = [], categories, currency = 'E
           <input type="text" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={`0.00 ${currency}`} autoComplete="off" className={fieldCls} style={fieldStyle} />
         </label>
         {yearly && (
-          <label className="block">
+          <div className="block">
             <span className={lblCls} style={lblStyle}>Renews in</span>
-            <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className={fieldCls} style={fieldStyle}>
-              {MONTHS.map((m, i) => (
-                <option key={m} value={i + 1} style={{ color: '#000' }}>{m}</option>
-              ))}
-            </select>
-          </label>
+            {isRedesign ? (
+              <RedesignSelect
+                value={String(month)}
+                onChange={(e) => setMonth(Number(e.target.value))}
+                ariaLabel="Renewal month"
+                options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
+              />
+            ) : (
+              <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className={fieldCls} style={fieldStyle}>
+                {MONTHS.map((m, i) => (
+                  <option key={m} value={i + 1} style={{ color: '#000' }}>{m}</option>
+                ))}
+              </select>
+            )}
+          </div>
         )}
         <label className="block">
           <span className={lblCls} style={lblStyle}>Renewal day</span>
           <input type="number" inputMode="numeric" min="1" max="31" step="1" value={day} onChange={(e) => setDay(e.target.value)} placeholder="1–31" className={fieldCls} style={fieldStyle} />
         </label>
       </div>
-      <label className="block">
+      <div className="block">
         <span className={lblCls} style={lblStyle}>Category</span>
-        <select value={category} onChange={(e) => setCategory(e.target.value)} className={fieldCls} style={fieldStyle}>
-          {cats.map((c) => (
-            <option key={c} value={c} style={{ color: '#000' }}>{c}</option>
-          ))}
-        </select>
-      </label>
+        {isRedesign ? (
+          <RedesignSelect
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            ariaLabel="Subscription category"
+            options={cats.map((c) => ({ value: c, label: c }))}
+          />
+        ) : (
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className={fieldCls} style={fieldStyle}>
+            {cats.map((c) => (
+              <option key={c} value={c} style={{ color: '#000' }}>{c}</option>
+            ))}
+          </select>
+        )}
+      </div>
       <div>
         <span className={lblCls} style={lblStyle} id="sub-acc-lbl">Paid from</span>
         <div className="flex gap-1.5 flex-wrap" role="radiogroup" aria-labelledby="sub-acc-lbl">
@@ -466,9 +487,9 @@ export function CancelSheet({ sub, canEndOfPeriod = true, onEndOfPeriod, onDelet
   const host = document.getElementById('phone-shell') || document.body;
   const until = endOfPeriod(sub);
   return createPortal(
-    <div className="fixed sm:absolute inset-0 z-[80] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="cancel-sheet-title">
+    <div className="tt-modal-overlay fixed sm:absolute inset-0 z-[80] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="cancel-sheet-title">
       <div className="absolute inset-0 bg-black/55" onClick={onClose} />
-      <div className="relative w-full max-w-[460px] m-3 p-4 rounded-[24px] border space-y-2.5 shadow-2xl" style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}>
+      <div className="tt-modal-sheet tt-modal-sheet--compact relative w-full max-w-[460px] m-3 p-4 rounded-[24px] border space-y-2.5 shadow-2xl" style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 id="cancel-sheet-title" className="text-[15px] font-extrabold">Cancel {sub.name}?</h3>

@@ -4,6 +4,8 @@ import { CalendarClock, CreditCard, Layers, Trash2, X, Zap } from 'lucide-react'
 import { toast } from 'sonner';
 import { formatAmt } from '../lib/helpers';
 import { inst, mapPlanUi, store, util } from '../lib/bridge';
+import { useIsRedesign } from '../lib/styles';
+import RedesignSelect from './RedesignSelect';
 import Priv from './Priv';
 
 const fieldCls = 'w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none';
@@ -40,6 +42,7 @@ function Label({ children }) {
 
 // Convert a card purchase into a plan, or edit / pay off / delete an existing one.
 export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose, onOpenWallets }) {
+  const isRedesign = useIsRedesign();
   // target: { tx } (a UI entry to convert) or { plan } (an existing plan)
   const existing = target?.plan || (target?.tx && (view.plans || []).find((p) => p.entryId === target.tx.id)) || null;
   const raw = target?.tx ? target.tx.raw || target.tx : existing ? mapPlanUi(existing, view).orig : null;
@@ -148,7 +151,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
   return (
     <AnimatePresence>
       {open && f && (
-        <div className="fixed inset-0 z-[60] flex flex-col justify-end items-center">
+        <div className="tt-modal-overlay fixed inset-0 z-[60] flex flex-col justify-end items-center">
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={onClose} />
           <motion.div
             role="dialog"
@@ -157,10 +160,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
             animate={{ y: 0 }}
             exit={{ y: '105%' }}
             transition={{ duration: 0.34, ease: [0.32, 0.72, 0, 1] }}
-            className="relative z-10 w-full max-w-[480px] max-h-[92%] rounded-t-[30px] border-t flex flex-col overflow-hidden shadow-2xl"
+            className="tt-modal-sheet relative z-10 w-full max-w-[480px] max-h-[92%] rounded-t-[30px] border-t flex flex-col overflow-hidden shadow-2xl"
             style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
           >
-            <div className="px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="tt-modal-header px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="min-w-0">
                 <h3 className="font-display text-[15px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
                   {existing ? 'Installment plan' : 'Convert to installments'}
@@ -174,7 +177,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
               </button>
             </div>
 
-            <div className="overflow-y-auto px-4 py-3 space-y-3.5" style={{ paddingBottom: 'calc(16px + var(--safe-b, 0px))' }}>
+            <div className="tt-modal-body overflow-y-auto px-4 py-3 space-y-3.5" style={{ paddingBottom: 'calc(16px + var(--safe-b, 0px))' }}>
               {status && (
                 <div className="p-3 rounded-2xl border text-[12px]" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--text-primary)' }}>
                   {status.closed
@@ -260,24 +263,48 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
 
               <div>
                 <Label>First installment</Label>
-                <select value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} className={fieldCls} style={fieldStyle}>
-                  {startOpts.map((k, i) => (
-                    <option key={k} value={k} style={{ color: '#000' }}>
-                      {monthLabel(k)}{k === defStart && i <= 1 ? ' · next statement' : ''}
-                    </option>
-                  ))}
-                </select>
+                {isRedesign ? (
+                  <RedesignSelect
+                    value={f.start}
+                    onChange={(e) => setF({ ...f, start: e.target.value })}
+                    ariaLabel="First installment month"
+                    options={startOpts.map((k, i) => ({
+                      value: k,
+                      label: `${monthLabel(k)}${k === defStart && i <= 1 ? ' · next statement' : ''}`,
+                    }))}
+                  />
+                ) : (
+                  <select value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} className={fieldCls} style={fieldStyle}>
+                    {startOpts.map((k, i) => (
+                      <option key={k} value={k} style={{ color: '#000' }}>
+                        {monthLabel(k)}{k === defStart && i <= 1 ? ' · next statement' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
                 <Label>Payment day</Label>
-                <select value={f.payDay} onChange={(e) => setF({ ...f, payDay: e.target.value })} className={fieldCls} style={fieldStyle} aria-label="Payment day of the month">
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={String(d)} style={{ color: '#000' }}>
-                      {ordinal(d)} of the month{d === (closingDay || 1) ? (closingDay ? ' · closing day' : ' · default') : ''}
-                    </option>
-                  ))}
-                </select>
+                {isRedesign ? (
+                  <RedesignSelect
+                    value={f.payDay}
+                    onChange={(e) => setF({ ...f, payDay: e.target.value })}
+                    ariaLabel="Payment day of the month"
+                    options={Array.from({ length: 31 }, (_, i) => i + 1).map((d) => ({
+                      value: String(d),
+                      label: `${ordinal(d)} of the month${d === (closingDay || 1) ? (closingDay ? ' · closing day' : ' · default') : ''}`,
+                    }))}
+                  />
+                ) : (
+                  <select value={f.payDay} onChange={(e) => setF({ ...f, payDay: e.target.value })} className={fieldCls} style={fieldStyle} aria-label="Payment day of the month">
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={String(d)} style={{ color: '#000' }}>
+                        {ordinal(d)} of the month{d === (closingDay || 1) ? (closingDay ? ' · closing day' : ' · default') : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
                   Each installment is logged on this day{f.start ? ` · first on ${util.dateLong(inst.billDate(f.start, closingDay, draft.payDay))}` : ''}.
                 </div>
@@ -306,7 +333,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
               </div>
 
               {!(existing && existing.closed) && (
-                <button type="button" onClick={save} disabled={!math || !math.ok} className="w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                <button type="button" onClick={save} disabled={!math || !math.ok} className="tt-modal-primary-btn w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
                   {existing ? 'Save plan' : 'Convert to installments'}
                 </button>
               )}

@@ -190,7 +190,7 @@ export const appToast = Object.assign(
 /**
  * DynamicIslandToaster — Apple Dynamic Island morphing pill with inline Undo action support.
  */
-export function DynamicIslandToaster({ resolvedTheme }) {
+export function DynamicIslandToaster({ resolvedTheme, isRedesign = false }) {
   const { speedNum, prefersReducedMotion } = useAnimSpeed();
   const [island, setIsland] = useState(null);
   const timerRef = useRef(null);
@@ -231,17 +231,25 @@ export function DynamicIslandToaster({ resolvedTheme }) {
             style={{ top: 'max(12px, var(--safe-t, env(safe-area-inset-top)))' }}
           >
             <div
-              className="px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border whitespace-nowrap"
-              style={{
-                backgroundColor: '#0B0D14',
-                borderColor: 'rgba(255,255,255,0.14)',
-                color: '#F8FAFC',
-                boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
-              }}
+              className={
+                isRedesign
+                  ? 'tt-toast-pill px-3.5 py-2 flex items-center gap-2 whitespace-nowrap'
+                  : 'px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border whitespace-nowrap'
+              }
+              style={
+                isRedesign
+                  ? undefined
+                  : {
+                      backgroundColor: '#0B0D14',
+                      borderColor: 'rgba(255,255,255,0.14)',
+                      color: '#F8FAFC',
+                      boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
+                    }
+              }
             >
-              {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />}
-              {island.type === 'error' && <AlertCircle size={15} className="text-rose-400 shrink-0" />}
-              {island.type === 'info' && <Info size={15} className="text-sky-400 shrink-0" />}
+              {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
+              {island.type === 'error' && <AlertCircle size={15} className="text-rose-500 shrink-0" />}
+              {island.type === 'info' && <Info size={15} className="text-sky-500 shrink-0" />}
               <span className="text-[12px] font-semibold tracking-tight truncate">{island.message}</span>
               {island.action && (
                 <button
@@ -253,7 +261,12 @@ export function DynamicIslandToaster({ resolvedTheme }) {
                       setIsland(null);
                     }
                   }}
-                  className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/15 hover:bg-white/25 text-white transition-colors shrink-0"
+                  className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors shrink-0"
+                  style={
+                    isRedesign
+                      ? { backgroundColor: 'var(--tt-accent-soft)', color: 'var(--tt-accent)' }
+                      : { backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFFFFF' }
+                  }
                 >
                   {island.action.label}
                 </button>

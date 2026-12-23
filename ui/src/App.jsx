@@ -37,6 +37,7 @@ import SettingsView from './components/SettingsView';
 import EntrySheet from './components/EntrySheet';
 import HeroFlipModal from './components/HeroFlipModal';
 import { InstallmentSheet } from './components/Installments';
+import { isRedesignStyle, normalizeStyle } from './lib/styles';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
 
@@ -75,15 +76,15 @@ function getSystemTheme() {
 
 function getCachedPrefs() {
   try {
-    const st = localStorage.getItem('el_style');
-    const style = st === 'kinetic' || st === 'editorial' ? st : 'obsidian';
+    const st = localStorage.getItem('el_style') || 'daybreak';
+    const style = normalizeStyle(st);
     const tSet = localStorage.getItem('el_theme_set') === '1';
     const rawT = tSet ? localStorage.getItem('el_theme') : 'dark';
     const theme = rawT === 'light' || rawT === 'dark' || rawT === 'system' ? rawT : 'dark';
     const glass = localStorage.getItem('el_glass') !== '0';
     return { style, theme, glass };
   } catch {
-    return { style: 'obsidian', theme: 'dark', glass: true };
+    return { style: 'daybreak', theme: 'dark', glass: true };
   }
 }
 
@@ -91,6 +92,13 @@ export default function App() {
   const { state, view, settings, isConnected, isDemo, isViewer, isHydrated, currency } = useExpenseStore();
 
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
+  const [userName, setUserNameState] = useState(() => {
+    try { return localStorage.getItem('el_user_name') || ''; } catch { return ''; }
+  });
+  const setUserName = (val) => {
+    setUserNameState(val);
+    try { localStorage.setItem('el_user_name', val); } catch { /* ignore */ }
+  };
   const [activeTab, setActiveTab] = useState('home');
   const [settingsPage, setSettingsPage] = useState('home');
   const [account, setAccount] = useState(() => {
@@ -141,7 +149,8 @@ export default function App() {
 
   const cachedPrefs = useMemo(getCachedPrefs, []);
   const rawStyle = isHydrated ? settings.style : cachedPrefs.style;
-  const concept = rawStyle === 'kinetic' || rawStyle === 'editorial' ? rawStyle : 'obsidian';
+  const concept = normalizeStyle(rawStyle);
+  const isRedesign = isRedesignStyle(concept);
   const rawTheme = isHydrated ? settings.theme : cachedPrefs.theme;
   const themeMode = rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system' ? rawTheme : 'dark';
   const resolvedTheme = resolveTheme(themeMode, systemTheme);
@@ -263,11 +272,13 @@ export default function App() {
     return acc?.type === 'cash' ? 'cash' : 'card';
   }, [account, mappedAccounts]);
 
-  // Sync <html data-concept data-theme data-acc data-glass> and <meta name="theme-color">
+  // Sync <html data-concept data-style data-redesign data-theme data-acc data-glass> and <meta name="theme-color">
   useEffect(() => {
     const html = document.documentElement;
     html.setAttribute('data-concept', concept);
     html.setAttribute('data-style', concept);
+    if (isRedesign) html.setAttribute('data-redesign', 'on');
+    else html.removeAttribute('data-redesign');
     html.setAttribute('data-theme', resolvedTheme);
     html.style.colorScheme = resolvedTheme;
     html.setAttribute('data-acc', activeAccKind);
@@ -332,6 +343,14 @@ export default function App() {
     () => budgetForAccount(view, settings, account),
     [view, settings, account]
   );
+
+  const nextSub = useMemo(() => {
+    const live = mappedSubs.filter((s) => !s.paused && !s.ended && !s.noMoreRenewals);
+    const due = live
+      .filter((s) => !s.paidThisMonth && !s.skippedThisMonth)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+    return due[0] || live.sort((a, b) => a.daysLeft - b.daysLeft)[0] || null;
+  }, [mappedSubs]);
 
   // Reset scroll to top on settings subpage switch (tabs preserve outgoing scroll during exit glide)
   useEffect(() => {
@@ -589,7 +608,7 @@ export default function App() {
     <div id="desktop-backdrop">
       <div
         id="phone-shell"
-        style={anySheetOpen ? { backgroundColor: '#000000' } : undefined}
+        style={anySheetOpen && !isRedesign ? { backgroundColor: '#000000' } : undefined}
       >
         {/* Editorial Grain Overlay */}
         <svg
@@ -608,7 +627,7 @@ export default function App() {
         </svg>
 
         {/* Dynamic Island Toasts */}
-        <DynamicIslandToaster resolvedTheme={resolvedTheme} />
+        <DynamicIslandToaster resolvedTheme={resolvedTheme} isRedesign={isRedesign} />
 
         <AnimatePresence mode="wait" initial={false}>
           {!isConnected ? (
@@ -655,6 +674,18 @@ export default function App() {
                 isViewer={isViewer}
                 currency={currency}
                 privacyBlur={privacyBlur}
+                isRedesign={isRedesign}
+                concept={concept}
+                onSetConcept={(s) => store.saveSettings({ style: s })}
+                themeMode={themeMode}
+                resolvedTheme={resolvedTheme}
+                onSetTheme={(m) => store.saveSettings({ theme: m })}
+                userName={userName}
+                onSetUserName={setUserName}
+                allEntries={allEntriesUi}
+                monthSpent={scoped.spent || 0}
+                effectiveBudget={effectiveBudget}
+                nextSub={nextSub}
               />
 
               <div className="relative flex-1 min-h-0 overflow-hidden">
@@ -727,6 +758,7 @@ export default function App() {
 
               {activeTab === 'activity' && (
                 <ActivityView
+                  concept={concept}
                   month={activeMonthKey}
                   account={account}
                   accounts={mappedAccounts}
@@ -759,6 +791,7 @@ export default function App() {
 
               {activeTab === 'insights' && (
                 <InsightsView
+                  concept={concept}
                   viewData={view}
                   month={activeMonthKey}
                   months={monthsList}
@@ -779,6 +812,8 @@ export default function App() {
                   setConcept={(s) => store.saveSettings({ style: s })}
                   themeMode={themeMode}
                   setThemeMode={(m) => store.saveSettings({ theme: m })}
+                  userName={userName}
+                  setUserName={setUserName}
                   glassBars={glassBars}
                   setGlassBars={(g) => store.saveSettings({ glass: g })}
                   animSpeed={animSpeed}
@@ -858,6 +893,7 @@ export default function App() {
         {/* Entry Sheet (Keypad / Details / Calendar / Quick Add) */}
         {!isViewer && (
           <EntrySheet
+            concept={concept}
             open={sheetOpen}
             onClose={() => {
               setSheetOpen(false);

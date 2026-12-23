@@ -14,8 +14,17 @@ import { getDayLabel, getMonthKey } from '../lib/helpers';
 import { plainTotal, formatTotal, copyText } from '../lib/copyTotal';
 import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
+import RedesignActivityView from './RedesignActivityView';
+import { isRedesignStyle } from '../lib/styles';
 
-export default function ActivityView({
+export default function ActivityView(props) {
+  if (isRedesignStyle(props.concept)) {
+    return <RedesignActivityView {...props} />;
+  }
+  return <LegacyActivityView {...props} />;
+}
+
+function LegacyActivityView({
   month,
   account,
   accounts = [],
@@ -167,13 +176,13 @@ export default function ActivityView({
 
   return (
     <div
-      className={`px-4 pt-1 space-y-3 ${
+      className={`tt-screen-inner px-4 pt-2 space-y-3 ${
         selectMode ? 'pb-48' : hasActiveFilter ? 'pb-40' : 'pb-28'
       }`}
     >
       {/* Search Bar */}
       <div
-        className="flex items-center gap-2 px-3 py-2 rounded-2xl border"
+        className="tt-search-bar flex items-center gap-2 px-3 py-2 rounded-2xl border"
         style={{
           backgroundColor: 'var(--bg-card)',
           borderColor: 'var(--border-subtle)',
@@ -332,7 +341,7 @@ export default function ActivityView({
         ) : (
           currentGrouped.map((group, gIdx) => (
             <div key={group.date} className="space-y-1.5">
-              <div className="flex items-center justify-between px-1">
+              <div className="tt-act-day-head flex items-center justify-between px-1">
                 <span className="text-[12px] font-bold" style={{ color: 'var(--text-secondary)' }}>
                   {getDayLabel(group.date)}
                 </span>
@@ -457,7 +466,7 @@ export default function ActivityView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             transition={{ duration: 0.18 }}
-            className="absolute inset-x-3 z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
+            className="absolute inset-x-3 max-w-[520px] mx-auto z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
             style={{
               bottom: 'calc(6rem + max(0px, var(--safe-b, env(safe-area-inset-bottom)) - 12px))',   // clear the tab bar and the home-indicator inset
               backgroundColor: 'var(--bg-elevated)',
