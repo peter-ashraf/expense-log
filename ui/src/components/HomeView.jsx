@@ -125,6 +125,7 @@ function LegacyHomeView({
   let budgetPct = 0;
   let heroHeld = 0;   // a card's installment principal not billed yet: shown on its own line, never counted in the monthly budget
   let heroCredit = null;   // a card with a credit limit: limit − this statement − the full unpaid principal of its plans
+  let heroToPay = null;    // current amount owed on the card (or total across all live cards) after payments & refunds
 
   if (activeAccountObj) {
     if (isCash) {
@@ -140,6 +141,7 @@ function LegacyHomeView({
       // the monthly budget counts what is billed this month (installment entries included), not the principal still held
       heroHeld = isCurrentMonth ? Number(activeAccountObj.planHeld) || 0 : 0;
       heroCredit = isCurrentMonth && Number(activeAccountObj.creditLimit) > 0 && activeAccountObj.creditAvail != null ? Number(activeAccountObj.creditAvail) : null;
+      heroToPay = isCurrentMonth ? Number(activeAccountObj.cardToPay) || 0 : null;
       heroLabel = `${activeAccountObj.name} · ${lim > 0 ? 'left this month' : 'spent this month'}`;
       heroAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
       heroSub =
@@ -155,7 +157,11 @@ function LegacyHomeView({
     // All accounts: when a card has a credit limit, "Available balance" is what is really available now: each card's
     // available credit + each cash wallet's on-hand balance (other accounts have no available figure to add)
     const live = accounts.filter((a) => !a.archived);
-    const credited = live.filter((a) => a.type !== 'cash' && Number(a.creditLimit) > 0 && a.creditAvail != null);
+    const cards = live.filter((a) => a.type !== 'cash');
+    if (isCurrentMonth && cards.length) {
+      heroToPay = Math.round(cards.reduce((n, a) => n + (Number(a.cardToPay) || 0), 0) * 100) / 100;
+    }
+    const credited = cards.filter((a) => Number(a.creditLimit) > 0 && a.creditAvail != null);
     if (isCurrentMonth && credited.length) {
       const cardSum = credited.reduce((n, a) => n + Number(a.creditAvail), 0);
       const cashSum = live.filter((a) => a.type === 'cash' && Number(a.limit) > 0).reduce((n, a) => n + Number(a.balance || 0), 0);
@@ -456,6 +462,19 @@ function LegacyHomeView({
           >
             <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
           </div>
+          {heroToPay !== null && (
+            <div
+              className="mt-0.5 text-[11px] font-semibold"
+              data-testid="hero-to-pay"
+              style={{ color: isKinetic ? 'rgba(255,255,255,0.92)' : heroToPay > 0 ? 'var(--accent)' : 'var(--positive)' }}
+            >
+              {heroToPay > 0 ? (
+                <>Card to pay: <Priv on={privacyBlur} mask="••••">{`${formatAmt(heroToPay)} ${currency}`}</Priv></>
+              ) : (
+                'Card settled · nothing to pay'
+              )}
+            </div>
+          )}
           {heroCredit !== null && (
             <div
               className="mt-0.5 text-[11px]"
@@ -922,7 +941,7 @@ function LegacyHomeView({
       </div>
 
       {/* Card statement (a card selected) and installment plans */}
-      {view && installmentsOn && activeAccountObj && !isCash && isCurrentMonth && (
+      {view && activeAccountObj && !isCash && isCurrentMonth && (
         <StatementCard view={view} account={activeAccountObj} currency={currency} privacyBlur={privacyBlur} />
       )}
       {view && (
@@ -1003,8 +1022,21 @@ function LegacyHomeView({
                       style={{ width: `${share}%`, backgroundColor: acc.color }}
                     />
                   </div>
+                  {!isAccCash && isCurrentMonth && (
+                    <div
+                      className="mt-1 text-[10px] font-semibold"
+                      data-testid="account-to-pay"
+                      style={{ color: (Number(acc.cardToPay) || 0) > 0 ? 'var(--accent)' : 'var(--positive)' }}
+                    >
+                      {(Number(acc.cardToPay) || 0) > 0 ? (
+                        <>To pay: <Priv on={privacyBlur} mask="••••">{`${formatAmt(acc.cardToPay)} ${currency}`}</Priv></>
+                      ) : (
+                        'Settled · nothing to pay'
+                      )}
+                    </div>
+                  )}
                   {creditNow !== null && (
-                    <div className="mt-1 text-[10px]" data-testid="account-available-credit" style={{ color: creditNow < 0 ? 'var(--negative)' : 'var(--text-muted)' }}>
+                    <div className={!isAccCash && isCurrentMonth ? 'text-[10px]' : 'mt-1 text-[10px]'} data-testid="account-available-credit" style={{ color: creditNow < 0 ? 'var(--negative)' : 'var(--text-muted)' }}>
                       Available credit: <Priv on={privacyBlur} mask="••••">{`${formatAmt(creditNow)} of ${formatAmt(acc.creditLimit)} ${currency}`}</Priv>
                     </div>
                   )}

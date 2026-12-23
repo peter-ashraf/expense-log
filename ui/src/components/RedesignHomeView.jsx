@@ -118,6 +118,7 @@ export default function RedesignHomeView({
   let budgetPct = 0;
   let heroHeld = 0;
   let heroCredit = null;
+  let heroToPay = null;
 
   if (activeAccountObj) {
     if (isCash) {
@@ -135,6 +136,7 @@ export default function RedesignHomeView({
         isCurrentMonth && Number(activeAccountObj.creditLimit) > 0 && activeAccountObj.creditAvail != null
           ? Number(activeAccountObj.creditAvail)
           : null;
+      heroToPay = isCurrentMonth ? Number(activeAccountObj.cardToPay) || 0 : null;
       heroLabel = `${activeAccountObj.name} · ${lim > 0 ? 'left this month' : 'spent this month'}`;
       heroAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
       heroSub =
@@ -148,7 +150,11 @@ export default function RedesignHomeView({
     }
   } else {
     const live = accounts.filter((a) => !a.archived);
-    const credited = live.filter((a) => a.type !== 'cash' && Number(a.creditLimit) > 0 && a.creditAvail != null);
+    const cards = live.filter((a) => a.type !== 'cash');
+    if (isCurrentMonth && cards.length) {
+      heroToPay = Math.round(cards.reduce((n, a) => n + (Number(a.cardToPay) || 0), 0) * 100) / 100;
+    }
+    const credited = cards.filter((a) => Number(a.creditLimit) > 0 && a.creditAvail != null);
     if (isCurrentMonth && credited.length) {
       const cardSum = credited.reduce((n, a) => n + Number(a.creditAvail), 0);
       const cashSum = live
@@ -385,7 +391,7 @@ export default function RedesignHomeView({
 
   const renderCardExtras = () => (
     <>
-      {view && installmentsOn && activeAccountObj && !isCash && isCurrentMonth && (
+      {view && activeAccountObj && !isCash && isCurrentMonth && (
         <StatementCard view={view} account={activeAccountObj} currency={currency} privacyBlur={privacyBlur} />
       )}
       {view && (
@@ -443,6 +449,19 @@ export default function RedesignHomeView({
                 <div className="text-[12px] mt-1" style={{ color: 'var(--tt-text-2)' }}>
                   <Priv on={privacyBlur} mask="••••">{heroSub}</Priv>
                 </div>
+                {heroToPay !== null && (
+                  <div
+                    className="text-[11px] font-bold mt-0.5"
+                    data-testid="hero-to-pay"
+                    style={{ color: heroToPay > 0 ? 'var(--tt-accent)' : 'var(--tt-ok)' }}
+                  >
+                    {heroToPay > 0 ? (
+                      <>Card to pay: <Priv on={privacyBlur} mask="••••">{formatAmt(heroToPay)} {currency}</Priv></>
+                    ) : (
+                      'Card settled · nothing to pay'
+                    )}
+                  </div>
+                )}
                 {heroCredit !== null && (
                   <div className="text-[11px] mt-0.5" style={{ color: heroCredit < 0 ? 'var(--tt-danger)' : 'var(--tt-text-3)' }}>
                     Avail credit: <Priv on={privacyBlur} mask="••••">{formatAmt(heroCredit)} / {formatAmt(activeAccountObj.creditLimit)} {currency}</Priv>
@@ -554,6 +573,22 @@ export default function RedesignHomeView({
                         <Priv on={privacyBlur} mask="••••">{formatAmt(acc.displayVal)}</Priv>
                       </span>
                     </div>
+                    {!acc.isAccCash && isCurrentMonth && (
+                      <div className="flex items-center justify-between gap-2 text-[11px] mt-1 pl-9">
+                        <span style={{ color: 'var(--tt-text-3)' }}>Spent</span>
+                        <span
+                          className="tt-mono font-bold"
+                          data-testid="account-to-pay"
+                          style={{ color: (Number(acc.cardToPay) || 0) > 0 ? 'var(--tt-accent)' : 'var(--tt-ok)' }}
+                        >
+                          {(Number(acc.cardToPay) || 0) > 0 ? (
+                            <>To pay <Priv on={privacyBlur} mask="••••">{formatAmt(acc.cardToPay)}</Priv></>
+                          ) : (
+                            'Settled'
+                          )}
+                        </span>
+                      </div>
+                    )}
                     {!acc.isAccCash && acc.limit > 0 && (
                       <div className="h-1.5 rounded-full overflow-hidden mt-2" style={{ backgroundColor: 'var(--tt-surface-2)' }}>
                         <div className="h-full rounded-full" style={{ width: `${Math.max(4, acc.pct)}%`, backgroundColor: acc.color }} />

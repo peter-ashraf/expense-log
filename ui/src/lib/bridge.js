@@ -12,7 +12,7 @@ import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.29.0';
+export const APP_VERSION = '3.30.1';
 export const SCRIPT_LATEST = 19;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
@@ -243,6 +243,10 @@ export function mapAccountUi(a, idx, v, monthKey) {
     planHeld: credit ? credit.held : 0,
     // credit limit − this statement − the full unpaid principal of running plans (null: no credit limit set)
     creditAvail: credit ? credit.available : null,
+    cardBalance: credit ? credit.balance : 0,
+    cardToPay: credit ? Math.max(0, credit.balance) : 0,
+    cardDue: credit ? credit.due : 0,
+    cardOverdue: credit ? credit.overdue : false,
   };
 }
 

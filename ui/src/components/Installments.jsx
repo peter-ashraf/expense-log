@@ -418,7 +418,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
   const { statement: s, balance, held, available: avail, due, overdue } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
-  const toPay = due;
+  const toPay = Math.max(0, balance);
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">
       <span style={{ color: 'var(--text-secondary)' }}>{k}</span>
@@ -430,11 +430,16 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-[10px] font-semibold uppercase tracking-wide inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
-            <CreditCard size={11} /> Settle this statement
+            <CreditCard size={11} /> {due > 0 ? 'Settle this statement' : 'Card balance to pay'}
           </div>
           <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
             {util.dateLong(s.from)} – {util.dateLong(s.to)}{account.closingDay ? ` · closes on the ${ordinal(account.closingDay)}` : ' · calendar month'}
           </div>
+          {due > 0 && toPay > due && (
+            <div className="text-[10px] mt-0.5 font-semibold" style={{ color: overdue ? 'var(--negative)' : 'var(--accent)' }}>
+              Statement due: <Priv on={privacyBlur}>{`${formatAmt(due)} ${currency}`}</Priv> by {util.dateLong(s.dueDate)}
+            </div>
+          )}
         </div>
         <div className="text-[20px] font-bold tabular-nums whitespace-nowrap shrink-0" data-testid="to-pay" style={{ color: overdue ? 'var(--negative)' : 'var(--text-primary)' }}>
           <Priv on={privacyBlur}>{formatAmt(toPay)}</Priv> <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{currency}</span>
