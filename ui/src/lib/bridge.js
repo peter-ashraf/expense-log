@@ -12,10 +12,22 @@ import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.30.1';
+export const APP_VERSION = '3.30.2';
 export const SCRIPT_LATEST = 19;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
+
+const SMS_SEEN = 'el_sms_seen';
+const smsSeen = () => {
+  try { return new Set(JSON.parse(localStorage.getItem(SMS_SEEN) || '[]')); } catch { return new Set(); }
+};
+const smsRemember = (ids) => {
+  try {
+    const all = [...smsSeen(), ...ids].slice(-300);
+    localStorage.setItem(SMS_SEEN, JSON.stringify(all));
+  } catch { /* ignore */ }
+};
+
 export function markSmsDone(ids) {
   const cleanIds = (ids || []).filter(Boolean);
   if (!cleanIds.length) return;
@@ -371,19 +383,9 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
   };
 
   // SMS inbox check
-  const SMS_SEEN = 'el_sms_seen';
   let smsBusy = false;
   let smsLast = 0;
   let smsWaitUnlock = false;
-  const smsSeen = () => {
-    try { return new Set(JSON.parse(localStorage.getItem(SMS_SEEN) || '[]')); } catch { return new Set(); }
-  };
-  const smsRemember = (ids) => {
-    try {
-      const all = [...smsSeen(), ...ids].slice(-300);
-      localStorage.setItem(SMS_SEEN, JSON.stringify(all));
-    } catch { /* ignore */ }
-  };
 
   const checkSmsInbox = async (force = false) => {
     const st = store.getState();

@@ -548,9 +548,10 @@ export default function EntrySheet({
   const commitQuickRows = (rows, { allowBlank = false, dismissAll = false } = {}) => {
     if (!rows.length) return;
     onAddMultipleTx(rows.map((r) => toQuickPayload(r, allowBlank)));
-    dismissSmsForRows(dismissAll ? 'all' : rows);
     const totalNonInst = effectiveQuickItems.filter((r) => !r.installment).length;
-    if (dismissAll || rows.length >= totalNonInst) {
+    const closingAll = dismissAll || rows.length >= totalNonInst;
+    dismissSmsForRows(closingAll ? 'all' : rows);
+    if (closingAll) {
       onClose();
       return;
     }
