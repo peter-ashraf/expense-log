@@ -73,7 +73,7 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
   };
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-5 py-8 flex flex-col justify-center no-scrollbar">
+    <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-fade-y scroll-fade-compact px-5 py-8 flex flex-col justify-center no-scrollbar">
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}

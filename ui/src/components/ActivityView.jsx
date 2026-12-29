@@ -177,7 +177,7 @@ function LegacyActivityView({
   return (
     <div
       className={`tt-screen-inner px-4 pt-2 space-y-3 ${
-        selectMode ? 'pb-48' : hasActiveFilter ? 'pb-40' : 'pb-28'
+        selectMode ? 'pb-48 has-floating-bar' : hasActiveFilter ? 'pb-40 has-floating-bar' : 'pb-28'
       }`}
     >
       {/* Search Bar */}
@@ -468,7 +468,7 @@ function LegacyActivityView({
             transition={{ duration: 0.18 }}
             className="absolute inset-x-3 max-w-[520px] mx-auto z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
             style={{
-              bottom: 'calc(6rem + max(0px, var(--safe-b, env(safe-area-inset-bottom)) - 12px))',   // clear the tab bar and the home-indicator inset
+              bottom: 'calc(6.5rem + var(--safe-b, env(safe-area-inset-bottom, 0px)))',   // clear the floating tab bar and home-indicator + 8px margin
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
               backdropFilter: 'blur(20px)',

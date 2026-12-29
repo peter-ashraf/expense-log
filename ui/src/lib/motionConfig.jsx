@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import { Toaster, toast as sonnerToast } from 'sonner';
@@ -212,69 +213,79 @@ export function DynamicIslandToaster({ resolvedTheme, isRedesign = false }) {
     };
   }, []);
 
-  return (
+  const content = (
     <>
-      <Toaster position="top-center" theme={resolvedTheme} />
-      <AnimatePresence>
-        {island && (
-          <motion.div
-            key={island.id}
-            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.72 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16, scale: 0.78 }}
-            transition={
-              prefersReducedMotion
-                ? { duration: 0.15 }
-                : scaleSpring({ type: 'spring', stiffness: 460, damping: 28 }, speedNum)
-            }
-            className="absolute left-1/2 -translate-x-1/2 z-[120] max-w-[90%]"
-            style={{ top: 'max(12px, var(--safe-t, env(safe-area-inset-top)))' }}
-          >
-            <div
-              className={
-                isRedesign
-                  ? 'tt-toast-pill px-3.5 py-2 flex items-center gap-2 whitespace-nowrap'
-                  : 'px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border whitespace-nowrap'
+      <Toaster
+        position="top-center"
+        theme={resolvedTheme}
+        offset="max(12px, env(safe-area-inset-top, 0px))"
+      />
+      <div
+        className="fixed inset-x-0 top-0 z-[9999] flex justify-center px-4 pointer-events-none"
+        style={{ paddingTop: 'max(12px, var(--safe-t, env(safe-area-inset-top, 0px)))' }}
+      >
+        <AnimatePresence>
+          {island && (
+            <motion.div
+              key={island.id}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.72 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16, scale: 0.78 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.15 }
+                  : scaleSpring({ type: 'spring', stiffness: 460, damping: 28 }, speedNum)
               }
-              style={
-                isRedesign
-                  ? undefined
-                  : {
-                      backgroundColor: '#0B0D14',
-                      borderColor: 'rgba(255,255,255,0.14)',
-                      color: '#F8FAFC',
-                      boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
-                    }
-              }
+              className="pointer-events-auto max-w-full"
             >
-              {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
-              {island.type === 'error' && <AlertCircle size={15} className="text-rose-500 shrink-0" />}
-              {island.type === 'info' && <Info size={15} className="text-sky-500 shrink-0" />}
-              <span className="text-[12px] font-semibold tracking-tight truncate">{island.message}</span>
-              {island.action && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      island.action.onClick?.();
-                    } finally {
-                      setIsland(null);
+              <div
+                className={
+                  isRedesign
+                    ? 'tt-toast-pill px-3.5 py-2 flex items-center gap-2 max-w-full'
+                    : 'px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border max-w-full'
+                }
+                style={
+                  isRedesign
+                    ? undefined
+                    : {
+                        backgroundColor: '#0B0D14',
+                        borderColor: 'rgba(255,255,255,0.14)',
+                        color: '#F8FAFC',
+                        boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
+                      }
+                }
+              >
+                {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
+                {island.type === 'error' && <AlertCircle size={15} className="text-rose-500 shrink-0" />}
+                {island.type === 'info' && <Info size={15} className="text-sky-500 shrink-0" />}
+                <span className="text-[12px] font-semibold tracking-tight truncate min-w-0">{island.message}</span>
+                {island.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        island.action.onClick?.();
+                      } finally {
+                        setIsland(null);
+                      }
+                    }}
+                    className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors shrink-0 whitespace-nowrap"
+                    style={
+                      isRedesign
+                        ? { backgroundColor: 'var(--tt-accent-soft)', color: 'var(--tt-accent)' }
+                        : { backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFFFFF' }
                     }
-                  }}
-                  className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors shrink-0"
-                  style={
-                    isRedesign
-                      ? { backgroundColor: 'var(--tt-accent-soft)', color: 'var(--tt-accent)' }
-                      : { backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFFFFF' }
-                  }
-                >
-                  {island.action.label}
-                </button>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                  >
+                    {island.action.label}
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

@@ -808,7 +808,7 @@ export default function EntrySheet({
 
             {/* Body */}
             <div
-              className={`tt-modal-body flex-1 min-h-0 overflow-y-auto px-4 py-3 ${
+              className={`tt-modal-body flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-fade-y scroll-fade-compact px-4 py-3 ${
                 mode === 'calendar' ? 'pb-[max(20px,var(--safe-b,env(safe-area-inset-bottom)))]' : ''
               }`}
             >

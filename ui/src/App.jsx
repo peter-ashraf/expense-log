@@ -38,6 +38,7 @@ import EntrySheet from './components/EntrySheet';
 import HeroFlipModal from './components/HeroFlipModal';
 import { InstallmentSheet } from './components/Installments';
 import { isRedesignStyle, normalizeStyle } from './lib/styles';
+import { initGlobalScrollFades, refreshAllScrollFades } from './lib/scrollFade';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
 
@@ -51,6 +52,7 @@ function buildDepthVariants(speedNum) {
       scale: 1,
       pointerEvents: 'auto',
       transition: scaleSpring({ type: 'spring', stiffness: 340, damping: 32 }, speedNum),
+      transitionEnd: { transform: 'none' },
     },
     exit: ({ dir, reduced }) => ({
       opacity: 0,
@@ -218,6 +220,12 @@ export default function App() {
     });
     return cleanup;
   }, []);
+
+  useEffect(() => initGlobalScrollFades(), []);
+  useEffect(() => {
+    const id = requestAnimationFrame(refreshAllScrollFades);
+    return () => cancelAnimationFrame(id);
+  }, [activeTab, settingsPage, concept, isConnected]);
 
   // Derived real accounts
   const liveAccounts = useMemo(
@@ -634,10 +642,10 @@ export default function App() {
             <motion.div
               key="onboarding"
               initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
+              animate={{ opacity: 1, y: 0, transitionEnd: { transform: 'none' } }}
               exit={{ opacity: 0, scale: 0.985 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="flex-1 min-h-0 flex flex-col"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
               <OnboardingView
                 initialUrl={urlPrefill.url}
@@ -654,7 +662,7 @@ export default function App() {
                   ? prefersReducedMotion
                     ? { opacity: 0.88 }
                     : { scale: 0.88, y: 16, borderRadius: '24px', opacity: 0.85 }
-                  : { scale: 1, y: 0, borderRadius: '0px', opacity: 1 }
+                  : { scale: 1, y: 0, borderRadius: '0px', opacity: 1, transitionEnd: { transform: 'none' } }
               }
               exit={{ opacity: 0 }}
               transition={scaleSpring({ type: 'spring', stiffness: 320, damping: 29 }, speedNum)}
@@ -699,7 +707,7 @@ export default function App() {
                     animate="center"
                     exit="exit"
                     data-screen-tab={activeTab}
-                    className="absolute inset-0 overflow-y-auto overscroll-y-contain no-scrollbar"
+                    className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain no-scrollbar scroll-fade-y"
                   >
               {activeTab === 'home' && (
                 <HomeView

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Archive, Trash2, Lock } from 'lucide-react';
 import { Section, FieldRow, Segmented, Row } from './SettingsKit';
@@ -21,7 +22,7 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
   const closingN = Math.round(Number(sheet?.closing));
   const closingHint = sheet?.closing ? (closingN >= 1 && closingN <= 31 ? `Cycle ends on the ${ordinal(closingN)}` : 'Use a day from 1 to 31') : 'Empty = calendar month';
 
-  return (
+  const modal = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -42,7 +43,7 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
               e.preventDefault();
               onSave();
             }}
-            className="tt-modal-sheet set-sheet relative w-full max-w-[440px] rounded-t-[26px] max-h-[90%] overflow-y-auto no-scrollbar"
+            className="tt-modal-sheet set-sheet relative w-full max-w-[440px] rounded-t-[26px] max-h-[90%] overflow-y-auto overflow-x-hidden no-scrollbar scroll-fade-y scroll-fade-compact"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
@@ -213,4 +214,6 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
       )}
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

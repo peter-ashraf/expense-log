@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { SlotNumberFlow as NumberFlow, appToast as toast } from '../lib/motionConfig';
 import {
@@ -2171,6 +2172,10 @@ export default function SettingsView({
       />
 
 
+      {/* Modals portaled to document.body so scroll masks & transitions never clip them */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <>
       {/* Import Preview Modal */}
       <AnimatePresence>
         {importPreview && (
@@ -2441,6 +2446,9 @@ export default function SettingsView({
           </div>
         )}
       </AnimatePresence>
+          </>,
+          document.body
+        )}
     </div>
   );
 }

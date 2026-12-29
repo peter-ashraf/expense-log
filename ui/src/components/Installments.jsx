@@ -177,7 +177,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
               </button>
             </div>
 
-            <div className="tt-modal-body overflow-y-auto px-4 py-3 space-y-3.5" style={{ paddingBottom: 'calc(16px + var(--safe-b, 0px))' }}>
+            <div className="tt-modal-body overflow-y-auto overflow-x-hidden scroll-fade-y scroll-fade-compact px-4 py-3 space-y-3.5" style={{ paddingBottom: 'calc(16px + var(--safe-b, 0px))' }}>
               {status && (
                 <div className="p-3 rounded-2xl border text-[12px]" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--text-primary)' }}>
                   {status.closed

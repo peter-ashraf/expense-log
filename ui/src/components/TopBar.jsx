@@ -347,7 +347,7 @@ export default function TopBar({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              className={`absolute left-0 top-full mt-2 w-64 max-h-[60vh] overflow-y-auto no-scrollbar rounded-2xl border p-1.5 shadow-2xl z-[250] ${isRedesign ? 'tt-month-menu' : ''}`}
+              className={`absolute left-0 top-full mt-2 w-64 max-h-[60vh] overflow-y-auto overflow-x-hidden no-scrollbar scroll-fade-y scroll-fade-compact rounded-2xl border p-1.5 shadow-2xl z-[250] ${isRedesign ? 'tt-month-menu' : ''}`}
               style={{
                 transformOrigin: '24px 0',
                 backgroundColor: 'var(--bg-elevated)',

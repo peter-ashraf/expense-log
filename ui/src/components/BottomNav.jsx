@@ -73,8 +73,8 @@ export default function BottomNav({
         data-bottom-nav="true"
         animate={{ y: hidden ? 110 : 0, opacity: hidden ? 0 : 1 }}
         transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-        className="absolute bottom-0 inset-x-0 px-3 pt-2 pointer-events-none z-20"
-        style={{ paddingBottom: 'max(14px, var(--safe-b, env(safe-area-inset-bottom)))' }}
+        className="absolute bottom-0 inset-x-0 px-3 pt-2 pointer-events-none z-20 bg-transparent"
+        style={{ paddingBottom: 'max(16px, calc(var(--safe-b, env(safe-area-inset-bottom, 0px)) + 8px))' }}
       >
         <div
           className={`flex items-center gap-2.5 ${hidden ? 'pointer-events-none' : 'pointer-events-auto'}`}
@@ -167,8 +167,8 @@ export default function BottomNav({
       data-bottom-nav="true"
       animate={{ y: hidden ? 110 : 0, opacity: hidden ? 0 : 1 }}
       transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-      className="absolute bottom-0 inset-x-0 px-3 pt-2 pointer-events-none z-20"
-      style={{ paddingBottom: 'max(12px, var(--safe-b, env(safe-area-inset-bottom)))' }}
+      className="absolute bottom-0 inset-x-0 px-3 pt-2 pointer-events-none z-20 bg-transparent"
+      style={{ paddingBottom: 'max(16px, calc(var(--safe-b, env(safe-area-inset-bottom, 0px)) + 8px))' }}
     >
       <SlidingHighlight
         activeKey={activeTab}

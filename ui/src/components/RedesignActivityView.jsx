@@ -662,7 +662,7 @@ export default function RedesignActivityView({
   );
 
   return (
-    <div className={`tt-screen-inner px-4 pt-2 space-y-3 ${selectMode ? 'pb-48' : 'pb-32'}`}>
+    <div className={`tt-screen-inner px-4 pt-2 space-y-3 ${selectMode ? 'pb-48 has-floating-bar' : 'pb-32'}`}>
       {concept === 'slate'
         ? renderSlate()
         : concept === 'atelier'
@@ -683,7 +683,7 @@ export default function RedesignActivityView({
                 transition={{ duration: 0.18 }}
                 className="absolute inset-x-3 max-w-[520px] mx-auto z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
                 style={{
-                  bottom: 'calc(5.6rem + max(0px, var(--safe-b, env(safe-area-inset-bottom)) - 12px))',
+                  bottom: 'calc(5.8rem + var(--safe-b, env(safe-area-inset-bottom, 0px)))',
                   backgroundColor: 'var(--tt-surface)',
                   borderColor: 'var(--tt-border-strong)',
                 }}

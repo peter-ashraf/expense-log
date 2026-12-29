@@ -528,11 +528,14 @@ html[data-style="atelier"] .tt-header-greeting {
   font-size: 0.72rem;
   font-weight: 500;
   color: var(--tt-text-3);
-  line-height: 1.25;
+  line-height: 1.3;
   margin-top: 2px;
-  white-space: nowrap;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: pretty;
 }
 
 .tt-header-right {
@@ -559,6 +562,13 @@ html[data-style="atelier"] .tt-header-greeting {
   .tt-header-center {
     max-width: 460px;
     text-align: center;
+  }
+
+  .tt-header-quote {
+    display: block;
+    white-space: nowrap;
+    -webkit-line-clamp: unset;
+    text-overflow: ellipsis;
   }
 
   .tt-header-right {
@@ -754,7 +764,8 @@ html[data-style="slate"] .tt-month-pill {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 6px 12px max(12px, env(safe-area-inset-bottom, 0px));
+  background: transparent;
+  padding: 6px 12px max(16px, calc(var(--safe-b, env(safe-area-inset-bottom, 0px)) + 8px));
   pointer-events: none;
   z-index: 30;
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
@@ -1768,10 +1779,7 @@ html[data-redesign="on"][data-style="daybreak"][data-theme="dark"] .tt-modal-she
   color: #0B1220 !important;
 }
 
-/* Clear bottom nav scroll padding inside redesign */
-html[data-redesign="on"] [data-screen-tab] > div {
-  padding-bottom: calc(108px + var(--safe-b, 0px));
-}
+/* Bottom nav scroll padding is handled universally in styles.css (including .has-floating-bar) */
 
 /* ============================================================================
    STRUCTURAL 4-STYLE VIEW PRIMITIVES (Home, Activity, Insights)

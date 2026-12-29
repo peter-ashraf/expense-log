@@ -180,7 +180,6 @@ export default function RedesignBottomNav({
     <div
       data-bottom-nav="true"
       className={`tt-mob-dock-wrap ${hidden ? 'is-hidden' : ''}`}
-      style={{ paddingBottom: 'max(12px, var(--safe-b, env(safe-area-inset-bottom)))' }}
     >
       <div className="tt-dock-row">
         <nav
