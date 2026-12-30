@@ -142,6 +142,45 @@ export function planStatus(plan, nowKey) {
   return { ok: true, math: m, paid, months: n, remaining, monthly: m.monthly, endKey, nextKey, closed, done: closed || paid >= n, payoff, settleFee };
 }
 
+// Splits a plan's schedule into posted slices (k <= paid) and unposted slices (k > paid when not closed).
+export function postedVsUnpostedSlices(plan, nowKey, closingDay = 0) {
+  const st = planStatus(plan, nowKey);
+  if (!st.ok) {
+    return { ok: false, error: st.error, posted: [], unposted: [], postedPrincipal: 0, unpostedPrincipal: 0, postedTotal: 0, unpostedTotal: 0 };
+  }
+  const posted = [];
+  const unposted = [];
+  for (let k = 1; k <= st.months; k++) {
+    const x = st.math.schedule[k - 1];
+    const statementKey = addMonths(plan.start, k - 1);
+    const slice = {
+      id: `inst-${plan.id}-${k}`,
+      n: k,
+      statementKey,
+      date: billDate(statementKey, closingDay, plan.payDay),
+      amount: x.amount,
+      principal: x.principal,
+      interest: x.interest,
+      balance: x.balance,
+    };
+    if (k <= st.paid) posted.push(slice);
+    else if (!st.closed) unposted.push(slice);
+  }
+  const sum = (list, f) => r2(list.reduce((s, item) => s + f(item), 0));
+  return {
+    ok: true,
+    closed: st.closed,
+    paid: st.paid,
+    months: st.months,
+    posted,
+    unposted,
+    postedPrincipal: sum(posted, (x) => x.principal),
+    unpostedPrincipal: sum(unposted, (x) => x.principal),
+    postedTotal: sum(posted, (x) => x.amount),
+    unpostedTotal: sum(unposted, (x) => x.amount),
+  };
+}
+
 // The entries a plan should have produced by cycle `nowKey` (what the store makes sure exist, by id).
 export function expectedEntries(plan, closingDay, nowKey, today) {
   const st = planStatus(plan, nowKey);

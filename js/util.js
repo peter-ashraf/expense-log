@@ -20,6 +20,28 @@ export const todayStr = () => {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 };
 
+const cairoDateFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function cairoTodayStr(input) {
+  let d;
+  if (input == null || input === '') {
+    d = new Date();
+  } else {
+    d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) d = new Date();
+  }
+  const pts = cairoDateFmt.formatToParts(d);
+  const y = pts.find((p) => p.type === 'year').value;
+  const m = pts.find((p) => p.type === 'month').value;
+  const day = pts.find((p) => p.type === 'day').value;
+  return `${y}-${m}-${day}`;
+}
+
 export const currentKey = () => todayStr().slice(0, 7);
 
 const parts = (s) => s.split('-').map(Number);
