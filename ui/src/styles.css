@@ -62,7 +62,12 @@
   --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --radius-card: 22px;
   --grain-opacity: 0;
+  --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --header-chrome-h: 56px;
+  --preview-bar-h: 0px;
+  --toast-gap: 8px;
+  --toast-top: calc(var(--safe-t) + var(--top-chrome-h, calc(var(--header-chrome-h) + var(--preview-bar-h))) + var(--toast-gap));
 }
 
 /* 1. OBSIDIAN — Copilot Money x iOS Glass */

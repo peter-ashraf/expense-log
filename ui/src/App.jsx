@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   DynamicIslandToaster,
@@ -658,6 +658,28 @@ export default function App() {
   const monthObj = monthsList.find((m) => m.key === activeMonthKey) || { label: activeMonthKey };
 
   const anySheetOpen = sheetOpen || Boolean(instTarget) || paySimState.open || Boolean(billingCtx.lockPrompt);
+  const topChromeRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (!isConnected || !topChromeRef.current) {
+      root.style.setProperty('--top-chrome-h', '0px');
+      return undefined;
+    }
+    const el = topChromeRef.current;
+    const update = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      root.style.setProperty('--top-chrome-h', `${h}px`);
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [isConnected, isRedesign, activeTab, settingsPage, state.readOnlySchema, billingCtx.billingActive, billingCtx.isCashSelected]);
 
   return (
     <div id="desktop-backdrop">
@@ -716,35 +738,37 @@ export default function App() {
               className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
               style={{ backgroundColor: 'var(--bg-app)', transformOrigin: '50% 20%' }}
             >
-              <TopBar
-                activeTab={activeTab}
-                settingsPage={settingsPage}
-                onBackSettings={() => setSettingsPage((p) => (p.startsWith('card:') ? 'wallets' : 'home'))}
-                month={activeMonthKey}
-                setMonth={setMonth}
-                months={monthsList}
-                syncStatus={state.status}
-                pendingCount={state.queue?.length || 0}
-                onSync={() => syncNow()}
-                isViewer={isViewer}
-                currency={currency}
-                privacyBlur={privacyBlur}
-                isRedesign={isRedesign}
-                concept={concept}
-                onSetConcept={(s) => store.saveSettings({ style: s })}
-                themeMode={themeMode}
-                resolvedTheme={resolvedTheme}
-                onSetTheme={(m) => store.saveSettings({ theme: m })}
-                userName={userName}
-                onSetUserName={setUserName}
-                allEntries={allEntriesUi}
-                monthSpent={scoped.spent || 0}
-                effectiveBudget={effectiveBudget}
-                nextSub={nextSub}
-                hideMobileSubbar={activeTab === 'home' && billingCtx.billingActive && !billingCtx.isCashSelected}
-              />
+              <div ref={topChromeRef} className="shrink-0" data-testid="top-chrome">
+                <TopBar
+                  activeTab={activeTab}
+                  settingsPage={settingsPage}
+                  onBackSettings={() => setSettingsPage((p) => (p.startsWith('card:') ? 'wallets' : 'home'))}
+                  month={activeMonthKey}
+                  setMonth={setMonth}
+                  months={monthsList}
+                  syncStatus={state.status}
+                  pendingCount={state.queue?.length || 0}
+                  onSync={() => syncNow()}
+                  isViewer={isViewer}
+                  currency={currency}
+                  privacyBlur={privacyBlur}
+                  isRedesign={isRedesign}
+                  concept={concept}
+                  onSetConcept={(s) => store.saveSettings({ style: s })}
+                  themeMode={themeMode}
+                  resolvedTheme={resolvedTheme}
+                  onSetTheme={(m) => store.saveSettings({ theme: m })}
+                  userName={userName}
+                  onSetUserName={setUserName}
+                  allEntries={allEntriesUi}
+                  monthSpent={scoped.spent || 0}
+                  effectiveBudget={effectiveBudget}
+                  nextSub={nextSub}
+                  hideMobileSubbar={activeTab === 'home' && billingCtx.billingActive && !billingCtx.isCashSelected}
+                />
 
-              <PreviewBanner state={state} isViewer={isViewer} />
+                <PreviewBanner state={state} isViewer={isViewer} />
+              </div>
 
               <div className="relative flex-1 min-h-0 overflow-hidden">
                 <AnimatePresence initial={false} custom={screenCustom}>

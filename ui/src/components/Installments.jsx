@@ -218,7 +218,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
                   {existing ? 'Installment plan' : 'Convert to installments'}
                 </h3>
                 <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                  {formatAmt(principal)} {currency} · {accName}{raw ? ` · ${util.dateLong(raw.date)}` : ''}
+                  <Priv on={privacyBlur}>{`${formatAmt(principal)} ${currency}`}</Priv> · {accName}{raw ? ` · ${util.dateLong(raw.date)}` : ''}
                 </div>
               </div>
               <button type="button" onClick={onClose} aria-label="Close" className="p-2 rounded-full" style={{ backgroundColor: 'var(--bg-pill)' }}>
@@ -231,8 +231,8 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
                 <div className="p-3 rounded-2xl border text-[12px]" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--text-primary)' }}>
                   {status.closed
                     ? `Paid off on ${util.dateLong(existing.closed)} after ${status.paid} of ${status.months}.`
-                    : `${status.paid} of ${status.months} paid · ${formatAmt(status.remaining)} ${currency} principal left`}
-                  {status.closed && status.settleFee > 0 ? ` Settlement fee ${formatAmt(status.settleFee)} ${currency}.` : ''}
+                    : <>{status.paid} of {status.months} paid · <Priv on={privacyBlur}>{`${formatAmt(status.remaining)} ${currency}`}</Priv> principal left</>}
+                  {status.closed && status.settleFee > 0 ? <> Settlement fee <Priv on={privacyBlur}>{`${formatAmt(status.settleFee)} ${currency}`}</Priv>.</> : ''}
                   {settlePreview && (
                     <div className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                       Early settlement preview: <Priv on={privacyBlur}>{billing.formatPiasters(settlePreview.remainingPrincipalPiasters, currency)}</Priv> + <Priv on={privacyBlur}>{billing.formatPiasters(settlePreview.feePiasters, currency)}</Priv> ({settlePreview.feePercent}% fee) = <b><Priv on={privacyBlur}>{billing.formatPiasters(settlePreview.totalSettlementPiasters, currency)}</Priv></b>
@@ -393,13 +393,13 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
               <div className="p-3 rounded-2xl border" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}>
                 {math && math.ok ? (
                   <>
-                    {row('Monthly', `${formatAmt(math.monthly)} ${currency}`, true)}
+                    {row('Monthly', <Priv on={privacyBlur}>{`${formatAmt(math.monthly)} ${currency}`}</Priv>, true)}
                     {row(`${math.months} months`, `${monthLabel(f.start)} – ${monthLabel(endKey)}`)}
-                    {row('Interest', `${formatAmt(math.interest)} ${currency}`)}
-                    {row('Admin fee', `${formatAmt(math.fee)} ${currency}`)}
+                    {row('Interest', <Priv on={privacyBlur}>{`${formatAmt(math.interest)} ${currency}`}</Priv>)}
+                    {row('Admin fee', <Priv on={privacyBlur}>{`${formatAmt(math.fee)} ${currency}`}</Priv>)}
                     <div className="border-t my-1.5" style={{ borderColor: 'var(--border-subtle)' }} />
-                    {row('Cost of the plan', `${formatAmt(math.cost)} ${currency}`, true)}
-                    {row('Total you pay', `${formatAmt(math.totalCost)} ${currency}`)}
+                    {row('Cost of the plan', <Priv on={privacyBlur}>{`${formatAmt(math.cost)} ${currency}`}</Priv>, true)}
+                    {row('Total you pay', <Priv on={privacyBlur}>{`${formatAmt(math.totalCost)} ${currency}`}</Priv>)}
                   </>
                 ) : (
                   <div className="text-[12px]" style={{ color: 'var(--negative)' }}>{math?.error || 'Fill in the plan'}</div>

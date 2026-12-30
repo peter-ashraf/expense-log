@@ -185,22 +185,39 @@ export default function BillingHomeCards({
 
           {/* Paid-so-far progress bar (strictly payments — never refunds or needsReview) */}
           <div className="mt-2.5">
-            <div className="bl-progress" aria-label="Payments applied">
+            <div className="bl-progress" aria-label={privacyBlur ? 'Payments applied (hidden)' : 'Payments applied'}>
               <i
-                style={{
-                  width: `${dueNext.totalDue > 0 ? paidPct : 0}%`,
-                  backgroundColor: dueNext.remaining <= 0 ? 'var(--bl-ok)' : 'var(--bl-accent)',
-                }}
+                style={
+                  privacyBlur
+                    ? {
+                        width: '100%',
+                        backgroundColor: 'var(--bl-border)',
+                        opacity: 0.45,
+                      }
+                    : {
+                        width: `${dueNext.totalDue > 0 ? paidPct : 0}%`,
+                        backgroundColor: dueNext.remaining <= 0 ? 'var(--bl-ok)' : 'var(--bl-accent)',
+                      }
+                }
               />
             </div>
-            <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]" style={{ color: 'var(--bl-text-2)' }}>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10.5px]" style={{ color: 'var(--bl-text-2)' }}>
               <span className="bl-num">
                 Paid <Priv on={privacyBlur} mask="••••">{fmtMoney(dueNext.paid, currency)}</Priv> of{' '}
                 <Priv on={privacyBlur} mask="••••">{fmtMoney(dueNext.totalDue, currency)}</Priv>
               </span>
-              <span className="bl-num font-semibold" style={{ color: 'var(--bl-text)' }}>
-                Min due <Priv on={privacyBlur} mask="••••">{fmtMoney(dueNext.remainingMin, currency)}</Priv>
-              </span>
+              {dueNext.minimumMet ? (
+                <span className="bl-num font-semibold inline-flex items-center gap-1" style={{ color: 'var(--bl-ok)' }} data-testid="due-next-min-met">
+                  <span>Minimum met ✓</span>
+                  <span style={{ color: 'var(--bl-text-3)', fontWeight: 500 }}>
+                    · <Priv on={privacyBlur} mask="••••">{fmtMoney(dueNext.minimumDue, currency)}</Priv>
+                  </span>
+                </span>
+              ) : (
+                <span className="bl-num font-semibold" style={{ color: 'var(--bl-text)' }}>
+                  Min due <Priv on={privacyBlur} mask="••••">{fmtMoney(dueNext.remainingMin, currency)}</Priv>
+                </span>
+              )}
             </div>
           </div>
 
@@ -304,12 +321,14 @@ export default function BillingHomeCards({
             {totalOwed.availableCredit !== null && totalOwed.creditLimit > 0 && (
               <div className="flex items-center justify-between gap-2" data-testid="home-available-credit">
                 <span>Available credit</span>
-                <span className="bl-num font-semibold" style={{ color: totalOwed.availableCredit <= 0 ? 'var(--bl-danger)' : 'var(--bl-text)' }}>
+                <span className="bl-num font-semibold" style={{ color: !privacyBlur && totalOwed.availableCredit <= 0 ? 'var(--bl-danger)' : 'var(--bl-text)' }}>
                   <Priv on={privacyBlur} mask="••••">{fmtMoney(totalOwed.availableCredit, currency)}</Priv>
                   <span style={{ color: 'var(--bl-text-3)' }}>
                     {' / '}
                     <Priv on={privacyBlur} mask="••••">{fmtMoney(totalOwed.creditLimit, currency)}</Priv>
-                    {availLimitPct !== null ? ` (${availLimitPct}%)` : ''}
+                    {availLimitPct !== null ? (
+                      <> (<Priv on={privacyBlur} mask="••%">{`${availLimitPct}%`}</Priv>)</>
+                    ) : ''}
                   </span>
                 </span>
               </div>

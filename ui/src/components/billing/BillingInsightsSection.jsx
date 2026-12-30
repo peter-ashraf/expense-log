@@ -116,7 +116,11 @@ export default function BillingInsightsSection({
                       <div className="w-full h-24 rounded-xl flex items-end p-1" style={{ backgroundColor: 'var(--bl-surface-2)' }}>
                         <div
                           className="w-full rounded-lg transition-all duration-300 group-active:scale-95"
-                          style={{ height: `${pct}%`, backgroundColor: barColor }}
+                          style={
+                            privacyBlur
+                              ? { height: '50%', backgroundColor: 'var(--bl-border-strong)', opacity: 0.45 }
+                              : { height: `${pct}%`, backgroundColor: barColor }
+                          }
                         />
                       </div>
                       <span className="text-[10px] font-bold truncate max-w-full" style={{ color: 'var(--bl-text)' }}>
@@ -186,8 +190,14 @@ export default function BillingInsightsSection({
                   Two-cycle split for {insightsCard?.name || insightsCard?.accountName} (cutoff day {calendarSplit.cutoffDay})
                 </div>
                 <div className="h-2.5 rounded-full overflow-hidden flex" style={{ backgroundColor: 'var(--bl-surface-2)' }}>
-                  <div style={{ width: `${splitBeforePct}%`, backgroundColor: 'var(--bl-accent)' }} />
-                  <div style={{ width: `${100 - splitBeforePct}%`, backgroundColor: 'var(--bl-warn)' }} />
+                  {privacyBlur ? (
+                    <div style={{ width: '100%', backgroundColor: 'var(--bl-border-strong)', opacity: 0.45 }} />
+                  ) : (
+                    <>
+                      <div style={{ width: `${splitBeforePct}%`, backgroundColor: 'var(--bl-accent)' }} />
+                      <div style={{ width: `${100 - splitBeforePct}%`, backgroundColor: 'var(--bl-warn)' }} />
+                    </>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[10.5px]">
                   <div>

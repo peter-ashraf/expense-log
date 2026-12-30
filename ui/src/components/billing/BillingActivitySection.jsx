@@ -323,7 +323,7 @@ export default function BillingActivitySection({
                             inputMode="decimal"
                             value={adjustAmt}
                             onChange={(e) => setAdjustAmt(e.target.value)}
-                            placeholder={String(billing.fromPiasters(pf.amountPiasters))}
+                            placeholder={privacyBlur ? '••••' : String(billing.fromPiasters(pf.amountPiasters))}
                             className="bl-input bl-num flex-1"
                           />
                           <button

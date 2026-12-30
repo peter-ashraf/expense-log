@@ -3219,6 +3219,7 @@ html[data-redesign="on"] {
   --bl-blur: none;
   --bl-shadow: var(--tt-shadow);
   --bl-num-font: var(--tt-font-display);
+  --header-chrome-h: 72px;
 }
 
 html[data-redesign="on"][data-style="atelier"] .bl-card {

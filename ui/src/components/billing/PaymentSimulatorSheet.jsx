@@ -34,16 +34,26 @@ export function PaymentSimulatorBody({
   const summary = card ? byCardId[card.id] || null : null;
 
   const presetValues = useMemo(() => {
-    if (!summary) return { minimumDue: 0, statementInFull: 0, totalOwed: 0 };
+    if (!summary) return { minimumDue: 0, originalMinimumDue: 0, minimumMet: false, statementInFull: 0, totalOwed: 0 };
     const closedUnpaid = (summary.closedStatements || [])
       .map((s) => ({ ...s, unpaid: Math.max(0, s.totalDue - s.paidAmount) }))
       .filter((s) => s.unpaid > 0);
+    const minimumDue = closedUnpaid.reduce((acc, s) => acc + Math.max(0, Math.min(s.unpaid, s.minimumDue - s.paidAmount)), 0);
+    const originalMinimumDue = closedUnpaid.reduce((acc, s) => acc + Math.max(0, s.minimumDue || 0), 0);
     return {
-      minimumDue: closedUnpaid.reduce((acc, s) => acc + Math.max(0, Math.min(s.unpaid, s.minimumDue - s.paidAmount)), 0),
+      minimumDue,
+      originalMinimumDue,
+      minimumMet: closedUnpaid.length > 0 && originalMinimumDue > 0 && minimumDue === 0,
       statementInFull: closedUnpaid.reduce((acc, s) => acc + s.unpaid, 0),
       totalOwed: Math.max(0, summary.totalOwed || 0),
     };
   }, [summary]);
+
+  useEffect(() => {
+    if (preset === 'minimumDue' && presetValues.minimumMet) {
+      setPreset('statementInFull');
+    }
+  }, [preset, presetValues.minimumMet]);
 
   const customPiasters = useMemo(() => billing.toPiasters(customAmt), [customAmt]);
 
@@ -168,23 +178,28 @@ export function PaymentSimulatorBody({
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           {[
-            { id: 'minimumDue', label: 'Minimum due', val: presetValues.minimumDue },
+            { id: 'minimumDue', label: 'Minimum due', val: presetValues.minimumDue, met: presetValues.minimumMet, origVal: presetValues.originalMinimumDue },
             { id: 'statementInFull', label: 'Statement in full', sub: 'no interest', val: presetValues.statementInFull },
             { id: 'totalOwed', label: 'Total owed', val: presetValues.totalOwed },
             { id: 'custom', label: 'Custom', val: null },
           ].map((p) => {
             const active = preset === p.id;
+            const isMet = Boolean(p.met);
             return (
               <button
                 key={p.id}
                 type="button"
                 data-testid={`pay-preset-${p.id}`}
+                data-met={isMet ? 'true' : undefined}
+                disabled={isMet}
+                aria-disabled={isMet || undefined}
                 aria-pressed={active}
                 onClick={() => {
+                  if (isMet) return;
                   setPreset(p.id);
                   if (p.val !== null) onChangeAmount?.(String(billing.fromPiasters(p.val)));
                 }}
-                className="p-2.5 rounded-xl border text-left transition-colors"
+                className={`p-2.5 rounded-xl border text-left transition-colors ${isMet ? 'opacity-75 cursor-not-allowed' : ''}`}
                 style={{
                   backgroundColor: active ? 'var(--bl-accent-soft)' : 'var(--bl-surface-2)',
                   borderColor: active ? 'var(--bl-accent)' : 'var(--bl-border)',
@@ -195,10 +210,21 @@ export function PaymentSimulatorBody({
                   {p.label}
                   {p.sub && <span className="text-[10px] font-medium ml-1" style={{ color: 'var(--bl-ok)' }}>({p.sub})</span>}
                 </div>
-                {p.val !== null && (
-                  <div className="bl-num text-[13px] font-extrabold mt-0.5">
-                    <Priv on={privacyBlur} mask="••••">{fmtMoney(p.val)}</Priv>
-                  </div>
+                {isMet ? (
+                  <>
+                    <div className="text-[12px] font-extrabold mt-0.5" style={{ color: 'var(--bl-ok)' }}>
+                      Minimum met ✓
+                    </div>
+                    <div className="bl-num text-[10.5px] font-medium" style={{ color: 'var(--bl-text-3)' }}>
+                      Orig. <Priv on={privacyBlur} mask="••••">{fmtMoney(p.origVal)}</Priv>
+                    </div>
+                  </>
+                ) : (
+                  p.val !== null && (
+                    <div className="bl-num text-[13px] font-extrabold mt-0.5">
+                      <Priv on={privacyBlur} mask="••••">{fmtMoney(p.val)}</Priv>
+                    </div>
+                  )
                 )}
               </button>
             );
@@ -308,7 +334,7 @@ export function PaymentSimulatorBody({
               {sim.estimatedInterestPiasters > 0 ? (
                 <Priv on={privacyBlur} mask="••••">{fmtMoney(sim.estimatedInterestPiasters)}</Priv>
               ) : (
-                <span className="inline-flex items-center gap-1"><CheckCircle2 size={12} /> {fmtMoney(0)}</span>
+                <span className="inline-flex items-center gap-1"><CheckCircle2 size={12} /> <Priv on={privacyBlur} mask="••••">{fmtMoney(0)}</Priv></span>
               )}
             </span>
           </div>

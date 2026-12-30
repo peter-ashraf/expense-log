@@ -793,15 +793,17 @@ function accountsCard(st) {
 
 function scriptCard(st) {
   const v = st.scriptVersion;
-  const state = v === undefined ? 'Checking at the next sync'
+  const isDemoScript = Boolean((st.cfg && st.cfg.demo) || v >= 1e9);
+  const state = isDemoScript ? 'Demo mode'
+    : v === undefined ? 'Checking at the next sync'
     : st.scriptLoader ? 'Updates automatically'
     : !v ? 'An older version without self-update'
       : su.busy ? 'Updating…'
         : v >= SCRIPT_LATEST ? 'Up to date' : `Version ${v}, version ${SCRIPT_LATEST} available`;
   return `<section class="card">
-      <div class="card-h"><h3>Google Sheet script</h3><span class="badge ${v >= SCRIPT_LATEST ? 'synced' : ''}">${v ? 'v' + v : '?'}</span></div>
+      <div class="card-h"><h3>Google Sheet script</h3><span class="badge ${isDemoScript || v >= SCRIPT_LATEST ? 'synced' : ''}">${isDemoScript ? 'Demo' : v ? 'v' + v : '?'}</span></div>
       <div class="kv"><span>Status</span><b>${esc(state)}</b></div>
-      ${v && v < SCRIPT_LATEST && !su.busy && !st.scriptLoader ? `<button class="btn ghost" data-act="su-now">${icon('cloud', 18)}Update the sheet script now</button>` : ''}
+      ${!isDemoScript && v && v < SCRIPT_LATEST && !su.busy && !st.scriptLoader ? `<button class="btn ghost" data-act="su-now">${icon('cloud', 18)}Update the sheet script now</button>` : ''}
       ${su.error && !st.scriptLoader
         ? (/usersettings|Apps Script API|has not been used|is disabled|not enabled|default Sheet Cloud/i.test(su.error)
             ? '<p class="warn">Google’s default Sheet Cloud project blocks in-place script updates even when the Apps Script API is on. <a href="setup.html#upgrade" target="_blank" rel="noopener"><b>Switch to Loader.gs once</b></a> (same URL and key) so future updates happen automatically.</p>'

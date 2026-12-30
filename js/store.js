@@ -136,6 +136,7 @@ export async function init() {
   S.scriptVersion = typeof sm.scriptVersion === 'number' && Number.isFinite(sm.scriptVersion)
     ? sm.scriptVersion
     : (typeof S.snap.scriptVersion === 'number' && Number.isFinite(S.snap.scriptVersion) ? S.snap.scriptVersion : undefined);
+  if (S.cfg && !S.cfg.demo && S.scriptVersion >= 1e9) S.scriptVersion = undefined;
   S.rolledBackToV1 = Boolean(sm.rolledBackToV1);
   if (vcfg) {
     S.vbilling = (await db.get('vbilling')) || rebuildBillingFromSnapAndQueue(S.snap, []);

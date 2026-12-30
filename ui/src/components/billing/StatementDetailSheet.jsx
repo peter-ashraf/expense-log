@@ -229,11 +229,11 @@ export default function StatementDetailSheet({
                         Bank total due ({currency})
                       </label>
                       <input
-                        type="text"
+                        type={privacyBlur ? 'password' : 'text'}
                         inputMode="decimal"
                         value={bankDue}
                         onChange={(e) => setBankDue(e.target.value)}
-                        placeholder={String(billing.fromPiasters(statement.totalDue))}
+                        placeholder={privacyBlur ? '••••' : String(billing.fromPiasters(statement.totalDue))}
                         className="bl-input bl-num"
                       />
                     </div>

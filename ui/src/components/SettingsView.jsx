@@ -652,6 +652,11 @@ export default function SettingsView({
   const isHome = settingsPage === 'home';
   const trash = state.trash || [];
   const scriptVersion = state.scriptVersion;
+  const scriptLabel = isDemo || Number(scriptVersion) >= 1e9
+    ? 'Demo'
+    : scriptVersion === undefined
+      ? 'Checking at next sync'
+      : `v${scriptVersion}`;
   const hostLabel = isDemo
     ? 'Demo mode (local storage)'
     : isViewer
@@ -941,7 +946,7 @@ export default function SettingsView({
                         icon={Smartphone}
                         color="#64748B"
                         label="About & updates"
-                        sub={`App v${APP_VERSION}${!isDemo && scriptVersion ? ` · Script v${scriptVersion}` : ''}`}
+                        sub={`App v${APP_VERSION}${!isDemo && scriptVersion && Number(scriptVersion) < 1e9 ? ` · Script v${scriptVersion}` : ''}`}
                         badge={scriptOutdated ? 'Update' : null}
                         onClick={() => setSettingsPage('about')}
                       />
@@ -1137,7 +1142,13 @@ export default function SettingsView({
                             )}
                           </div>
                           <div className="mt-1.5 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'rgba(255,255,255,0.22)' }}>
-                            <div className="h-full rounded-full" style={{ width: `${acc.limit > 0 ? pct : 0}%`, backgroundColor: pct >= 100 ? '#FDA4AF' : '#fff' }} />
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: privacyBlur ? '0%' : `${acc.limit > 0 ? pct : 0}%`,
+                                backgroundColor: pct >= 100 ? '#FDA4AF' : '#fff',
+                              }}
+                            />
                           </div>
                           <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
                             {stats.map((s) => (
@@ -1983,7 +1994,7 @@ export default function SettingsView({
           {/* EXPORT & IMPORT */}
           {settingsPage === 'data' && (
             <div className="space-y-6" data-testid="settings-data-page">
-              <PageHeader title="Export & import" subtitle="Full v2 billing backups use JSON. Excel and CSV export monthly transaction rows only." />
+              <PageHeader title="Export & import" subtitle="JSON saves a backup-only v2 snapshot (restore UI coming in a separate update). Excel and CSV export or import monthly transaction rows only." />
 
               <Section title="Schema & billing v2">
                 <Row
@@ -1991,7 +2002,7 @@ export default function SettingsView({
                   color="#2563EB"
                   label="Schema version"
                   value={`v${state.schemaVersion || 1}`}
-                  sub={`Remote: v${state.remoteSchemaVersion || 1} · Script: ${scriptVersion === undefined ? 'Checking at next sync' : `v${scriptVersion}`}`}
+                  sub={`Remote: v${state.remoteSchemaVersion || 1} · Script: ${scriptLabel}`}
                 />
                 {(state.schemaVersion || 1) < 2 && (
                   <Row
@@ -2015,14 +2026,14 @@ export default function SettingsView({
               </Section>
 
               <Section
-                title="Full backup (JSON)"
-                footer="Includes all entries, billing card rules, statements, locks, EPP plans, and recurring fee templates."
+                title="Backup-only export (JSON)"
+                footer="Backup-only export including all entries, billing card rules, statements, locks, EPP plans, and recurring fee templates. In-app JSON restore is coming in a separate update."
               >
                 <Row
                   icon={Download}
                   color="#6366F1"
-                  label="Export full JSON snapshot (.json)"
-                  sub="Complete v2 backup of all billing data"
+                  label="Export JSON backup (.json)"
+                  sub="Backup-only v2 snapshot (restore UI coming in a separate update)"
                   testId="export-json-backup"
                   onClick={async () => {
                     try {
@@ -2039,7 +2050,7 @@ export default function SettingsView({
 
               <Section
                 title="Spreadsheet export (not a full backup)"
-                footer="Excel and CSV export transaction rows only — use JSON snapshot above for a complete v2 billing backup."
+                footer="Excel and CSV export transaction rows only — use Export JSON backup above to save a backup-only v2 snapshot."
               >
                 <Row
                   icon={Download}

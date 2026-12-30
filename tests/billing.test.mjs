@@ -1841,5 +1841,21 @@ await check('14. P2: preview isolation blocks live sync/viewer transports and de
   }
 });
 
+await check('15. P2 polish: demo scriptVersion 1e9 sentinel clears on disconnect and cannot leak into non-demo init', async () => {
+  resetLocal();
+  await store.init();
+  await store.connect({ demo: true });
+  assert.equal(store.getState().scriptVersion, 1e9, 'demoTransport supplies 1e9 sentinel');
+  await store.disconnect();
+  assert.equal(store.getState().scriptVersion, undefined, 'disconnect resets scriptVersion to undefined');
+
+  // Non-demo cfg with stale 1e9 sentinel in el:schemaMeta must fail closed as undefined
+  mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+  mem.set('el:schemaMeta', JSON.stringify({ schemaVersion: 1, remoteSchemaVersion: 1, scriptVersion: 1e9, rolledBackToV1: false }));
+  await store.init();
+  assert.equal(store.getState().scriptVersion, undefined, 'non-demo init rejects >= 1e9 demo sentinel');
+  await store.disconnect();
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
