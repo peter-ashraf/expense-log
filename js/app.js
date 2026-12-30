@@ -2351,13 +2351,14 @@ function openTrash(rerender = false) {
 
 // ---------------------------------------------------------------- events
 // Everything that changes data. A view-only link never runs these (the store refuses them too).
-const WRITE_ACTS = /^(new|quick-.*|edit|save|delete|key|type|cat|sub|seller-.*|loc-(use|clear)|amt-.*|new-.*|date-.*|cal-.*|facc|acc-(add|delete|archive|type)|da-.*|import-.*|do-import|trash|restore|clear-trash|su-now|share-(new|revoke)|disconnect)$/;
+const WRITE_ACTS = /^(new|quick-.*|edit|save|delete|key|type|cat|sub|seller-.*|loc-(use|clear)|amt-.*|new-.*|date-.*|cal-.*|facc|acc-(add|delete|archive|type)|veh-(add|del)|da-.*|import-.*|do-import|trash|restore|clear-trash|share-(new|revoke))$/;
+const VIEWER_ONLY_ACTS = /^(su-now|disconnect)$/;
 
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act;
-  if (store.isReadOnly() && WRITE_ACTS.test(act)) return;
+  if ((store.isReadOnly() && WRITE_ACTS.test(act)) || (store.isViewer() && VIEWER_ONLY_ACTS.test(act))) return;
   switch (act) {
     case 'open-subs': resetSubsUI(); ui.tab = 'settings'; ui.settingsPage = 'subs'; ui.animate = true; haptic(6); $('#view').innerHTML = ''; render(); break;
     case 'tab':
@@ -2785,7 +2786,7 @@ document.addEventListener('click', async (ev) => {
 });
 
 document.addEventListener('change', (e) => {
-  if (store.isReadOnly() && e.target && (e.target.dataset.qsel !== undefined || (e.target.classList && e.target.classList.contains('acc-limit')))) return;
+  if (store.isReadOnly() && e.target && (e.target.dataset.qsel !== undefined || (e.target.classList && e.target.classList.contains('acc-limit')) || e.target.id === 'budgetInput' || e.target.id === 'fuelInput')) return;
   if (e.target && e.target.dataset && e.target.dataset.qsel !== undefined && ui.quick) {
     const r = ui.quick.rows[+e.target.dataset.qsel];
     if (r) { if (e.target.checked) ui.quick.sel.add(r); else ui.quick.sel.delete(r); }

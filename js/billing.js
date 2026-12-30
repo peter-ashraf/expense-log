@@ -9,7 +9,9 @@ export function toPiasters(amount) {
   if (typeof amount === 'number') {
     if (!Number.isFinite(amount) || amount === 0) return 0;
     const neg = amount < 0;
-    const s = Math.abs(amount).toFixed(8);
+    const abs = Math.abs(amount);
+    const rawNum = abs.toString();
+    const s = /e/i.test(rawNum) ? abs.toFixed(8) : rawNum;
     const out = parseUnsignedDecimalToPiasters(s);
     const res = neg ? -out : out;
     return res === 0 ? 0 : res;
@@ -68,6 +70,7 @@ function scalePercentToInt(pct) {
   let dec;
   if (/e/i.test(s)) {
     dec = n.toFixed(10).replace(/0+$/, '').replace(/\.$/, '');
+    if (/e/i.test(dec)) return { num: 0n, den: 100n };
   } else {
     dec = s;
   }
@@ -613,7 +616,7 @@ export function computeCardBilling({
       continue;
     }
 
-    if (rawType === 'payment') {
+    if (rawType === 'payment' && !isNeedsReview) {
       const amt = Math.abs(rawAmt);
       if (amt <= 0) continue;
       if (hasSeed && effDate <= seedDate) {
@@ -1116,9 +1119,9 @@ export function simulatePayment({
   const closedUnpaid = (billing && billing.closedStatements || [])
     .map((s) => ({ ...s, unpaid: Math.max(0, s.totalDue - s.paidAmount) }))
     .filter((s) => s.unpaid > 0);
-  const targetStmt = closedUnpaid[0] || (billing && billing.currentStatement) || null;
+  const targetStmt = closedUnpaid[0] || null;
   const closedTotalUnpaid = closedUnpaid.reduce((s, x) => s + x.unpaid, 0);
-  const targetMinUnpaid = targetStmt ? Math.max(0, targetStmt.minimumDue - targetStmt.paidAmount) : 0;
+  const targetMinUnpaid = closedUnpaid.reduce((sum, s) => sum + Math.max(0, Math.min(s.unpaid, s.minimumDue - s.paidAmount)), 0);
   const totalOwed = billing ? billing.totalOwed : 0;
 
   let amount = 0;
@@ -1151,13 +1154,17 @@ export function simulatePayment({
   const isCreditBalance = debtAfterPayment < 0;
   const isOverpayment = prepaymentToCurrentCycle > 0;
 
-  // Estimated monthly interest if revolving balance remains unpaid after due date.
+  // Estimated monthly interest if revolving balance remains unpaid after due date, plus accrued cash-advance interest.
   const hasCashAdv = Boolean(billing && billing.hasActiveCashAdvance);
-  const estimatedInterestPiasters = (onTimeForAllClosed && !hasCashAdv)
+  const revolvingInterestPiasters = onTimeForAllClosed
     ? 0
     : roundHalfUpPercentPiasters(Math.max(0, stillUnpaidClosed > 0 ? stillUnpaidClosed : debtAfterPayment), cfg.monthlyInterestRate);
+  const cashAdvanceInterestPiasters = hasCashAdv
+    ? Math.max(0, Math.round(Number(billing.estimatedCashAdvanceInterestPiasters) || 0))
+    : 0;
+  const estimatedInterestPiasters = revolvingInterestPiasters + cashAdvanceInterestPiasters;
 
-  const tone = stillUnpaidClosed > 0 && effDate > (targetStmt?.effectivePayByDate || effDate)
+  const tone = stillUnpaidClosed > 0 && targetStmt && effDate > targetStmt.effectivePayByDate
     ? 'warning'
     : 'neutral';
 
@@ -1371,8 +1378,10 @@ export function computeCalendarVsBillingSplit({ card, transactions = [], calenda
     const rawAmt = getTxAmountPiasters(t);
     const signed = rawType === 'refund' ? -Math.abs(rawAmt) : rawAmt;
     calendarTotal += signed;
-    const st = statementFor(d, cfg, metaMap);
-    if (st.key === calendarMonthKey) {
+    const stKey = (t.manualStatementOverride && isValidStatementKey(t.statementKey))
+      ? t.statementKey
+      : statementFor(d, cfg, metaMap).key;
+    if (stKey === calendarMonthKey) {
       beforeCutoff.total += signed;
       beforeCutoff.count++;
     } else {

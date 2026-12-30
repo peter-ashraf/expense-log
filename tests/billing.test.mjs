@@ -1236,6 +1236,190 @@ await check('12. AH2: locked-statement bypasses closed (stale meta, deleteAccoun
   const qLen2 = store.getState().queue.length;
   assert.throws(() => store.deleteInstallment(planSkipId), /locked/i);
   assert.equal(store.getState().queue.length, qLen2);
+  await store.disconnect();
+});
+
+await check('12. AM1: classic UI readOnlySchema allows disconnect/su-now, guards veh-add/del, budgetInput, fuelInput', async () => {
+  await store.disconnect();
+  const appSrc = fs.readFileSync(path.join(rootDir, 'js', 'app.js'), 'utf8');
+  const writeMatch = /const WRITE_ACTS = (\/.*\/);/.exec(appSrc);
+  const viewerMatch = /const VIEWER_ONLY_ACTS = (\/.*\/);/.exec(appSrc);
+  assert.ok(writeMatch && viewerMatch, 'WRITE_ACTS and VIEWER_ONLY_ACTS defined');
+  const writeRe = new RegExp(writeMatch[1].slice(1, -1));
+  const viewerRe = new RegExp(viewerMatch[1].slice(1, -1));
+  assert.equal(writeRe.test('veh-add'), true);
+  assert.equal(writeRe.test('veh-del'), true);
+  assert.equal(writeRe.test('su-now'), false);
+  assert.equal(writeRe.test('disconnect'), false);
+  assert.equal(viewerRe.test('su-now'), true);
+  assert.equal(viewerRe.test('disconnect'), true);
+  assert.match(appSrc, /if \(\(store\.isReadOnly\(\) && WRITE_ACTS\.test\(act\)\) \|\| \(store\.isViewer\(\) && VIEWER_ONLY_ACTS\.test\(act\)\)\) return;/);
+  assert.match(appSrc, /store\.isReadOnly\(\)[\s\S]*?e\.target\.id === 'budgetInput'[\s\S]*?e\.target\.id === 'fuelInput'/);
+
+  // store.selfUpdate() succeeds under readOnlySchema but throws under viewer
+  resetLocal();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, version: 20 }) });
+  try {
+    mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+    mem.set('el:schemaMeta', JSON.stringify({ schemaVersion: 1, remoteSchemaVersion: 99, scriptVersion: 19, rolledBackToV1: false }));
+    await store.init();
+    assert.equal(store.getState().readOnlySchema, true);
+    const upd = await store.selfUpdate();
+    assert.equal(upd.version, 20);
+    assert.equal(store.getState().scriptVersion, 20);
+
+    // Viewer mode blocks selfUpdate
+    mem.set('el:viewer', JSON.stringify({ viewer: true, url: 'https://script.example/exec', token: 'tok' }));
+    await store.init();
+    assert.equal(store.isViewer(), true);
+    await assert.rejects(() => store.selfUpdate(), /View only/i);
+  } finally {
+    globalThis.fetch = realFetch;
+    await store.disconnect();
+  }
+});
+
+await check('12. AM2: Api.gs sanitizes free-text notes formula prefixes & expands maxCols in writeTextRow_/batch', () => {
+  const mk = makeApiGsMock();
+  // Test formula-prefix sanitization on notes without modifying numeric/date/key/JSON columns
+  const res = mk.call('push', {
+    clientSchemaVersion: 2,
+    ops: [
+      { opId: 'p1', id: 'pref-sv', type: 'setPref', key: 'schemaVersion', value: 2 },
+      { opId: 'p2', id: 'pref-bc', type: 'setPref', key: 'billingCards', value: [{ id: 'c1', name: '+Card' }] },
+      { opId: 's1', id: 'c1:2026-12', type: 'saveBillingStatement', data: { cardId: 'c1', key: '2026-12', effectivePayByDate: '2027-01-05', bankTotalDue: 12345, locked: true, notes: '=1+1' } },
+      { opId: 'm1', type: 'saveBillingLedgerMeta', id: 'e1', data: { cardId: 'c1', txType: 'fee', status: 'confirmed', statementKey: '2026-12', transactionDate: '2026-12-08', notes: '+200 adjustment', templateId: 'tpl-1' } },
+    ],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.rejected.length, 0, JSON.stringify(res.rejected));
+  const stSheet = mk.ss.getSheetByName('BillingStatements');
+  const metaSheet = mk.ss.getSheetByName('BillingLedgerMeta');
+  const prefSheet = mk.ss.getSheetByName('Prefs');
+  assert.equal(stSheet.get(2, 8), ' =1+1', 'statement note formula prefix sanitized');
+  assert.equal(stSheet.get(2, 4), '12345', 'bankTotalDue untouched');
+  assert.equal(stSheet.get(2, 2), '2026-12', 'statement key untouched');
+  assert.equal(metaSheet.get(2, 13), ' +200 adjustment', 'meta note formula prefix sanitized');
+  assert.equal(metaSheet.get(2, 6), '2026-12-08', 'transactionDate untouched');
+  assert.match(String(prefSheet.get(3, 2)), /^\[\{/, 'JSON pref untouched');
+
+  // Shrink maxCols to 5 and verify writeTextRow_ and saveBillingLedgerMetaBatch_ expand cleanly
+  stSheet.maxCols = 5;
+  metaSheet.maxCols = 5;
+  const r2 = mk.call('push', {
+    clientSchemaVersion: 2,
+    ops: [
+      { opId: 's2', id: 'c1:2027-01', type: 'saveBillingStatement', data: { cardId: 'c1', key: '2027-01', effectivePayByDate: '2027-02-05', bankTotalDue: 500, locked: false, notes: 'wide' } },
+      { opId: 'm2', type: 'saveBillingLedgerMetaBatch', id: 'b1', items: [{ entryId: 'e-wide', cardId: 'c1', txType: 'purchase', status: 'confirmed', statementKey: '2027-01', transactionDate: '2026-12-10', notes: '@cmd', templateId: 't-w' }] },
+    ],
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.rejected.length, 0, JSON.stringify(r2.rejected));
+  assert.ok(stSheet.getMaxColumns() >= 8, 'BillingStatements expanded to fit 8 cols');
+  assert.ok(metaSheet.getMaxColumns() >= 14, 'BillingLedgerMeta expanded to fit 14 cols');
+  assert.equal(metaSheet.get(3, 13), ' @cmd', 'batch note sanitized');
+  assert.equal(metaSheet.get(3, 14), 't-w', 'batch col 14 written after expand');
+});
+
+await check('12. AM3: simulatePayment sums multi-cycle closed minimums, returns 0 if closed paid, keeps cash-advance interest on totalOwed', () => {
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5, monthlyInterestRate: 3.99 });
+  // Case A: closed statements paid, open cycle has balance -> minDue=0, statementInFull=0
+  const paidClosed = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'oct', txType: 'purchase', transactionDate: '2026-10-05', amountPiasters: 10000 },
+      { id: 'pay', txType: 'payment', transactionDate: '2026-10-20', effectiveDate: '2026-10-20', amountPiasters: 10000 },
+      { id: 'open', txType: 'purchase', transactionDate: '2026-12-12', amountPiasters: 40000 },
+    ],
+    asOfDate: '2026-12-20',
+  });
+  assert.equal(billing.simulatePayment({ card, billing: paidClosed, preset: 'minimumDue', effectiveDate: '2026-12-20' }).paymentAmount, 0);
+  assert.equal(billing.simulatePayment({ card, billing: paidClosed, preset: 'statementInFull', effectiveDate: '2026-12-20' }).paymentAmount, 0);
+
+  // Case B: 2 unpaid closed statements -> sums unpaid minimums across both
+  const multiClosed = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'oct', txType: 'purchase', transactionDate: '2026-10-05', amountPiasters: 100000 }, // min 5000
+      { id: 'nov', txType: 'purchase', transactionDate: '2026-11-05', amountPiasters: 200000 }, // min 10000
+      { id: 'pp', txType: 'payment', transactionDate: '2026-10-25', effectiveDate: '2026-10-25', amountPiasters: 2000 }, // oct paid=2000 -> oct min rem=3000
+    ],
+    asOfDate: '2026-12-20',
+  });
+  const simMin = billing.simulatePayment({ card, billing: multiClosed, preset: 'minimumDue', effectiveDate: '2026-12-20' });
+  assert.equal(simMin.paymentAmount, 13000, 'sums unpaid minimums across both closed statements (3000 + 10000)');
+
+  // Case C: active cash advance paid in full (totalOwed) still displays accrued cash-advance interest
+  const caBill = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'ca1', txType: 'cashAdvance', transactionDate: '2026-12-01', amountPiasters: 100000 },
+    ],
+    asOfDate: '2026-12-21',
+  });
+  assert.equal(caBill.hasActiveCashAdvance, true);
+  assert.ok(caBill.estimatedCashAdvanceInterestPiasters > 0);
+  const simAll = billing.simulatePayment({ card, billing: caBill, preset: 'totalOwed', effectiveDate: '2026-12-21' });
+  assert.equal(simAll.debtAfterPayment, 0);
+  assert.equal(simAll.estimatedInterestPiasters, caBill.estimatedCashAdvanceInterestPiasters);
+});
+
+await check('12. AM4: Stage B stores bankTotalDue=null & needsReview payment counts provisionally as refund', async () => {
+  // Part 1: Stage B stores bankTotalDue: null so later openingBalanceSeed edits keep identities aligned
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    entries: [{ id: 'post-seed', date: '2026-11-15', description: 'Coffee', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' }],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  store.applyStageBSeedSetup({ cardId: 'c1', confirmed: true, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 50000 });
+  assert.equal(store.getState().billing.statements['c1:2026-11'].bankTotalDue, null);
+  const updatedCard = store.getState().billing.cards[0];
+  store.saveBillingCard({ ...updatedCard, openingBalanceSeed: 60000 });
+  const sum = store.getBillingSummary('c1', '2026-11-20');
+  assert.equal(sum.totalOwed, 70000);
+  assert.equal(sum.totalOwed, sum.ledgerIdentityTotal);
+
+  // Part 2: { txType: 'payment', needsReview: true } counts provisionally as refund & lands in needsReviewIds
+  const res = billing.computeCardBilling({
+    card: billing.createCardConfig({ id: 'c2', cutoffDay: 8, dueDay: 5 }),
+    transactions: [
+      { id: 'c-nov', txType: 'purchase', transactionDate: '2026-11-05', amountPiasters: 100000 },
+      { id: 'nr-pay', txType: 'payment', needsReview: true, transactionDate: '2026-12-10', amountPiasters: 50000 },
+    ],
+    asOfDate: '2026-12-20',
+  });
+  const nov = res.statements.find((s) => s.key === '2026-11');
+  const jan = res.statements.find((s) => s.key === '2027-01');
+  assert.equal(nov.paidAmount, 0, 'needsReview payment did NOT increment closed paidAmount');
+  assert.equal(jan.refunds, 50000, 'needsReview payment counted provisionally as refund');
+  assert.ok(res.needsReviewIds.includes('nr-pay'));
+  await store.disconnect();
+});
+
+await check('12. AL1/AL2: toPiasters precision, extreme percent guard, and calendar split manualStatementOverride', () => {
+  // AL1
+  assert.equal(billing.toPiasters(1000000000.005), 100000000001);
+  assert.equal(billing.toPiasters(1e-7), 0);
+  assert.equal(billing.floorToPiaster(10000, '1e25'), 0);
+
+  // AL2
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5 });
+  const split = billing.computeCalendarVsBillingSplit({
+    card,
+    calendarMonthKey: '2026-12',
+    transactions: [
+      { id: 'ov', txType: 'purchase', transactionDate: '2026-12-03', statementKey: '2027-01', manualStatementOverride: true, amountPiasters: 12000 },
+      { id: 'norm', txType: 'purchase', transactionDate: '2026-12-03', amountPiasters: 5000 },
+    ],
+  });
+  assert.equal(split.calendarTotal, 17000);
+  assert.equal(split.beforeCutoff.total, 5000);
+  assert.equal(split.afterCutoff.total, 12000);
+  assert.equal(split.afterCutoff.count, 1);
 });
 
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);

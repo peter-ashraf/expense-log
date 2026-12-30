@@ -1162,6 +1162,7 @@ function readPrefs_() {
 function writeTextRow_(sh, r, row) {
   if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), r - sh.getMaxRows());
   var textRow = row.map(function (v) { return v === null || v === undefined ? '' : String(v); });
+  if (textRow.length > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), textRow.length - sh.getMaxColumns());
   var rng = sh.getRange(r, 1, 1, textRow.length);
   rng.setNumberFormat('@');
   rng.setValues([textRow]);
@@ -1217,6 +1218,11 @@ function fmtSheetMonth_(v, tz) {
 function fmtSheetDay_(v, tz) {
   if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
   return String(v || '').trim();
+}
+
+function sanitizeNoteText_(v) {
+  var s = String(v === null || v === undefined ? '' : v);
+  return /^[=+\-@\t\r]/.test(s) ? ' ' + s : s;
 }
 
 function parseBoolText_(v) {
@@ -1287,7 +1293,7 @@ function saveBillingStatement_(op) {
     d.locked ? 'true' : 'false',
     d.needsReconciliation ? 'true' : 'false',
     String(d.reconciledAt || '').trim(),
-    String(d.notes || '')
+    sanitizeNoteText_(d.notes)
   ];
   var sh = ensureBillingStatementsSheet_();
   var last = sh.getLastRow();
@@ -1385,7 +1391,7 @@ function billingMetaRow_(entryId, d) {
     String(d.linkedTxId || '').trim(),
     d.needsReview ? 'true' : 'false',
     d.manualStatementOverride ? 'true' : 'false',
-    String(d.notes || ''),
+    sanitizeNoteText_(d.notes),
     String(d.templateId || '').trim()
   ];
 }
@@ -1442,6 +1448,7 @@ function saveBillingLedgerMetaBatch_(op) {
     var startRow = Math.max(2, last + 1);
     var endRow = startRow + newRows.length - 1;
     if (endRow > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), endRow - sh.getMaxRows());
+    if (BILLING_META_HEADERS.length > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), BILLING_META_HEADERS.length - sh.getMaxColumns());
     var rng = sh.getRange(startRow, 1, newRows.length, BILLING_META_HEADERS.length);
     rng.setNumberFormat('@');
     rng.setValues(newRows);

@@ -1584,7 +1584,7 @@ export function applyStageBSeedSetup({
   enqueue({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(S.billing.cards, []) });
   saveStatementMeta(cardId, updated.seedStatementKey, {
     effectivePayByDate: updated.seedEffectivePayByDate || updated.seedDueDate || billing.statementPeriod(updated.seedStatementKey, updated).dueDate,
-    bankTotalDue: updated.openingBalanceSeed,
+    bankTotalDue: null,
     locked: true,
     needsReconciliation: false,
     reconciledAt: billing.cairoTodayStr(),
@@ -1615,7 +1615,7 @@ export async function rollbackPreMigrationBackup() {
 
 // ---- the Google Sheet's script updating itself ---------------------------------
 export async function selfUpdate() {
-  guard();
+  if (isViewer()) throw new Error('View only');
   if (!transport) throw new Error('Not connected');
   const r = await transport.call('selfUpdate', { url: S.cfg && S.cfg.url });
   if (r.version) S.scriptVersion = Number(r.version) || S.scriptVersion;
