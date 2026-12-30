@@ -9,6 +9,11 @@ const repoRoot = path.resolve(__dirname, '..');
 
 export default defineConfig({
   base: './',
+  define: {
+    'globalThis.__EL_PREVIEW_ISOLATED__': JSON.stringify(
+      Boolean(process.env.CF_PAGES_BRANCH && process.env.CF_PAGES_BRANCH !== 'main')
+    ),
+  },
   plugins: [react(), tailwindcss()],
   server: {
     fs: {

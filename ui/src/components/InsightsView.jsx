@@ -13,12 +13,28 @@ import { computeAllTime, computeInsights, scopedMonth, topMerchants, util, weekl
 import SlidingHighlight from './SlidingHighlight';
 import RedesignInsightsView from './RedesignInsightsView';
 import { isRedesignStyle } from '../lib/styles';
+import BillingInsightsSection from './billing/BillingInsightsSection';
 
 export default function InsightsView(props) {
-  if (isRedesignStyle(props.concept)) {
-    return <RedesignInsightsView {...props} />;
+  const inner = isRedesignStyle(props.concept)
+    ? <RedesignInsightsView {...props} />
+    : <LegacyInsightsView {...props} />;
+  if (props.billingCtx?.billingActive) {
+    return (
+      <div className="tt-screen-inner px-4 pt-2 pb-28">
+        <BillingInsightsSection
+          billingCtx={props.billingCtx}
+          month={props.month}
+          viewData={props.viewData}
+          currency={props.currency}
+          privacyBlur={props.privacyBlur}
+          isReadOnly={props.isReadOnly}
+          renderCalendarInsights={() => inner}
+        />
+      </div>
+    );
   }
-  return <LegacyInsightsView {...props} />;
+  return inner;
 }
 
 function LegacyInsightsView({

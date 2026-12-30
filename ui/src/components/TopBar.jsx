@@ -41,6 +41,7 @@ export default function TopBar({
   monthSpent = 0,
   effectiveBudget = 0,
   nextSub = null,
+  hideMobileSubbar = false,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [stylePopOpen, setStylePopOpen] = useState(false);
@@ -654,7 +655,7 @@ export default function TopBar({
         </header>
 
         {/* Mobile sub-bar for Month picker or Settings Back button (keeps header clean & compact) */}
-        {(isSettingsSubpage || !isSettings) && (
+        {!hideMobileSubbar && (isSettingsSubpage || !isSettings) && (
           <div className="tt-mobile-subbar">
             {isSettingsSubpage ? (
               <button type="button" onClick={onBackSettings} className="tt-month-pill">

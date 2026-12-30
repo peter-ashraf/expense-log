@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { formatAmt, formatEGP, safeEvalMath } from '../lib/helpers';
 import {
+  billing,
   FUEL_BIG_FILL,
   holdMic,
   installmentCandidates,
@@ -37,6 +38,8 @@ import {
   suggestNote,
   util,
 } from '../lib/bridge';
+import { PaymentSimulatorBody } from './billing/PaymentSimulatorSheet';
+import Priv from './Priv';
 import CategoryIcon from './CategoryIcon';
 import SlidingHighlight from './SlidingHighlight';
 import { magicMovePill, sparkleBurst, popElement } from '../lib/quickAnim';
@@ -98,6 +101,9 @@ export default function EntrySheet({
   installmentsOn = false,
   instThreshold = 5000,
   onConvertInstallments,
+  billingCtx = null,
+  presetBillingType = '',
+  privacyBlur = false,
 }) {
   const dragControls = useDragControls();
   const { speedNum, prefersReducedMotion } = useAnimSpeed();
@@ -107,6 +113,8 @@ export default function EntrySheet({
   const addSelectedBtnRef = useRef(null);
 
   const [mode, setMode] = useState('keypad'); // 'keypad' | 'details' | 'calendar' | 'quick'
+  const [billingType, setBillingType] = useState('purchase'); // 'purchase' | 'payment' | 'refund' | 'fee' | 'cashAdvance'
+  const [billingFeeType, setBillingFeeType] = useState('other');
   const [isEditingLatched, setIsEditingLatched] = useState(false);
   const [latchedEditingTx, setLatchedEditingTx] = useState(null);
 
@@ -167,10 +175,37 @@ export default function EntrySheet({
     setSuggestedReason('');
     const defCat = categories.order[0] || '';
     const defSub = (categories.map[defCat] || [])[0] || '';
-    const defAcc =
-      activeAccount && activeAccount !== 'all' && accounts.some((a) => a.name === activeAccount)
+    const isAllCardsOpen = Boolean(
+      billingCtx?.billingActive &&
+      !editingTx &&
+      !initialQuickText &&
+      (activeAccount === 'all' || billingCtx.selectedCardId === 'all')
+    );
+    const defAcc = isAllCardsOpen
+      ? ''
+      : activeAccount && activeAccount !== 'all' && accounts.some((a) => a.name === activeAccount)
         ? activeAccount
-        : accounts[0]?.name || '';
+        : billingCtx?.selectedCard?.accountName && accounts.some((a) => a.name === billingCtx.selectedCard.accountName)
+          ? billingCtx.selectedCard.accountName
+          : accounts[0]?.name || '';
+    let initCat = defCat;
+    let initSub = defSub;
+    if (!editingTx && !initialQuickText && presetBillingType === 'fee') {
+      for (const c of categories.order || []) {
+        const subs = categories.map[c] || [];
+        const feeHit = subs.find((s) => /fee|bank|interest|charge/i.test(s));
+        if (feeHit) {
+          initCat = c;
+          initSub = feeHit;
+          break;
+        }
+        if (/bill|fee|bank|finance/i.test(c)) {
+          initCat = c;
+          initSub = subs[0] || '';
+          break;
+        }
+      }
+    }
 
     setIsEditingLatched(Boolean(editingTx));
     setLatchedEditingTx(editingTx || null);
@@ -179,6 +214,8 @@ export default function EntrySheet({
     setExpandedCatIdx(null);
     setInlineCatPick('');
     setMissingCatModalOpen(false);
+    setBillingType(editingTx ? (editingTx.txType || (editingTx.type === 'income' ? 'refund' : 'purchase')) : (presetBillingType || 'purchase'));
+    setBillingFeeType(editingTx?.meta?.feeType || 'other');
 
     if (editingTx) {
       setMode('details');
@@ -212,10 +249,10 @@ export default function EntrySheet({
       setQuickText(initialQuickText);
     } else {
       setMode(concept === 'atelier' || concept === 'slate' ? 'details' : 'keypad');
-      setTxType('expense');
+      setTxType(presetBillingType === 'refund' ? 'income' : 'expense');
       setExpr('0');
-      setCategory(defCat);
-      setSubCategory(defSub);
+      setCategory(initCat);
+      setSubCategory(initSub);
       setAccount(defAcc);
       setDate(today);
       setCalMonth(today.slice(0, 7));
@@ -226,7 +263,7 @@ export default function EntrySheet({
       setNoteEdited(false);
       setQuickText('');
     }
-  }, [open, editingTx, initialQuickText]);
+  }, [open, editingTx, initialQuickText, presetBillingType]);
 
   const evaluatedAmount = useMemo(() => safeEvalMath(expr), [expr]);
   const hasOperator = /[+\-×÷*/]/.test(expr.slice(1));
@@ -261,6 +298,13 @@ export default function EntrySheet({
 
   const handleTypeSwitch = (nextType) => {
     setTxType(nextType);
+    if (billingCtx?.billingActive && !isEditingLatched) {
+      if (nextType === 'income') {
+        setBillingType('refund');
+      } else if (nextType === 'expense') {
+        setBillingType((prev) => (prev === 'refund' || prev === 'payment' ? 'purchase' : prev));
+      }
+    }
     if (nextType === 'expense' && !category && catNames.length) {
       setCategory(catNames[0]);
       setSubCategory((categories.map[catNames[0]] || [])[0] || '');
@@ -347,6 +391,17 @@ export default function EntrySheet({
     const targetTx = editingTx || latchedEditingTx;
     const isInc = txType === 'income';
     const finalLoc = locationRaw || (placeText.trim() ? util.fmtLoc({ place: placeText.trim() }) : '');
+    if (billingCtx?.billingActive && !targetTx) {
+      if (!account) {
+        toast.error('Select a card or wallet first');
+        return false;
+      }
+      const pickedAcc = accounts.find((a) => a.name === account);
+      if (['refund', 'fee', 'cashAdvance'].includes(billingType) && pickedAcc?.type === 'cash') {
+        toast.error('Select a credit card for this transaction');
+        return false;
+      }
+    }
     // a card expense bigger than what is left of the card's credit limit: warn, never block (only with a limit set)
     const accNow = accounts.find((a) => a.name === (account || accounts[0]?.name));
     if (!isInc && accNow && accNow.type !== 'cash' && Number(accNow.creditLimit) > 0 && accNow.creditAvail !== null && accNow.creditAvail !== undefined) {
@@ -356,7 +411,24 @@ export default function EntrySheet({
         toast.warning(`Over the credit limit: ${accNow.name} has ${Math.max(0, accNow.creditAvail).toLocaleString('en-US')} ${currency} of credit left`, { duration: 6000 });
       }
     }
-    onSaveTx({
+    const billingOpts = billingCtx?.billingActive && accNow && accNow.type !== 'cash'
+      ? {
+          ...(accNow.billingCardId ? { cardId: accNow.billingCardId } : {}),
+          txType:
+            billingType === 'fee'
+              ? (billingFeeType === 'interest' ? 'interest' : 'fee')
+              : billingType === 'cashAdvance'
+                ? 'cashAdvance'
+                : billingType === 'payment'
+                  ? 'payment'
+                  : isInc
+                    ? 'refund'
+                    : 'purchase',
+          ...(billingType === 'fee' ? { feeType: billingFeeType } : {}),
+          ...(billingType === 'payment' ? { effectiveDate: date } : {}),
+        }
+      : undefined;
+    const saved = onSaveTx({
       convertAfter: Boolean(opts.convertAfter),
       id: targetTx?.id,
       type: isInc ? 'Income' : 'Expense',
@@ -369,8 +441,9 @@ export default function EntrySheet({
       description: note.trim() || seller.trim() || '',
       location: finalLoc || undefined,
       shouldAutoLocate: !targetTx && !finalLoc && locCapture,
+      billingOpts,
     });
-    onClose();
+    if (saved !== false) onClose();
   };
 
   // "Convert to installments": a card Expense from the installment threshold up (new entries), or any card expense being
@@ -812,8 +885,192 @@ export default function EntrySheet({
                 mode === 'calendar' ? 'pb-[max(20px,var(--safe-b,env(safe-area-inset-bottom)))]' : ''
               }`}
             >
+              {billingCtx?.billingActive && !isEditingLatched && mode !== 'quick' && mode !== 'calendar' && (() => {
+                const FEE_LABELS = {
+                  interest: 'Interest',
+                  cashAdvanceFee: 'Cash Advance Fee',
+                  latePayment: 'Late Fee',
+                  overlimit: 'Overlimit',
+                  fxMarkup: 'FX Markup',
+                  stampDuty: 'Stamp Duty',
+                  smsAlert: 'SMS Alert',
+                  annualFee: 'Annual Fee',
+                  installmentFee: 'Installment Fee',
+                  other: 'Other',
+                };
+                const billingTypes = [
+                  { id: 'purchase', label: 'Purchase' },
+                  { id: 'payment', label: 'Payment' },
+                  { id: 'refund', label: 'Refund' },
+                  { id: 'fee', label: 'Fee / Interest' },
+                  { id: 'cashAdvance', label: 'Cash Advance' },
+                ];
+                const handleSelectBillingType = (id) => {
+                  setBillingType(id);
+                  if (id === 'refund') {
+                    setTxType('income');
+                  } else if (id === 'purchase' || id === 'fee' || id === 'cashAdvance') {
+                    setTxType('expense');
+                    if (id === 'fee') {
+                      for (const c of categories.order || []) {
+                        const subs = categories.map[c] || [];
+                        const hit = subs.find((s) => /fee|bank|interest|charge/i.test(s));
+                        if (hit) { setCategory(c); setSubCategory(hit); break; }
+                        if (/bill|fee|bank|finance/i.test(c)) { setCategory(c); setSubCategory(subs[0] || ''); break; }
+                      }
+                    }
+                  }
+                };
+                const pickedAccObj = accounts.find((a) => a.name === account);
+                const cardOnly = ['refund', 'fee', 'cashAdvance'].includes(billingType);
+                const eligibleAccounts = cardOnly ? accounts.filter((a) => a.type !== 'cash') : accounts;
+                const needsCardPick =
+                  billingType !== 'payment' &&
+                  (!account || (cardOnly && pickedAccObj?.type === 'cash'));
+                const showCardPicker =
+                  billingType !== 'payment' &&
+                  (needsCardPick || ((activeAccount === 'all' || billingCtx.selectedCardId === 'all') && eligibleAccounts.length > 0));
+                const activeCard =
+                  billingCtx.cards.find((c) => c.accountName === account || c.name === account) ||
+                  billingCtx.cards[0] ||
+                  null;
+                const caFeeP =
+                  billingType === 'cashAdvance' && evaluatedAmount > 0 && activeCard
+                    ? billing.computeCashAdvanceFee(billing.toPiasters(evaluatedAmount), activeCard)
+                    : 0;
+                const simCardId =
+                  activeCard && account && (activeCard.accountName === account || activeCard.name === account)
+                    ? activeCard.id
+                    : 'all';
+
+                return (
+                  <div className="space-y-2.5 mb-3">
+                    <div
+                      className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+                      data-testid="entry-billing-type-bar"
+                    >
+                      {billingTypes.map((bt) => {
+                        const active = billingType === bt.id;
+                        return (
+                          <button
+                            key={bt.id}
+                            type="button"
+                            data-testid={`entry-btype-${bt.id}`}
+                            onClick={() => handleSelectBillingType(bt.id)}
+                            className="shrink-0 px-2.5 py-1.5 rounded-full text-[11.5px] font-bold border transition-colors active:scale-95"
+                            style={{
+                              backgroundColor: active ? 'var(--bl-accent, var(--accent))' : 'var(--bg-pill)',
+                              borderColor: active ? 'var(--bl-accent, var(--accent))' : 'var(--border-subtle)',
+                              color: active ? 'var(--bl-accent-fg, var(--accent-fg))' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {bt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {billingType === 'payment' && (
+                      <PaymentSimulatorBody
+                        billingCtx={billingCtx}
+                        initialCardId={simCardId}
+                        currency={currency}
+                        privacyBlur={privacyBlur}
+                        embedded
+                        onSuccess={onClose}
+                      />
+                    )}
+
+                    {showCardPicker && (
+                      <div
+                        className="rounded-xl p-2.5 border space-y-1.5"
+                        data-testid="entry-card-picker"
+                        style={{
+                          backgroundColor: needsCardPick ? 'var(--bl-warn-soft, rgba(245,158,11,0.12))' : 'var(--bg-card)',
+                          borderColor: needsCardPick ? 'var(--bl-warn, #D97706)' : 'var(--border-subtle)',
+                        }}
+                      >
+                        <div className="text-[11px] font-bold" style={{ color: needsCardPick ? 'var(--bl-warn, #D97706)' : 'var(--text-secondary)' }}>
+                          {!account ? 'Pick a card first' : cardOnly ? 'Select a credit card for this entry' : 'Card / wallet'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {eligibleAccounts.map((acc) => {
+                            const active = account === acc.name;
+                            return (
+                              <button
+                                key={acc.name}
+                                type="button"
+                                onClick={() => setAccount(acc.name)}
+                                className="px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                                style={{
+                                  backgroundColor: active ? 'var(--bl-accent, var(--accent))' : 'var(--bg-sheet)',
+                                  borderColor: active ? 'var(--bl-accent, var(--accent))' : 'var(--border-strong)',
+                                  color: active ? 'var(--bl-accent-fg, var(--accent-fg))' : 'var(--text-primary)',
+                                }}
+                              >
+                                {acc.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {billingType === 'refund' && (
+                      <div
+                        className="rounded-xl px-3 py-2 text-[11.5px] leading-snug"
+                        style={{ backgroundColor: 'var(--bl-accent-soft, var(--accent-soft))', color: 'var(--bl-text, var(--text-primary))' }}
+                      >
+                        Balance credit (not a payment) — reduces your open cycle balance, never satisfies minimum due.
+                      </div>
+                    )}
+
+                    {billingType === 'fee' && (
+                      <div className="flex flex-wrap gap-1.5" data-testid="entry-fee-type-picker">
+                        {[...billing.FEE_TYPES, 'interest'].map((ft) => {
+                          const active = billingFeeType === ft;
+                          return (
+                            <button
+                              key={ft}
+                              type="button"
+                              onClick={() => setBillingFeeType(ft)}
+                              className="px-2 py-1 rounded-full text-[11px] font-semibold border"
+                              style={{
+                                backgroundColor: active ? 'var(--bl-accent-soft, var(--accent-soft))' : 'var(--bg-card)',
+                                borderColor: active ? 'var(--bl-accent, var(--accent))' : 'var(--border-subtle)',
+                                color: active ? 'var(--bl-accent, var(--accent))' : 'var(--text-secondary)',
+                              }}
+                            >
+                              {FEE_LABELS[ft] || ft}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {billingType === 'cashAdvance' && (
+                      <div
+                        className="rounded-xl px-3 py-2 text-[11.5px] leading-snug space-y-0.5"
+                        style={{ backgroundColor: 'var(--bl-warn-soft, rgba(245,158,11,0.12))', color: 'var(--bl-text, var(--text-primary))' }}
+                      >
+                        <div className="font-bold flex items-center gap-1" style={{ color: 'var(--bl-warn, #D97706)' }}>
+                          <AlertTriangle size={12} /> Cash advance fee &amp; daily interest
+                        </div>
+                        <div>
+                          Est. fee: <b className="bl-num"><Priv on={privacyBlur}>{billingCtx.fmtMoney(caFeeP)}</Priv></b> ({activeCard?.cashAdvanceFeePercent ?? 4}% / min{' '}
+                          <Priv on={privacyBlur}>{billingCtx.fmtMoney(activeCard?.cashAdvanceFeeMin ?? 4000)}</Priv>)
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)' }}>
+                          {activeCard?.monthlyInterestRate ?? 3.99}%/mo accrues daily from posting date — no grace period.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* MODE 1: KEYPAD */}
-              {mode === 'keypad' && isRedesign && (
+              {mode === 'keypad' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && isRedesign && (
                 <RedesignEntryKeypad
                   concept={concept}
                   txType={txType}
@@ -835,7 +1092,7 @@ export default function EntrySheet({
                   convertChip={convertChip}
                 />
               )}
-              {mode === 'keypad' && !isRedesign && (
+              {mode === 'keypad' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && !isRedesign && (
                 <div className="space-y-3">
                   <SlidingHighlight
                     activeKey={txType}
@@ -967,7 +1224,7 @@ export default function EntrySheet({
               )}
 
               {/* MODE 2: DETAILS */}
-              {mode === 'details' && isRedesign && (
+              {mode === 'details' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && isRedesign && (
                 <RedesignEntryDetails
                   concept={concept}
                   txType={txType}
@@ -1026,7 +1283,7 @@ export default function EntrySheet({
                   convertChip={convertChip}
                 />
               )}
-              {mode === 'details' && !isRedesign && (
+              {mode === 'details' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && !isRedesign && (
                 <form id="entry-details-form" onSubmit={handleSave} className="space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
@@ -1722,7 +1979,7 @@ export default function EntrySheet({
             </div>
 
             {/* Sticky Bottom Bar — 4-col grid aligns Quick Add directly under operator column */}
-            {mode !== 'calendar' && (() => {
+            {mode !== 'calendar' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment' && mode !== 'quick') && (() => {
               const isFromQuick = editingQuickIdx !== null;
               const currentReady =
                 evaluatedAmount > 0 && (txType === 'income' || Boolean(category && subCategory));

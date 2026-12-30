@@ -39,6 +39,10 @@ import HeroFlipModal from './components/HeroFlipModal';
 import { InstallmentSheet } from './components/Installments';
 import { isRedesignStyle, normalizeStyle } from './lib/styles';
 import { initGlobalScrollFades, refreshAllScrollFades } from './lib/scrollFade';
+import { useBilling } from './hooks/useBilling';
+import PreviewBanner from './components/billing/PreviewBanner';
+import PaymentSimulatorSheet from './components/billing/PaymentSimulatorSheet';
+import LockedStatementModal from './components/billing/LockedStatementModal';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
 
@@ -91,7 +95,7 @@ function getCachedPrefs() {
 }
 
 export default function App() {
-  const { state, view, settings, isConnected, isDemo, isViewer, isHydrated, currency } = useExpenseStore();
+  const { state, view, settings, isConnected, isDemo, isViewer, isReadOnly, isHydrated, currency } = useExpenseStore();
 
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const [userName, setUserNameState] = useState(() => {
@@ -123,6 +127,8 @@ export default function App() {
 
   // Sheets & Modals
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [entryPresetType, setEntryPresetType] = useState('');
+  const [paySimState, setPaySimState] = useState({ open: false, cardId: null });
   const [editingTx, setEditingTx] = useState(null);
   const [instTarget, setInstTarget] = useState(null);   // { tx } to convert, or { plan } to manage
   const [initialQuickText, setInitialQuickText] = useState('');
@@ -332,6 +338,21 @@ export default function App() {
     return out.sort((a, b) => b.date.localeCompare(a.date));
   }, [view]);
 
+  const setAccountPersisted = (next) => {
+    setAccount(next);
+    try { localStorage.setItem('el_acc', next); } catch { /* ignore */ }
+  };
+
+  const billingCtx = useBilling({
+    state,
+    view,
+    account,
+    setAccount: setAccountPersisted,
+    allEntries: allEntriesUi,
+    month: activeMonthKey,
+    currency,
+  });
+
   const scoped = useMemo(
     () => scopedMonth(view, activeMonthKey, account),
     [view, activeMonthKey, account]
@@ -387,7 +408,7 @@ export default function App() {
     setActiveTab('activity');
   };
 
-  // Real Mutations via store
+  // Real Mutations via store (guarded for locked statements with explicit re-open modal)
   const handleSaveTx = (payload) => {
     const data = {
       date: payload.date,
@@ -400,11 +421,20 @@ export default function App() {
       seller: payload.seller,
       location: payload.location,
     };
+    const billingOpts = payload.billingOpts || {};
     if (payload.id) {
-      store.updateEntry(payload.id, data);
-      toast.success(`Updated "${payload.description || payload.sub}"`);
+      const res = billingCtx.runWithLockGuard(() => {
+        store.updateEntry(payload.id, data, billingOpts);
+      }, `update "${payload.description || payload.sub}"`);
+      if (res.ok) {
+        toast.success(`Updated "${payload.description || payload.sub}"`);
+        setMonth(util.monthKeyOf(payload.date));
+      }
+      return res.ok;
     } else {
-      const newId = store.addEntry(data);
+      const res = billingCtx.runWithLockGuard(() => store.addEntry(data, billingOpts), `add "${payload.description || payload.sub}"`);
+      if (!res.ok) return false;
+      const newId = res.result;
       if (payload.convertAfter) {
         // saved from "Convert to installments" on the new-entry sheet: open the convert sheet for it right away. The
         // entry is only in the queue until the next sync, and view() already merges the queue, so it is found offline.
@@ -420,50 +450,60 @@ export default function App() {
           for (const k of v.months) {
             const hit = v.by[k].entries.find((x) => x.id === newId);
             if (hit && !hit.location) {
-              store.updateEntry(newId, { ...hit, location: loc });
+              try { store.updateEntry(newId, { ...hit, location: loc }); } catch { /* ignore locked auto-locate */ }
               break;
             }
           }
         });
       }
       if (!payload.convertAfter) toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
+      setMonth(util.monthKeyOf(payload.date));
+      return true;
     }
-    setMonth(util.monthKeyOf(payload.date));
   };
 
   const handleAddMultipleTx = (items) => {
-    store.addMany(items);
+    const res = billingCtx.runWithLockGuard(() => {
+      store.addMany(items);
+    }, `import ${items.length} entries`);
+    if (!res.ok) return;
     if (items.length) setMonth(util.monthKeyOf(items[items.length - 1].date));
     toast.success(`Added ${items.length} ${items.length === 1 ? 'entry' : 'entries'}`);
   };
 
   const handleCopyTx = (tx) => {
     const raw = tx.raw || tx;
-    store.addEntry({
-      date: util.todayStr(),
-      description: raw.description || tx.title,
-      amount: raw.amount,
-      type: raw.type || (tx.type === 'income' ? 'Income' : 'Expense'),
-      category: raw.category,
-      sub: raw.sub || tx.subCategory,
-      account: raw.account,
-      seller: raw.seller,
-      location: raw.location,
-    });
-    toast.success(`Copied "${tx.title}" to today`);
+    const res = billingCtx.runWithLockGuard(() => {
+      store.addEntry({
+        date: util.todayStr(),
+        description: raw.description || tx.title,
+        amount: raw.amount,
+        type: raw.type || (tx.type === 'income' ? 'Income' : 'Expense'),
+        category: raw.category,
+        sub: raw.sub || tx.subCategory,
+        account: raw.account,
+        seller: raw.seller,
+        location: raw.location,
+      });
+    }, `copy "${tx.title}"`);
+    if (res.ok) toast.success(`Copied "${tx.title}" to today`);
   };
 
   const handleDeleteTx = (tx) => {
-    const trashId = store.deleteEntry(tx.id);
+    const res = billingCtx.runWithLockGuard(() => store.deleteEntry(tx.id), `delete "${tx.title}"`);
+    if (!res.ok) return;
+    const trashId = res.result;
     util.haptic(16);
     toast(`Deleted "${tx.title}"`, {
       action: trashId
         ? {
             label: 'Undo',
             onClick: () => {
-              store.restoreTrash(trashId);
-              util.haptic(10);
-              toast.success(`Restored "${tx.title}"`);
+              const r = billingCtx.runWithLockGuard(() => store.restoreTrash(trashId), `restore "${tx.title}"`);
+              if (r.ok) {
+                util.haptic(10);
+                toast.success(`Restored "${tx.title}"`);
+              }
             },
           }
         : undefined,
@@ -471,61 +511,68 @@ export default function App() {
   };
 
   const handleBulkDelete = (ids) => {
-    const trashIds = ids.map((id) => store.deleteEntry(id)).filter(Boolean);
-    if (!trashIds.length) return;
+    const res = billingCtx.runWithLockGuard(() => ids.map((id) => store.deleteEntry(id)).filter(Boolean), `delete ${ids.length} entries`);
+    if (!res.ok || !res.result.length) return;
+    const trashIds = res.result;
     util.haptic(18);
     toast(`Deleted ${trashIds.length} entries`, {
       action: {
         label: 'Undo',
         onClick: () => {
-          trashIds.forEach((tid) => store.restoreTrash(tid));
-          util.haptic(10);
-          toast.success(`Restored ${trashIds.length} entries`);
+          const r = billingCtx.runWithLockGuard(() => trashIds.forEach((tid) => store.restoreTrash(tid)), 'restore deleted entries');
+          if (r.ok) {
+            util.haptic(10);
+            toast.success(`Restored ${trashIds.length} entries`);
+          }
         },
       },
     });
   };
 
   const handleBulkMoveAccount = (ids, nextAccount) => {
-    for (const id of ids) {
-      const hit = allEntriesUi.find((e) => e.id === id);
-      if (!hit) continue;
-      const r = hit.raw || hit;
-      store.updateEntry(id, {
-        date: r.date,
-        description: r.description,
-        amount: r.amount,
-        type: r.type,
-        category: r.category,
-        sub: r.sub,
-        account: nextAccount,
-        seller: r.seller,
-        location: r.location,
-      });
-    }
-    toast.success(`Moved ${ids.length} entries to ${nextAccount}`);
+    const res = billingCtx.runWithLockGuard(() => {
+      for (const id of ids) {
+        const hit = allEntriesUi.find((e) => e.id === id);
+        if (!hit) continue;
+        const r = hit.raw || hit;
+        store.updateEntry(id, {
+          date: r.date,
+          description: r.description,
+          amount: r.amount,
+          type: r.type,
+          category: r.category,
+          sub: r.sub,
+          account: nextAccount,
+          seller: r.seller,
+          location: r.location,
+        });
+      }
+    }, `move ${ids.length} entries to ${nextAccount}`);
+    if (res.ok) toast.success(`Moved ${ids.length} entries to ${nextAccount}`);
   };
 
   const handleBulkChangeCategory = (ids, nextCat, nextSub) => {
     let count = 0;
-    for (const id of ids) {
-      const hit = allEntriesUi.find((e) => e.id === id);
-      if (!hit || hit.type !== 'expense') continue;
-      const r = hit.raw || hit;
-      store.updateEntry(id, {
-        date: r.date,
-        description: r.description,
-        amount: r.amount,
-        type: 'Expense',
-        category: nextCat,
-        sub: nextSub,
-        account: r.account,
-        seller: r.seller,
-        location: r.location,
-      });
-      count++;
-    }
-    toast.success(`Updated category for ${count} expenses`);
+    const res = billingCtx.runWithLockGuard(() => {
+      for (const id of ids) {
+        const hit = allEntriesUi.find((e) => e.id === id);
+        if (!hit || hit.type !== 'expense') continue;
+        const r = hit.raw || hit;
+        store.updateEntry(id, {
+          date: r.date,
+          description: r.description,
+          amount: r.amount,
+          type: 'Expense',
+          category: nextCat,
+          sub: nextSub,
+          account: r.account,
+          seller: r.seller,
+          location: r.location,
+        });
+        count++;
+      }
+    }, `update category for ${ids.length} entries`);
+    if (res.ok) toast.success(`Updated category for ${count} expenses`);
   };
 
   // Real Subscription Actions
@@ -610,7 +657,7 @@ export default function App() {
 
   const monthObj = monthsList.find((m) => m.key === activeMonthKey) || { label: activeMonthKey };
 
-  const anySheetOpen = sheetOpen || Boolean(instTarget);
+  const anySheetOpen = sheetOpen || Boolean(instTarget) || paySimState.open || Boolean(billingCtx.lockPrompt);
 
   return (
     <div id="desktop-backdrop">
@@ -694,7 +741,10 @@ export default function App() {
                 monthSpent={scoped.spent || 0}
                 effectiveBudget={effectiveBudget}
                 nextSub={nextSub}
+                hideMobileSubbar={activeTab === 'home' && billingCtx.billingActive && !billingCtx.isCashSelected}
               />
+
+              <PreviewBanner state={state} isViewer={isViewer} />
 
               <div className="relative flex-1 min-h-0 overflow-hidden">
                 <AnimatePresence initial={false} custom={screenCustom}>
@@ -713,10 +763,7 @@ export default function App() {
                 <HomeView
                   concept={concept}
                   account={account}
-                  setAccount={(next) => {
-                    setAccount(next);
-                    try { localStorage.setItem('el_acc', next); } catch { /* ignore */ }
-                  }}
+                  setAccount={setAccountPersisted}
                   month={activeMonthKey}
                   months={monthsList}
                   accounts={mappedAccounts}
@@ -740,6 +787,7 @@ export default function App() {
                   onEditTx={(tx) => {
                     setInitialQuickText('');
                     setInitialQuickMsgs([]);
+                    setEntryPresetType('');
                     setEditingTx(tx);
                     setSheetOpen(true);
                   }}
@@ -757,10 +805,13 @@ export default function App() {
                   hasSwipedHint={hasSwipedHint}
                   onFirstSwipe={() => setHasSwipedHint(true)}
                   isViewer={isViewer}
+                  isReadOnly={isReadOnly}
                   viewerInfo={state.snap?.viewer || null}
                   view={view}
                   installmentsOn={installmentsOn}
                   onOpenPlan={openPlan}
+                  billingCtx={billingCtx}
+                  onOpenPaySim={(cid) => setPaySimState({ open: true, cardId: cid || 'all' })}
                 />
               )}
 
@@ -783,6 +834,7 @@ export default function App() {
                   onEditTx={(tx) => {
                     setInitialQuickText('');
                     setInitialQuickMsgs([]);
+                    setEntryPresetType('');
                     setEditingTx(tx);
                     setSheetOpen(true);
                   }}
@@ -794,6 +846,15 @@ export default function App() {
                   hasSwipedHint={hasSwipedHint}
                   onFirstSwipe={() => setHasSwipedHint(true)}
                   isViewer={isViewer}
+                  isReadOnly={isReadOnly}
+                  billingCtx={billingCtx}
+                  onOpenFeeEntry={() => {
+                    setInitialQuickText('');
+                    setInitialQuickMsgs([]);
+                    setEditingTx(null);
+                    setEntryPresetType('fee');
+                    setSheetOpen(true);
+                  }}
                 />
               )}
 
@@ -811,6 +872,8 @@ export default function App() {
                   currency={currency}
                   privacyBlur={privacyBlur}
                   onNavigateActivity={navigateToActivity}
+                  isReadOnly={isReadOnly}
+                  billingCtx={billingCtx}
                 />
               )}
 
@@ -854,6 +917,7 @@ export default function App() {
                   onTogglePrivacy={() => store.saveSettings({ hideBalance: !privacyBlur })}
                   isDemo={isDemo}
                   isViewer={isViewer}
+                  isReadOnly={isReadOnly}
                   onSyncNow={() => syncNow()}
                   onRateSubscription={handleRateSub}
                   onLogSubPaid={handleLogSubPaid}
@@ -862,8 +926,8 @@ export default function App() {
                   onDeleteSubscription={handleDeleteSub}
                   onPatchSubscription={handlePatchSub}
                   onRestoreTrash={(tid) => {
-                    store.restoreTrash(tid);
-                    toast.success('Restored entry');
+                    const r = billingCtx.runWithLockGuard(() => store.restoreTrash(tid), 'restore this deleted entry');
+                    if (r.ok) toast.success('Restored entry');
                   }}
                   onEmptyTrash={() => {
                     store.clearTrash();
@@ -874,6 +938,7 @@ export default function App() {
                   instThreshold={instThreshold}
                   setInstThreshold={(n) => store.saveSettings({ instThreshold: n })}
                   onOpenPlan={openPlan}
+                  billingCtx={billingCtx}
                 />
               )}
                   </motion.div>
@@ -886,26 +951,28 @@ export default function App() {
                 onOpenAdd={() => {
                   setInitialQuickText('');
                   setInitialQuickMsgs([]);
+                  setEntryPresetType('');
                   setEditingTx(null);
                   setSheetOpen(true);
                 }}
                 navStyle={navStyle}
                 concept={concept}
                 hidden={passDeckOpen}
-                isViewer={isViewer}
+                isViewer={isReadOnly}
               />
             </motion.div>
           )}
         </AnimatePresence>
 
         {/* Entry Sheet (Keypad / Details / Calendar / Quick Add) */}
-        {!isViewer && (
+        {!isReadOnly && (
           <EntrySheet
             concept={concept}
             open={sheetOpen}
             onClose={() => {
               setSheetOpen(false);
               setEditingTx(null);
+              setEntryPresetType('');
               setInitialQuickText('');
               setInitialQuickMsgs([]);
             }}
@@ -934,15 +1001,20 @@ export default function App() {
               setEditingTx(null);
               setInstTarget({ tx });
             }}
+            billingCtx={billingCtx}
+            presetBillingType={entryPresetType}
+            privacyBlur={privacyBlur}
           />
         )}
 
-        {!isViewer && (
+        {!isReadOnly && (
           <InstallmentSheet
             open={Boolean(instTarget)}
             target={instTarget}
             view={view}
             currency={currency}
+            billingCtx={billingCtx}
+            privacyBlur={privacyBlur}
             onClose={() => setInstTarget(null)}
             onOpenWallets={() => {
               setInstTarget(null);
@@ -951,6 +1023,32 @@ export default function App() {
             }}
           />
         )}
+
+        {/* Payment Simulator Bottom Sheet */}
+        {!isReadOnly && billingCtx.billingActive && (
+          <PaymentSimulatorSheet
+            open={paySimState.open}
+            cardId={paySimState.cardId}
+            billingCtx={billingCtx}
+            currency={currency}
+            privacyBlur={privacyBlur}
+            onClose={() => setPaySimState({ open: false, cardId: null })}
+          />
+        )}
+
+        {/* Locked Statement Explicit Re-open Modal */}
+        <LockedStatementModal
+          prompt={billingCtx.lockPrompt}
+          onConfirm={() => {
+            try {
+              const res = billingCtx.confirmReopenAndRetry();
+              if (res.ok) toast.success('Statement re-opened and change saved');
+            } catch (e) {
+              toast.error(e.message || 'Could not re-open statement');
+            }
+          }}
+          onClose={billingCtx.dismissLockPrompt}
+        />
 
         {/* Hero 3D Flip Modal */}
         <HeroFlipModal

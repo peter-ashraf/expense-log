@@ -33,6 +33,7 @@ import SlidingHighlight from './SlidingHighlight';
 import { PlansCard, StatementCard } from './Installments';
 import RedesignHomeView from './RedesignHomeView';
 import { isRedesignStyle } from '../lib/styles';
+import BillingHomeCards from './billing/BillingHomeCards';
 
 function pointsToSmoothPath(pts) {
   if (!pts.length) return '';
@@ -54,6 +55,23 @@ function pointsToSmoothPath(pts) {
 }
 
 export default function HomeView(props) {
+  const { billingCtx } = props;
+  if (billingCtx?.billingActive && !billingCtx?.isCashSelected) {
+    return (
+      <div className="bl-home-screen px-3.5 pt-1.5">
+        <BillingHomeCards
+          billingCtx={billingCtx}
+          accounts={props.accounts}
+          account={props.account}
+          currency={props.currency}
+          privacyBlur={props.privacyBlur}
+          onTogglePrivacy={props.onTogglePrivacy}
+          onOpenPaySim={props.onOpenPaySim}
+          isReadOnly={props.isReadOnly}
+        />
+      </div>
+    );
+  }
   if (isRedesignStyle(props.concept)) {
     return <RedesignHomeView {...props} />;
   }

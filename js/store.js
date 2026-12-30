@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { makeTransport } from './api.js';
+import { makeTransport, PROD_ORIGIN, isPreviewIsolatedEnv, isPreviewTestSheetAllowed } from './api.js';
 import * as vault from './vault.js';
 import { uid, monthKeyOf, round2, todayStr, cairoTodayStr } from './util.js';
 import * as inst from './installments.js';
@@ -7,6 +7,7 @@ import * as billing from './billing.js';
 import { cleanVehicles, resolveVehicles } from './quick.js';
 
 export const APP_SCHEMA_VERSION = 2;
+export { PROD_ORIGIN, isPreviewIsolatedEnv };
 
 const BILLING_OP_TYPES = new Set([
   'saveBillingStatement',
@@ -152,6 +153,9 @@ export async function init() {
 
 // Opens a view-only link. The owner's setup (if any) stays saved and comes back with leaveViewer().
 export async function connectViewer(cfg) {
+  if (isPreviewIsolatedEnv() && !isPreviewTestSheetAllowed(cfg)) {
+    throw new Error('Preview mode — Demo / Isolated data only. Remote viewer links are blocked in preview builds.');
+  }
   S.cfg = { viewer: true, ...cfg };
   S.snap = EMPTY();
   S.vbilling = emptyBilling();
@@ -181,6 +185,9 @@ export async function leaveViewer() {
 }
 
 export async function connect(cfg) {
+  if (isPreviewIsolatedEnv() && !isPreviewTestSheetAllowed(cfg)) {
+    throw new Error('Preview mode — Demo / Isolated data only. Connecting to a live Google Sheet is blocked in preview builds.');
+  }
   S.cfg = cfg;
   S.snap = EMPTY();
   S.queue = [];
@@ -367,7 +374,13 @@ function isStatementLocked(cardId, statementKey) {
 
 function assertStatementUnlocked(cardId, statementKey) {
   if (isStatementLocked(cardId, statementKey)) {
-    throw new Error(`Statement ${statementKey} is locked and cannot be modified.`);
+    const card = S.billing.cards.find((c) => c.id === cardId);
+    const err = new Error(`Statement ${statementKey} is locked and cannot be modified.`);
+    err.code = 'STATEMENT_LOCKED';
+    err.cardId = cardId;
+    err.statementKey = statementKey;
+    err.isSeed = Boolean(card && card.seedStatementKey && statementKey <= card.seedStatementKey);
+    throw err;
   }
 }
 
@@ -1296,6 +1309,71 @@ export function getAllCardsBilling(asOfDate = null) {
   return (b.cards || []).map((c) => getBillingSummary(c.id, asOfDate)).filter(Boolean);
 }
 
+export function billingView(asOfDate = null) {
+  const b = activeBilling();
+  const cards = b.cards || [];
+  const summaries = [];
+  const byCardId = {};
+  const byAccountName = {};
+  let totalOwed = 0;
+  let closedUnpaidTotal = 0;
+  let currentCycleNet = 0;
+  let remainingEppBalance = 0;
+  let availableCreditSum = 0;
+  let hasAvailableCredit = false;
+  let creditLimitSum = 0;
+  let hasActiveCashAdvance = false;
+  let estimatedCashAdvanceInterestPiasters = 0;
+  let needsReviewCount = 0;
+  const reminders = [];
+
+  for (const c of cards) {
+    const sum = getBillingSummary(c.id, asOfDate);
+    if (!sum) continue;
+    summaries.push(sum);
+    byCardId[c.id] = sum;
+    byAccountName[String(c.accountName || c.name || '').toLowerCase()] = sum;
+    totalOwed += sum.totalOwed;
+    closedUnpaidTotal += sum.closedUnpaidTotal;
+    currentCycleNet += sum.currentCycleNet;
+    remainingEppBalance += sum.remainingEppBalance;
+    if (c.creditLimit > 0 && sum.availableCredit !== null) {
+      hasAvailableCredit = true;
+      availableCreditSum += sum.availableCredit;
+      creditLimitSum += c.creditLimit;
+    }
+    if (sum.hasActiveCashAdvance) hasActiveCashAdvance = true;
+    estimatedCashAdvanceInterestPiasters += sum.estimatedCashAdvanceInterestPiasters || 0;
+    needsReviewCount += (sum.needsReviewIds || []).length;
+    reminders.push(...(sum.reminders || []));
+  }
+
+  return {
+    active: (Number(S.schemaVersion) >= 2 || Number(S.remoteSchemaVersion) >= 2) && cards.length > 0,
+    schemaVersion: Number(S.schemaVersion) || 1,
+    remoteSchemaVersion: Number(S.remoteSchemaVersion) || 1,
+    cards,
+    summaries,
+    byCardId,
+    byAccountName,
+    feeTemplates: b.feeTemplates || [],
+    statements: b.statements || {},
+    ledgerMeta: b.ledgerMeta || {},
+    combined: {
+      totalOwed,
+      closedUnpaidTotal,
+      currentCycleNet,
+      remainingEppBalance,
+      availableCredit: hasAvailableCredit ? availableCreditSum : null,
+      creditLimit: hasAvailableCredit ? creditLimitSum : null,
+      hasActiveCashAdvance,
+      estimatedCashAdvanceInterestPiasters,
+      needsReviewCount,
+      reminders,
+    },
+  };
+}
+
 export function saveBillingCard(cardInput) {
   guard();
   const existing = cardInput && cardInput.id
@@ -1376,6 +1454,11 @@ export function reconcileStatement(cardId, key, { bankTotalDue, effectivePayByDa
 }
 
 export function reopenStatement(cardId, key) {
+  guard();
+  const card = S.billing.cards.find((c) => c.id === cardId);
+  if (card && card.seedStatementKey && key <= card.seedStatementKey) {
+    throw new Error('Seed statement cannot be reopened directly; adjust Stage B seed setup in Settings.');
+  }
   return saveStatementMeta(cardId, key, { locked: false, needsReconciliation: true });
 }
 
@@ -1456,14 +1539,38 @@ export async function createPreMigrationBackup() {
   return backup;
 }
 
+export async function hasPreMigrationBackup() {
+  return Boolean(await db.get('preMigrationBackup_v1'));
+}
+
 export async function exportPreMigrationBackup() {
   const bkp = await db.get('preMigrationBackup_v1');
   if (!bkp) return null;
   return JSON.stringify(bkp, null, 2);
 }
 
+export function exportFullJsonSnapshot() {
+  return JSON.stringify({
+    format: 'expense-log-snapshot',
+    exportedAt: new Date().toISOString(),
+    schemaVersion: Number(S.schemaVersion) || 1,
+    remoteSchemaVersion: Number(S.remoteSchemaVersion) || 1,
+    scriptVersion: typeof S.scriptVersion === 'number' && Number.isFinite(S.scriptVersion) ? S.scriptVersion : null,
+    snap: safeClone(S.snap, EMPTY()),
+    queue: safeClone(S.queue, []),
+    billing: safeClone(activeBilling(), emptyBilling()),
+    settings: safeClone(S.settings, {}),
+    trash: safeClone(S.trash, []),
+  }, null, 2);
+}
+
 export async function runStageAMigration() {
   guard();
+  if (isPreviewIsolatedEnv() && !(S.cfg && (S.cfg.demo || S.cfg.previewTestSheet))) {
+    const err = new Error('Preview mode — Demo / Isolated data only. Migration is blocked for non-demo sheets in preview builds.');
+    err.code = 'PREVIEW_BLOCKED';
+    throw err;
+  }
   if (S.cfg && !S.cfg.demo && !S.lastSync) {
     const err = new Error('Sync once before migrating to schema v2.');
     err.code = 'SYNC_REQUIRED';

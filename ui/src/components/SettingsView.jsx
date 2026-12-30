@@ -43,6 +43,7 @@ import {
   FUEL_BIG_FILL,
   getFitInfo,
   hardReload,
+  isPreviewIsolatedEnv,
   lk,
   parseWorkbook,
   readCsvEntries,
@@ -63,6 +64,7 @@ import WalletStack3D from './WalletStack3D';
 import ArcWalletStack from './ArcWalletStack';
 import { SubForm, SubLogo, CancelSheet, fmtDate } from './SubParts';
 import { PlansCard, StatementCard, ordinal } from './Installments';
+import { BillingCardsPage, BillingFeesPage, BillingSeedPage } from './billing/BillingSettingsSheets';
 import StylePicker from './StylePicker';
 import RedesignSelect from './RedesignSelect';
 import { isRedesignStyle } from '../lib/styles';
@@ -106,6 +108,7 @@ export default function SettingsView({
   onTogglePrivacy,
   isDemo = false,
   isViewer = false,
+  isReadOnly = false,
   onSyncNow,
   onRateSubscription,
   onLogSubPaid,
@@ -120,6 +123,7 @@ export default function SettingsView({
   instThreshold = 5000,
   setInstThreshold,
   onOpenPlan,
+  billingCtx = null,
 }) {
   const [vehicleDraft, setVehicleDraft] = useState('');
   const [focusedSubId, setFocusedSubId] = useState(null);
@@ -144,6 +148,7 @@ export default function SettingsView({
   const fileInputRef = useRef(null);
   const [importKind, setImportKind] = useState('xlsx');
   const [importPreview, setImportPreview] = useState(null);
+  const [hasV1Backup, setHasV1Backup] = useState(false);
   const [pinModal, setPinModal] = useState(null); // null | { mode: 'ask'|'set'|'change', resolve }
   const [pinValue, setPinValue] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
@@ -168,6 +173,12 @@ export default function SettingsView({
   useEffect(() => {
     onPassDeckOpenChange?.(subsStyle === 'arc' && Boolean(focusedSubId));
   }, [subsStyle, focusedSubId, onPassDeckOpenChange]);
+
+  useEffect(() => {
+    if (settingsPage === 'data' && typeof store.hasPreMigrationBackup === 'function') {
+      store.hasPreMigrationBackup().then(setHasV1Backup).catch(() => setHasV1Backup(false));
+    }
+  }, [settingsPage, state.schemaVersion]);
 
   useEffect(() => {
     if (settingsPage === 'share' && !isViewer && !viewersList && !shareBusy) {
@@ -237,7 +248,7 @@ export default function SettingsView({
     closeSubForm();
   };
   const patchSub = (sub, patch, msg) => onPatchSubscription?.(sub.id, patch, msg);
-  const subHandlers = isViewer
+  const subHandlers = isReadOnly
     ? {}
     : {
         onSaveSub: (payload) => onSaveSubscription(payload),
@@ -837,6 +848,43 @@ export default function SettingsView({
                           value={subscriptions.length ? String(subscriptions.length) : null}
                           onClick={() => setSettingsPage('subscriptions')}
                         />
+                        {billingCtx?.billingActive || (state.schemaVersion || 1) >= 2 ? (
+                          <>
+                            <Row
+                              icon={CreditCard}
+                              color="#2563EB"
+                              label="Cards & billing cycles"
+                              sub={`${billingCtx?.cards?.length || 0} card${(billingCtx?.cards?.length || 0) === 1 ? '' : 's'} · cutoffs, limits, EPP & pay-by`}
+                              onClick={() => setSettingsPage('billing-cards')}
+                              testId="row-billing-cards"
+                            />
+                            <Row
+                              icon={CalendarDays}
+                              color="#0D9488"
+                              label="Recurring fee templates"
+                              sub={`${billingCtx?.feeTemplates?.length || 0} template${(billingCtx?.feeTemplates?.length || 0) === 1 ? '' : 's'} · display-only predictions`}
+                              onClick={() => setSettingsPage('billing-fees')}
+                              testId="row-billing-fees"
+                            />
+                            <Row
+                              icon={Lock}
+                              color="#D97706"
+                              label="Seed statement (Stage B)"
+                              sub="Concrete opening statement & diff"
+                              onClick={() => setSettingsPage('billing-seed')}
+                              testId="row-billing-seed"
+                            />
+                          </>
+                        ) : (
+                          <Row
+                            icon={CreditCard}
+                            color="#2563EB"
+                            label="Billing cycles (v2)"
+                            sub="Upgrade schema in Export & backups"
+                            onClick={() => setSettingsPage('data')}
+                            testId="row-billing-upgrade"
+                          />
+                        )}
                       </>
                     ),
                   },
@@ -856,7 +904,7 @@ export default function SettingsView({
                   {
                     id: 'data',
                     label: 'Data & sharing',
-                    desc: 'View-only links, Excel/CSV & trash',
+                    desc: 'View-only links, backups, Excel/CSV & trash',
                     icon: FileSpreadsheet,
                     color: '#22A06B',
                     rows: (
@@ -870,7 +918,7 @@ export default function SettingsView({
                             onClick={() => setSettingsPage('share')}
                           />
                         )}
-                        <Row icon={FileSpreadsheet} color="#22A06B" label="Export & import" sub="Excel (.xlsx) and CSV" onClick={() => setSettingsPage('data')} />
+                        <Row icon={FileSpreadsheet} color="#22A06B" label="Export & import" sub={`Schema v${state.schemaVersion || 1} · JSON backup, Excel & CSV`} onClick={() => setSettingsPage('data')} testId="row-data" />
                         <Row
                           icon={Trash2}
                           color="#F43F5E"
@@ -997,8 +1045,8 @@ export default function SettingsView({
             <div className="space-y-4" data-testid="wallets-page">
               <PageHeader
                 title="Wallets & cards"
-                subtitle={isViewer ? null : 'Tap a card for its statement and plans.'}
-                action={!isViewer && <HeaderAction icon={Plus} onClick={openAddSheet}>Add</HeaderAction>}
+                subtitle={isReadOnly ? null : 'Tap a card for its statement and plans.'}
+                action={!isReadOnly && <HeaderAction icon={Plus} onClick={openAddSheet}>Add</HeaderAction>}
               />
 
               {liveAccs.map((acc) => {
@@ -1008,18 +1056,27 @@ export default function SettingsView({
                 const cashNow = isCash ? cashLeft(viewData, acc) : null;
                 const pct = acc.limit > 0 ? Math.min(100, Math.round((spent / acc.limit) * 100)) : 0;
                 const toDetail = !isCash && installmentsOn;
-                const onTile = toDetail ? () => setSettingsPage(`card:${acc.name}`) : !isViewer ? () => openEditSheet(acc) : undefined;
+                const onTile = toDetail ? () => setSettingsPage(`card:${acc.name}`) : !isReadOnly ? () => openEditSheet(acc) : undefined;
+                const uiAcc = accounts.find((a) => a.name === acc.name);
+                const billingCard = !isCash && billingCtx?.billingActive ? billingCtx.cards.find((c) => c.accountName === acc.name || c.name === acc.name) : null;
+                const closesDay = billingCard?.cutoffDay || acc.closingDay;
                 const stats = isCash
                   ? []
-                  : [
-                      { k: 'Budget', v: acc.limit > 0 ? compact(acc.limit) : '—' },
-                      ...(installmentsOn
-                        ? [
-                            { k: 'Credit', v: acc.creditLimit > 0 ? compact(acc.creditLimit) : '—' },
-                            { k: 'Closes', v: acc.closingDay ? ordinal(acc.closingDay) : 'Month end' },
-                          ]
-                        : [{ k: 'This month', v: compact(spent) }]),
-                    ];
+                  : billingCtx?.billingActive && uiAcc?.cardToPay != null
+                    ? [
+                        { k: 'To pay', v: compact(uiAcc.cardToPay) },
+                        { k: 'Credit', v: (billingCard?.creditLimit ?? acc.creditLimit) > 0 ? compact(billingCard?.creditLimit ? billingCard.creditLimit / 100 : acc.creditLimit) : '—' },
+                        { k: 'Closes', v: closesDay ? ordinal(closesDay) : 'Month end' },
+                      ]
+                    : [
+                        { k: 'Budget', v: acc.limit > 0 ? compact(acc.limit) : '—' },
+                        ...(installmentsOn
+                          ? [
+                              { k: 'Credit', v: acc.creditLimit > 0 ? compact(acc.creditLimit) : '—' },
+                              { k: 'Closes', v: acc.closingDay ? ordinal(acc.closingDay) : 'Month end' },
+                            ]
+                          : [{ k: 'This month', v: compact(spent) }]),
+                      ];
                 return (
                   <div
                     key={acc.name}
@@ -1042,7 +1099,7 @@ export default function SettingsView({
                           <div className="text-[20px] font-bold leading-tight mt-0.5 truncate">{acc.name}</div>
                           {!isCash && acc.last4 && <div className="text-[12px] opacity-80 tabular-nums mt-0.5">•••• {acc.last4}</div>}
                         </div>
-                        {!isViewer && (
+                        {!isReadOnly && (
                           <button
                             type="button"
                             onClick={(e) => { e.stopPropagation(); openEditSheet(acc); }}
@@ -1063,7 +1120,7 @@ export default function SettingsView({
                               <Priv on={privacyBlur}>{formatAmt(cashNow)}</Priv> <span className="text-[14px] font-semibold opacity-80">{currency}</span>
                             </div>
                           ) : (
-                            <div className="text-[13px] mt-0.5 opacity-90">Not tracked · {isViewer ? 'no balance set' : 'tap Edit to set the cash you hold'}</div>
+                            <div className="text-[13px] mt-0.5 opacity-90">Not tracked · {isReadOnly ? 'no balance set' : 'tap Edit to set the cash you hold'}</div>
                           )}
                         </div>
                       ) : (
@@ -1104,7 +1161,7 @@ export default function SettingsView({
                 );
               })}
 
-              {!isViewer && liveAccs.filter((a) => a.type !== 'cash').length >= 2 && liveAccs.some((a) => a.type !== 'cash' && !a.last4) && (
+              {!isReadOnly && liveAccs.filter((a) => a.type !== 'cash').length >= 2 && liveAccs.some((a) => a.type !== 'cash' && !a.last4) && (
                 <p className="px-4 text-[12px] leading-snug" style={{ color: 'var(--text-muted)' }} data-testid="last4-hint">
                   With several cards, set each card's last 4 digits (tap Edit) so bank SMS go to the right one.{' '}
                   <a href="https://cc-expenses.pages.dev/shortcuts" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>
@@ -1122,9 +1179,9 @@ export default function SettingsView({
                       color="#94A3B8"
                       label={acc.name}
                       sub={acc.type === 'cash' ? 'Cash · archived' : 'Card · archived'}
-                      onClick={!isViewer ? () => openEditSheet(acc) : undefined}
+                      onClick={!isReadOnly ? () => openEditSheet(acc) : undefined}
                       right={
-                        !isViewer && (
+                        !isReadOnly && (
                           <TextButton
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1142,7 +1199,7 @@ export default function SettingsView({
                 </Section>
               )}
 
-              {!installmentsOn && !isViewer && (
+              {!installmentsOn && !isReadOnly && (
                 <p className="px-4 text-[12px] leading-snug" style={{ color: 'var(--text-muted)' }}>
                   Statement closing days, credit limits and installment plans need the sheet script v13. Update it from About, then sync.
                 </p>
@@ -1160,7 +1217,7 @@ export default function SettingsView({
                     ? `Credit card · ${cardAcc.closingDay ? `statement closes on the ${ordinal(cardAcc.closingDay)}` : 'calendar-month statement'}${cardAcc.archived ? ' · archived' : ''}`
                     : 'This account no longer exists.'
                 }
-                action={cardAcc && !isViewer && <HeaderAction icon={Pencil} onClick={() => openEditSheet(cardAcc)}>Edit</HeaderAction>}
+                action={cardAcc && !isReadOnly && <HeaderAction icon={Pencil} onClick={() => openEditSheet(cardAcc)}>Edit</HeaderAction>}
               />
               {cardAcc && installmentsOn && (
                 <>
@@ -1182,6 +1239,17 @@ export default function SettingsView({
             </div>
           )}
 
+          {/* BILLING V2 SUB-PAGES */}
+          {settingsPage === 'billing-cards' && billingCtx && (
+            <BillingCardsPage billingCtx={billingCtx} currency={currency} isReadOnly={isReadOnly} />
+          )}
+          {settingsPage === 'billing-fees' && billingCtx && (
+            <BillingFeesPage billingCtx={billingCtx} currency={currency} privacyBlur={privacyBlur} isReadOnly={isReadOnly} />
+          )}
+          {settingsPage === 'billing-seed' && billingCtx && (
+            <BillingSeedPage billingCtx={billingCtx} currency={currency} privacyBlur={privacyBlur} isReadOnly={isReadOnly} />
+          )}
+
           {/* BUDGET & RULES */}
           {settingsPage === 'budget' && (
             <div className="space-y-6">
@@ -1194,6 +1262,7 @@ export default function SettingsView({
                   right={
                     <Toggle
                       label="Monthly budget"
+                      disabled={isReadOnly}
                       checked={monthlyBudget > 0}
                       onChange={(on) => {
                         if (on) setMonthlyBudget(lastBudgetRef.current || 20000);
@@ -1216,6 +1285,7 @@ export default function SettingsView({
                         type="number"
                         inputMode="decimal"
                         aria-label="Monthly budget amount"
+                        disabled={isReadOnly}
                         value={monthlyBudget || ''}
                         onChange={(e) => setMonthlyBudget(Math.max(0, Number(e.target.value) || 0))}
                         className="set-input"
@@ -1227,6 +1297,7 @@ export default function SettingsView({
                       max="60000"
                       step="500"
                       aria-label="Monthly budget slider"
+                      disabled={isReadOnly}
                       value={Math.min(60000, monthlyBudget)}
                       onChange={(e) => setMonthlyBudget(Number(e.target.value))}
                       className="set-range"
@@ -1246,6 +1317,7 @@ export default function SettingsView({
                     type="text"
                     maxLength={4}
                     placeholder="EGP"
+                    disabled={isReadOnly}
                     value={state.settings?.currency ?? ''}
                     onChange={(e) => setCurrency(e.target.value)}
                     className="set-input"
@@ -1262,6 +1334,7 @@ export default function SettingsView({
                       key={`thr-${instThreshold}`}
                       type="number"
                       inputMode="decimal"
+                      disabled={isReadOnly}
                       defaultValue={instThreshold}
                       onBlur={(e) => {
                         const n = Math.round(Number(e.target.value) * 100) / 100;
@@ -1292,19 +1365,21 @@ export default function SettingsView({
                       {fuelVehicles.map((v) => (
                         <span key={v} className="inline-flex items-center gap-1.5 h-8 pl-3 pr-1.5 rounded-full text-[13px] font-semibold" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
                           {v}
-                          <button
-                            type="button"
-                            aria-label={`Remove ${v}`}
-                            onClick={() => setFuelVehicles(fuelVehicles.filter((x) => x !== v))}
-                            className="w-5 h-5 rounded-full flex items-center justify-center active:scale-90"
-                          >
-                            <X size={13} />
-                          </button>
+                          {!isReadOnly && (
+                            <button
+                              type="button"
+                              aria-label={`Remove ${v}`}
+                              onClick={() => setFuelVehicles(fuelVehicles.filter((x) => x !== v))}
+                              className="w-5 h-5 rounded-full flex items-center justify-center active:scale-90"
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
                         </span>
                       ))}
                     </div>
                   )}
-                  {!isViewer && (
+                  {!isReadOnly && (
                     <form
                       className="flex items-center gap-2"
                       onSubmit={(e) => {
@@ -1324,7 +1399,7 @@ export default function SettingsView({
                       <TextButton type="submit" disabled={!vehicleDraft.trim()}>Add</TextButton>
                     </form>
                   )}
-                  {!isViewer && vehicleSuggestions.length > 0 && (
+                  {!isReadOnly && vehicleSuggestions.length > 0 && (
                     <div>
                       <div className="text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>Seen often in your fuel entries</div>
                       <div className="flex flex-wrap gap-2" data-testid="vehicle-suggestions">
@@ -1357,6 +1432,7 @@ export default function SettingsView({
                       max="1500"
                       step="25"
                       aria-label="Fuel cutoff"
+                      disabled={isReadOnly}
                       value={fuelCutoff}
                       onChange={(e) => setFuelCutoff(Number(e.target.value))}
                       className="set-range flex-1"
@@ -1367,7 +1443,7 @@ export default function SettingsView({
                   </div>
                 </Block>
                 )}
-                {!isViewer && (
+                {!isReadOnly && (
                   <Row
                     label="Save purchase location"
                     sub="Attach GPS to new manual entries"
@@ -1385,7 +1461,7 @@ export default function SettingsView({
                 title="Subscriptions"
                 subtitle={subsStyle === 'arc' ? 'Tap a pass to inspect · pull the stack to fan' : 'Tap any card to flip it'}
                 action={
-                  !isViewer && (
+                  !isReadOnly && (
                     <HeaderAction icon={showSubForm ? X : Plus} onClick={() => (showSubForm ? closeSubForm() : openNewSubForm())} aria-expanded={showSubForm}>
                       {showSubForm ? 'Close' : 'Add'}
                     </HeaderAction>
@@ -1403,7 +1479,7 @@ export default function SettingsView({
               />
 
               <AnimatePresence>
-                {showSubForm && !isViewer && (
+                {showSubForm && !isReadOnly && (
                   <motion.div
                     key="sub-add-form"
                     initial={{ opacity: 0, height: 0 }}
@@ -1488,7 +1564,7 @@ export default function SettingsView({
                   onEditSub={null}
                   focusedSubId={focusedSubId}
                   setFocusedSubId={setFocusedSubId}
-                  isViewer={isViewer}
+                  isViewer={isReadOnly}
                 />
               ) : (
                 <WalletStack3D
@@ -1504,11 +1580,11 @@ export default function SettingsView({
                   onEditSub={null}
                   focusedSubId={focusedSubId}
                   setFocusedSubId={setFocusedSubId}
-                  isViewer={isViewer}
+                  isViewer={isReadOnly}
                 />
               )}
 
-              {(spottedSubs.length > 0 || spotted.hidden.length > 0) && !isViewer && (
+              {(spottedSubs.length > 0 || spotted.hidden.length > 0) && !isReadOnly && (
                 <Section
                   title="Spotted in your entries"
                   footer={
@@ -1579,7 +1655,7 @@ export default function SettingsView({
                           Ended {fmtDate(s.ends)} · {formatAmt(s.amount)} {currency}{s.yearly ? '/yr' : '/mo'}
                         </div>
                       </div>
-                      {!isViewer && (
+                      {!isReadOnly && (
                         <>
                           <TextButton onClick={() => patchSub(s, { ends: '' }, `${s.name} restored`)}>Restore</TextButton>
                           <TextButton danger onClick={() => onDeleteSubscription?.(s.id)}>Delete</TextButton>
@@ -1818,6 +1894,7 @@ export default function SettingsView({
                       maxLength={40}
                       placeholder="Their name (e.g. Sara)"
                       aria-label="Their name"
+                      disabled={isReadOnly}
                       value={shareName}
                       onChange={(e) => setShareName(e.target.value)}
                       className="w-full bg-transparent text-[16px] outline-none"
@@ -1830,6 +1907,7 @@ export default function SettingsView({
                       maxLength={140}
                       placeholder="Short note (optional)"
                       aria-label="Short note"
+                      disabled={isReadOnly}
                       value={shareNote}
                       onChange={(e) => setShareNote(e.target.value)}
                       className="w-full bg-transparent text-[16px] outline-none"
@@ -1837,7 +1915,7 @@ export default function SettingsView({
                     />
                   </div>
                 </Section>
-                <PrimaryButton type="submit" icon={Plus}>Create view-only link</PrimaryButton>
+                <PrimaryButton type="submit" icon={Plus} disabled={isReadOnly}>Create view-only link</PrimaryButton>
 
                 {shareCreated && (
                   <div className="surface-card p-4 space-y-2.5" style={{ borderColor: 'var(--accent)' }}>
@@ -1879,17 +1957,19 @@ export default function SettingsView({
                             >
                               Copy
                             </TextButton>
-                            <TextButton
-                              danger
-                              onClick={async () => {
-                                if (!confirm(`Revoke ${vw.name}'s link?`)) return;
-                                await store.shareRevoke(vw.token);
-                                setViewersList(null);
-                                toast.success('Link revoked');
-                              }}
-                            >
-                              Revoke
-                            </TextButton>
+                            {!isReadOnly && (
+                              <TextButton
+                                danger
+                                onClick={async () => {
+                                  if (!confirm(`Revoke ${vw.name}'s link?`)) return;
+                                  await store.shareRevoke(vw.token);
+                                  setViewersList(null);
+                                  toast.success('Link revoked');
+                                }}
+                              >
+                                Revoke
+                              </TextButton>
+                            )}
                           </span>
                         }
                       />
@@ -1902,17 +1982,82 @@ export default function SettingsView({
 
           {/* EXPORT & IMPORT */}
           {settingsPage === 'data' && (
-            <div className="space-y-6">
-              <PageHeader title="Export & import" subtitle="After an import you see how many entries are new, already there, or skipped before anything is added." />
+            <div className="space-y-6" data-testid="settings-data-page">
+              <PageHeader title="Export & import" subtitle="Full v2 billing backups use JSON. Excel and CSV export monthly transaction rows only." />
 
-              <Section title="Excel workbook">
-                <Row icon={Download} color="#22A06B" label="Export .xlsx" sub="Formatted workbook, one sheet per month" onClick={handleExportXlsx} chevron={false} />
+              <Section title="Schema & billing v2">
+                <Row
+                  icon={Sliders}
+                  color="#2563EB"
+                  label="Schema version"
+                  value={`v${state.schemaVersion || 1}`}
+                  sub={`Remote: v${state.remoteSchemaVersion || 1} · Script: ${scriptVersion === undefined ? 'Checking at next sync' : `v${scriptVersion}`}`}
+                />
+                {(state.schemaVersion || 1) < 2 && (
+                  <Row
+                    icon={CloudUpload}
+                    color="#0EA5E9"
+                    label="Upgrade to Billing v2 (Stage A)"
+                    sub={isPreviewIsolatedEnv() && !isDemo ? 'Blocked in preview mode' : 'Creates BillingCards/Statements/Meta/Fees tabs safely with encrypted v1 backup'}
+                    accent
+                    disabled={isReadOnly || (isPreviewIsolatedEnv() && !isDemo)}
+                    onClick={async () => {
+                      try {
+                        await store.runStageAMigration();
+                        toast.success('Upgraded to Billing v2');
+                      } catch (e) {
+                        toast.error(e.message || 'Migration failed');
+                      }
+                    }}
+                    chevron={false}
+                  />
+                )}
+              </Section>
+
+              <Section
+                title="Full backup (JSON)"
+                footer="Includes all entries, billing card rules, statements, locks, EPP plans, and recurring fee templates."
+              >
+                <Row
+                  icon={Download}
+                  color="#6366F1"
+                  label="Export full JSON snapshot (.json)"
+                  sub="Complete v2 backup of all billing data"
+                  testId="export-json-backup"
+                  onClick={async () => {
+                    try {
+                      const json = store.exportFullJsonSnapshot();
+                      const res = await util.saveFile('Expense Log v2 Backup.json', new Blob([json], { type: 'application/json' }));
+                      if (res !== 'cancelled') toast.success('JSON backup ready');
+                    } catch (e) {
+                      toast.error(e.message || 'Could not export JSON backup');
+                    }
+                  }}
+                  chevron={false}
+                />
+              </Section>
+
+              <Section
+                title="Spreadsheet export (not a full backup)"
+                footer="Excel and CSV export transaction rows only — use JSON snapshot above for a complete v2 billing backup."
+              >
+                <Row
+                  icon={Download}
+                  color="#22A06B"
+                  label="Export Excel spreadsheet (.xlsx)"
+                  sub="Monthly ledger rows for Excel — excludes billing cycles, locks & card rules"
+                  testId="export-xlsx-spreadsheet"
+                  onClick={handleExportXlsx}
+                  chevron={false}
+                />
                 <Row
                   icon={Upload}
                   color="#64748B"
                   label="Import .xlsx"
                   sub="From an exported workbook"
+                  disabled={isReadOnly}
                   onClick={() => {
+                    if (isReadOnly) return;
                     setImportKind('xlsx');
                     setTimeout(() => fileInputRef.current?.click(), 10);
                   }}
@@ -1927,13 +2072,60 @@ export default function SettingsView({
                   color="#64748B"
                   label="Import CSV"
                   sub="Date, description, amount, category…"
+                  disabled={isReadOnly}
                   onClick={() => {
+                    if (isReadOnly) return;
                     setImportKind('csv');
                     setTimeout(() => fileInputRef.current?.click(), 10);
                   }}
                   chevron={false}
                 />
               </Section>
+
+              {hasV1Backup && (
+                <Section
+                  title="Pre-migration v1 backup"
+                  footer="Rolling back restores your local v1 snapshot. If your remote sheet is already v2, the app switches to read-only until updated."
+                >
+                  <Row
+                    icon={Download}
+                    color="#0EA5E9"
+                    label="Export pre-migration v1 backup (.json)"
+                    sub="Decrypt and download your pre-v2 snapshot"
+                    onClick={async () => {
+                      try {
+                        const snap = await store.exportPreMigrationBackup();
+                        if (!snap) {
+                          toast.error('No pre-migration v1 backup found');
+                          return;
+                        }
+                        const res = await util.saveFile('Expense Log v1 Pre-Migration Backup.json', new Blob([snap], { type: 'application/json' }));
+                        if (res !== 'cancelled') toast.success('v1 backup exported');
+                      } catch (e) {
+                        toast.error(e.message || 'Could not export backup');
+                      }
+                    }}
+                    chevron={false}
+                  />
+                  <Row
+                    icon={RotateCcw}
+                    color="#F43F5E"
+                    danger
+                    label="Roll back to v1 backup"
+                    sub="Restore local v1 data (read-only if remote sheet is v2)"
+                    onClick={async () => {
+                      if (!confirm('Roll back to your pre-migration v1 backup? If your remote sheet is already v2, the app will enter read-only mode to protect remote data.')) return;
+                      try {
+                        await store.rollbackPreMigrationBackup();
+                        toast.success('Rolled back to v1 backup');
+                      } catch (e) {
+                        toast.error(e.message || 'Rollback failed');
+                      }
+                    }}
+                    chevron={false}
+                  />
+                </Section>
+              )}
 
               {isDemo && (
                 <Section title="Demo">
@@ -1966,7 +2158,7 @@ export default function SettingsView({
                 title="Recently deleted"
                 subtitle="Deleted entries stay here for 60 days."
                 action={
-                  trash.length > 0 && (
+                  !isReadOnly && trash.length > 0 && (
                     <TextButton
                       danger
                       onClick={() => {
@@ -1993,9 +2185,11 @@ export default function SettingsView({
                         label={`${item.data?.description || item.data?.sub || item.data?.category || 'Entry'}`}
                         sub={`${formatAmt(item.data?.amount)} ${currency} · ${item.data?.date || ''}${daysLeft !== null ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : ''}`}
                         right={
-                          <TextButton onClick={() => onRestoreTrash(item.trashId)}>
-                            <span className="inline-flex items-center gap-1"><RotateCcw size={12} /> Restore</span>
-                          </TextButton>
+                          !isReadOnly && (
+                            <TextButton onClick={() => onRestoreTrash(item.trashId)}>
+                              <span className="inline-flex items-center gap-1"><RotateCcw size={12} /> Restore</span>
+                            </TextButton>
+                          )
                         }
                       />
                     );
@@ -2306,10 +2500,17 @@ export default function SettingsView({
                         if (e.account === deleteAccState.name) dropIds.add(e.id);
                       }
                     }
-                    store.deleteAccount(deleteAccState.name, deleteAccState.to, dropIds);
-                    if (settingsPage === `card:${deleteAccState.name}`) setSettingsPage('wallets');
-                    setDeleteAccState(null);
-                    toast.success('Account removed');
+                    const runDelete = () => {
+                      store.deleteAccount(deleteAccState.name, deleteAccState.to, dropIds);
+                      if (settingsPage === `card:${deleteAccState.name}`) setSettingsPage('wallets');
+                      setDeleteAccState(null);
+                      toast.success('Account removed');
+                    };
+                    if (billingCtx?.runWithLockGuard) {
+                      billingCtx.runWithLockGuard(runDelete, 'delete this account');
+                    } else {
+                      runDelete();
+                    }
                   }}
                   className="flex-1 py-2.5 rounded-xl text-[12px] font-bold bg-rose-500 text-white"
                 >

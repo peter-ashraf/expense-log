@@ -16,12 +16,31 @@ import SwipeableTxRow from './SwipeableTxRow';
 import SlidingHighlight from './SlidingHighlight';
 import RedesignActivityView from './RedesignActivityView';
 import { isRedesignStyle } from '../lib/styles';
+import BillingActivitySection from './billing/BillingActivitySection';
 
 export default function ActivityView(props) {
-  if (isRedesignStyle(props.concept)) {
-    return <RedesignActivityView {...props} />;
+  const inner = isRedesignStyle(props.concept)
+    ? <RedesignActivityView {...props} />
+    : <LegacyActivityView {...props} />;
+  if (props.billingCtx?.billingActive) {
+    return (
+      <div className="tt-screen-inner px-4 pt-2 pb-28">
+        <BillingActivitySection
+          billingCtx={props.billingCtx}
+          currency={props.currency}
+          privacyBlur={props.privacyBlur}
+          isViewer={props.isViewer}
+          isReadOnly={props.isReadOnly}
+          onEditTx={props.onEditTx}
+          onDeleteTx={props.onDeleteTx}
+          onInstallmentsTx={props.onInstallmentsTx}
+          onOpenFeeEntry={props.onOpenFeeEntry}
+          renderChronological={() => inner}
+        />
+      </div>
+    );
   }
-  return <LegacyActivityView {...props} />;
+  return inner;
 }
 
 function LegacyActivityView({

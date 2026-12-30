@@ -38,6 +38,8 @@ export function markSmsDone(ids) {
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
+export const isPreviewIsolatedEnv = () => store.isPreviewIsolatedEnv();
+export const PROD_ORIGIN = store.PROD_ORIGIN;
 export { parseInstallmentSms, accountForLast4, inst, billing, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
@@ -228,7 +230,9 @@ const CASH_PALETTE = ['#10B981', '#14B8A6', '#22C55E'];
 
 export function mapAccountUi(a, idx, v, monthKey) {
   const isCash = a.type === 'cash';
-  const credit = isCash ? null : inst.cardCredit(a, v.months.flatMap((k) => v.by[k].entries), v.plans || [], util.todayStr());
+  const bv = !isCash ? store.billingView() : null;
+  const bSum = bv && bv.active ? bv.byAccountName[String(a.name || '').toLowerCase()] : null;
+  const credit = isCash || bSum ? null : inst.cardCredit(a, v.months.flatMap((k) => v.by[k].entries), v.plans || [], util.todayStr());
   const color = isCash ? CASH_PALETTE[idx % CASH_PALETTE.length] : CARD_PALETTE[idx % CARD_PALETTE.length];
   const m = v.by[monthKey];
   let balance = 0;
@@ -245,6 +249,14 @@ export function mapAccountUi(a, idx, v, monthKey) {
       if (e.account === a.name && !e.converted) balance += e.type === 'Income' ? e.amount : -e.amount;
     }
   }
+  const cardBalance = bSum ? billing.fromPiasters(bSum.totalOwed) : credit ? credit.balance : 0;
+  const cardToPay = bSum ? Math.max(0, billing.fromPiasters(bSum.totalOwed)) : credit ? Math.max(0, credit.balance) : 0;
+  const cardDue = bSum ? Math.max(0, billing.fromPiasters(bSum.closedUnpaidTotal)) : credit ? credit.due : 0;
+  const cardOverdue = bSum ? (bSum.reminders || []).some((r) => r.kind === 'paymentOverdue') : credit ? credit.overdue : false;
+  const planHeld = bSum ? billing.fromPiasters(bSum.remainingEppBalance) : credit ? credit.held : 0;
+  const creditAvail = bSum
+    ? (bSum.availableCredit !== null && bSum.availableCredit !== undefined ? billing.fromPiasters(bSum.availableCredit) : null)
+    : credit ? credit.available : null;
   return {
     ...a,
     id: a.name,
@@ -253,13 +265,14 @@ export function mapAccountUi(a, idx, v, monthKey) {
     kineticKey: isCash ? 'cash' : 'card',
     balance: Math.round(balance * 100) / 100,
     // installment principal not billed yet: it holds part of the card's limit
-    planHeld: credit ? credit.held : 0,
-    // credit limit − this statement − the full unpaid principal of running plans (null: no credit limit set)
-    creditAvail: credit ? credit.available : null,
-    cardBalance: credit ? credit.balance : 0,
-    cardToPay: credit ? Math.max(0, credit.balance) : 0,
-    cardDue: credit ? credit.due : 0,
-    cardOverdue: credit ? credit.overdue : false,
+    planHeld,
+    // credit limit − this statement − unposted EPP (clamped in v2 billingView; null: no credit limit set)
+    creditAvail,
+    cardBalance,
+    cardToPay,
+    cardDue,
+    cardOverdue,
+    billingCardId: bSum?.card?.id || null,
   };
 }
 
@@ -610,22 +623,30 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
           !(cur && cur.viewer && cur.token === tok) &&
           (!cur || cur.viewer || confirm('Open this view-only link?\n\nYour own sheet stays saved (nothing uploads while viewing) and comes back when you leave view-only mode in Settings.'))
         ) {
-          try {
-            const vc = vUrl === 'demo' ? { demo: true, token: tok } : { url: vUrl, token: tok };
-            await store.connectViewer(vc);
-            try { localStorage.setItem(VLINK_KEY, viewLinkUrl(vc, tok)); } catch { /* ignore */ }
-            onToast?.('Opened view-only', 'success');
-          } catch (e) {
-            onToast?.(e.message || 'Could not open the link', 'error');
+          if (store.isPreviewIsolatedEnv() && vUrl !== 'demo') {
+            onToast?.('Preview mode — Demo / Isolated data only', 'error');
+          } else {
+            try {
+              const vc = vUrl === 'demo' ? { demo: true, token: tok } : { url: vUrl, token: tok };
+              await store.connectViewer(vc);
+              try { localStorage.setItem(VLINK_KEY, viewLinkUrl(vc, tok)); } catch { /* ignore */ }
+              onToast?.('Opened view-only', 'success');
+            } catch (e) {
+              onToast?.(e.message || 'Could not open the link', 'error');
+            }
           }
         }
         if (url && key && !store.getState().cfg) {
-          onOpenUrlConnect?.({ url, key });
-          try {
-            await store.connect({ url, key });
-            onToast?.('Connected to Google Sheet', 'success');
-          } catch (e) {
-            onToast?.(e.message || 'Could not connect', 'error');
+          if (store.isPreviewIsolatedEnv()) {
+            onToast?.('Preview mode — Demo / Isolated data only. Live Sheet links are blocked.', 'error');
+          } else {
+            onOpenUrlConnect?.({ url, key });
+            try {
+              await store.connect({ url, key });
+              onToast?.('Connected to Google Sheet', 'success');
+            } catch (e) {
+              onToast?.(e.message || 'Could not connect', 'error');
+            }
           }
         }
       }
@@ -635,16 +656,18 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         try { kept = localStorage.getItem(VLINK_KEY) || ''; } catch { /* ignore */ }
         if (kept && parseViewLink(kept)) {
           const cfg = parseViewLink(kept);
-          try {
-            await store.connectViewer(cfg);
-            onToast?.('Opened view-only', 'success');
-          } catch { /* user can reconnect manually */ }
+          if (!store.isPreviewIsolatedEnv() || cfg.demo) {
+            try {
+              await store.connectViewer(cfg);
+              onToast?.('Opened view-only', 'success');
+            } catch { /* user can reconnect manually */ }
+          }
         }
       }
 
       store.sync();
       const isLocalPreview =
-        location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+        location.hostname === '127.0.0.1' || location.hostname === 'localhost' || store.isPreviewIsolatedEnv();
       if ('serviceWorker' in navigator) {
         if (isLocalPreview) {
           navigator.serviceWorker

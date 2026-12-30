@@ -27,6 +27,7 @@ const billing = await import('../js/billing.js');
 const inst = await import('../js/installments.js');
 const util = await import('../js/util.js');
 const store = await import('../js/store.js');
+const api = await import('../js/api.js');
 const { parseMessages, parseInstallmentSms } = await import('../js/quick.js');
 
 let passed = 0;
@@ -1706,6 +1707,136 @@ await check('13. RAL2: offline saveInstallment with blank account binds to prima
     assert.equal(summary.statements.find((s) => s.key === '2026-12').installments, 10000);
     assert.ok(summary.remainingEppBalance > 0);
   } finally {
+    await store.disconnect();
+  }
+});
+
+await check('14. P2: store.billingView() returns unified per-card and combined totals excluding cash', async () => {
+  resetLocal();
+  const card1 = billing.createCardConfig({ id: 'c1', name: 'Platinum Card', accountName: 'Platinum Card', cutoffDay: 8, dueDay: 5, creditLimit: 5000000 });
+  const card2 = billing.createCardConfig({ id: 'c2', name: 'Rewards Visa', accountName: 'Rewards Visa', cutoffDay: 20, dueDay: 15, creditLimit: 3000000 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Platinum Card', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 50000 },
+      { name: 'Rewards Visa', type: 'card', limit: 0, archived: false, closingDay: 20, creditLimit: 30000 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'p1', date: '2026-12-05', description: 'Groceries', amount: 500, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Platinum Card' },
+      { id: 'p2', date: '2026-12-15', description: 'Flight', amount: 1200, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Rewards Visa' },
+      { id: 'c1-cash', date: '2026-12-15', description: 'Coffee cash', amount: 90, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Cash' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card1, card2] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const bv = store.billingView('2026-12-25');
+    assert.equal(bv.active, true);
+    assert.equal(bv.cards.length, 2);
+    assert.equal(bv.summaries.length, 2);
+    const s1 = store.getBillingSummary('c1', '2026-12-25');
+    const s2 = store.getBillingSummary('c2', '2026-12-25');
+    assert.equal(bv.byCardId.c1.totalOwed, s1.totalOwed);
+    assert.equal(bv.byAccountName['rewards visa'].totalOwed, s2.totalOwed);
+    assert.equal(bv.combined.totalOwed, s1.totalOwed + s2.totalOwed, 'combined excludes cash');
+    assert.equal(bv.combined.totalOwed, 170000);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('14. P2: STATEMENT_LOCKED error metadata and reopenStatement() seed boundary protection', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'Platinum Card', accountName: 'Platinum Card', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'Platinum Card', type: 'card', limit: 0, archived: false, closingDay: 8 }],
+    entries: [
+      { id: 'e-nov', date: '2026-11-15', description: 'Dining', amount: 250, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Platinum Card' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    store.reconcileStatement('c1', '2026-12', { bankTotalDue: 25000, lock: true });
+    let caught = null;
+    try {
+      store.addEntry({ date: '2026-11-20', description: 'Blocked add', amount: 50, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Platinum Card' });
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught, 'addEntry into locked cycle threw');
+    assert.equal(caught.code, 'STATEMENT_LOCKED');
+    assert.equal(caught.cardId, 'c1');
+    assert.equal(caught.statementKey, '2026-12');
+    assert.equal(caught.isSeed, false);
+
+    // Unlocking normal locked cycle marks needsReconciliation: true and allows retry.
+    store.reopenStatement('c1', '2026-12');
+    assert.equal(store.getState().billing.statements['c1:2026-12'].locked, false);
+    assert.equal(store.getState().billing.statements['c1:2026-12'].needsReconciliation, true);
+    const addedId = store.addEntry({ date: '2026-11-20', description: 'Allowed after reopen', amount: 50, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Platinum Card' });
+    assert.ok(addedId);
+
+    // Stage B seed boundary cannot be reopened via reopenStatement().
+    store.applyStageBSeedSetup({ cardId: 'c1', confirmed: true, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 40000 });
+    assert.throws(() => store.reopenStatement('c1', '2026-11'), /seed/i);
+    assert.throws(() => store.reopenStatement('c1', '2026-10'), /seed/i);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('14. P2: exportFullJsonSnapshot() serializes full v2 state and hasPreMigrationBackup() reports status', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'Platinum Card', accountName: 'Platinum Card', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'Platinum Card', type: 'card', limit: 0, archived: false, closingDay: 8 }],
+    entries: [{ id: 'e1', date: '2026-12-10', description: 'Test', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Platinum Card' }],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const snapStr = store.exportFullJsonSnapshot();
+    const parsed = JSON.parse(snapStr);
+    assert.equal(parsed.format, 'expense-log-snapshot');
+    assert.equal(parsed.schemaVersion, 2);
+    assert.ok(parsed.billing && Array.isArray(parsed.billing.cards));
+    assert.ok(Array.isArray(parsed.snap.accounts));
+    assert.ok(Array.isArray(parsed.snap.months));
+    assert.ok(Array.isArray(parsed.snap.installments));
+    assert.equal(await store.hasPreMigrationBackup(), false);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('14. P2: preview isolation blocks live sync/viewer transports and demoTransport seeds rich v2 fixture', async () => {
+  resetLocal();
+  globalThis.__EL_PREVIEW_ISOLATED__ = true;
+  try {
+    assert.equal(api.isPreviewIsolatedEnv(), true);
+    await assert.rejects(
+      () => api.makeTransport({ url: 'https://script.google.com/macros/s/abc/exec', key: 'k' }).call('pull'),
+      /preview|isolated/i
+    );
+    await store.init();
+    await assert.rejects(() => store.connect({ url: 'https://script.google.com/macros/s/abc/exec', key: 'k' }), /preview|isolated/i);
+    await assert.rejects(() => store.connectViewer({ url: 'https://script.google.com/macros/s/abc/exec', token: 't' }), /preview|isolated/i);
+
+    await store.connect({ demo: true });
+    const bv = store.billingView();
+    assert.equal(bv.active, true);
+    assert.ok(bv.cards.length >= 2, 'demo seeds at least 2 credit cards');
+    const hasUnpaidClosed = bv.summaries.some((s) => s.closedStatements.some((st) => st.totalDue > st.paidAmount));
+    assert.equal(hasUnpaidClosed, true, 'demo seeds an unpaid closed statement');
+    assert.ok(bv.feeTemplates.length >= 1, 'demo seeds recurring fee template(s)');
+    const hasNeedsReview = Object.values(bv.ledgerMeta).some((m) => m && m.needsReview);
+    assert.equal(hasNeedsReview, true, 'demo seeds at least one needsReview entry');
+  } finally {
+    delete globalThis.__EL_PREVIEW_ISOLATED__;
     await store.disconnect();
   }
 });

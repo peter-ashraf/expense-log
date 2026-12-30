@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Link2, Eye, ArrowRight, ExternalLink, ClipboardPaste } from 'lucide-react';
 import { toast } from 'sonner';
-import { parseViewLink, store, VLINK_KEY, viewLinkUrl } from '../lib/bridge';
+import { isPreviewIsolatedEnv, parseViewLink, store, VLINK_KEY, viewLinkUrl } from '../lib/bridge';
+import PreviewBanner from './billing/PreviewBanner';
 
 export default function OnboardingView({ initialUrl = '', initialKey = '', onConnected }) {
+  const previewMode = isPreviewIsolatedEnv();
   const [url, setUrl] = useState(initialUrl);
   const [apiKey, setApiKey] = useState(initialKey);
   const [connecting, setConnecting] = useState(false);
@@ -15,6 +17,10 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
 
   const handleConnect = async (e) => {
     e.preventDefault();
+    if (previewMode) {
+      toast.error('Preview mode — Demo / Isolated data only. Use Try the demo.');
+      return;
+    }
     if (!url.trim() || !apiKey.trim() || connecting) return;
     setConnecting(true);
     try {
@@ -80,6 +86,8 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
         className="space-y-5 my-auto"
       >
+        {previewMode && <PreviewBanner compact />}
+
         {/* Hero Brand Header */}
         <div className="flex flex-col items-center text-center space-y-3">
           <img
@@ -108,6 +116,7 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
           type="button"
           onClick={handleDemo}
           disabled={demoLoading}
+          data-testid="try-demo-btn"
           className="w-full py-3.5 px-4 rounded-2xl text-[14px] font-bold flex items-center justify-center gap-2 shadow-xl active:scale-[0.98] transition-transform disabled:opacity-60"
           style={{
             background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
@@ -119,13 +128,19 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
         </button>
 
         {/* Connect Google Sheet Card */}
-        <form onSubmit={handleConnect} className="surface-card p-4 space-y-3">
+        <form onSubmit={handleConnect} className="surface-card p-4 space-y-3" style={previewMode ? { opacity: 0.65 } : undefined}>
           <div className="flex items-center gap-2">
             <Link2 size={15} style={{ color: 'var(--accent)' }} />
             <h2 className="font-display text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>
               Connect your Google Sheet
             </h2>
           </div>
+
+          {previewMode && (
+            <div className="text-[11.5px] font-semibold" style={{ color: 'var(--warning)' }}>
+              Blocked in preview mode — use <b>Try the demo</b> for isolated v2 testing.
+            </div>
+          )}
 
           <div>
             <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
@@ -134,11 +149,12 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
             <input
               type="url"
               inputMode="url"
-              required
+              required={!previewMode}
+              disabled={previewMode}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://script.google.com/macros/s/…/exec"
-              className="w-full px-3 py-2.5 rounded-xl border bg-transparent text-[16px] outline-none"
+              className="w-full px-3 py-2.5 rounded-xl border bg-transparent text-[16px] outline-none disabled:cursor-not-allowed"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             />
           </div>
@@ -149,26 +165,28 @@ export default function OnboardingView({ initialUrl = '', initialKey = '', onCon
             </label>
             <input
               type="password"
-              required
+              required={!previewMode}
+              disabled={previewMode}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="Your secret key"
-              className="w-full px-3 py-2.5 rounded-xl border bg-transparent text-[16px] outline-none"
+              className="w-full px-3 py-2.5 rounded-xl border bg-transparent text-[16px] outline-none disabled:cursor-not-allowed"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             />
           </div>
 
           <button
             type="submit"
-            disabled={connecting}
-            className="w-full py-3 rounded-xl text-[13px] font-bold flex items-center justify-center gap-1.5 border active:scale-[0.98] transition-transform disabled:opacity-60"
+            disabled={connecting || previewMode}
+            data-testid="live-connect-btn"
+            className="w-full py-3 rounded-xl text-[13px] font-bold flex items-center justify-center gap-1.5 border active:scale-[0.98] transition-transform disabled:opacity-50"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
               color: 'var(--text-primary)',
             }}
           >
-            <span>{connecting ? 'Connecting…' : 'Connect'}</span>
+            <span>{previewMode ? 'Blocked in preview mode' : connecting ? 'Connecting…' : 'Connect'}</span>
             <ArrowRight size={14} />
           </button>
         </form>
