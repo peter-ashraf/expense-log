@@ -13,7 +13,7 @@ import * as inst from '../../../js/installments.js';
 import * as billing from '../../../js/billing.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.30.3';
+export const APP_VERSION = '3.31.0';
 export const SCRIPT_LATEST = 20;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);

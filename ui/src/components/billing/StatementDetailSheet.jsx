@@ -223,21 +223,24 @@ export default function StatementDetailSheet({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                    <div className="min-w-0">
                       <label className="text-[10.5px] font-bold block mb-1" style={{ color: 'var(--bl-text-2)' }}>
                         Bank total due ({currency})
                       </label>
                       <input
-                        type={privacyBlur ? 'password' : 'text'}
+                        type="text"
                         inputMode="decimal"
+                        autoComplete="off"
+                        data-masked={privacyBlur ? '1' : undefined}
                         value={bankDue}
                         onChange={(e) => setBankDue(e.target.value)}
                         placeholder={privacyBlur ? '••••' : String(billing.fromPiasters(statement.totalDue))}
+                        style={privacyBlur ? { WebkitTextSecurity: 'disc' } : undefined}
                         className="bl-input bl-num"
                       />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <label className="text-[10.5px] font-bold block mb-1" style={{ color: 'var(--bl-text-2)' }}>
                         Effective pay-by
                       </label>

@@ -1130,7 +1130,12 @@ html[data-concept="editorial"] {
 }
 
 .bl-input {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-inline-size: 0;
+  box-sizing: border-box;
   padding: 8px 11px;
   border-radius: 12px;
   border: 1px solid var(--bl-border-strong);
@@ -1142,6 +1147,27 @@ html[data-concept="editorial"] {
 
 .bl-input:focus {
   border-color: var(--bl-accent);
+}
+
+input[type="date"].bl-input,
+input[type="date"].set-input {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type="date"].bl-input {
+  width: 100%;
+  padding-inline: 9px;
+}
+
+input[type="date"].bl-input::-webkit-date-and-time-value,
+input[type="date"].set-input::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 

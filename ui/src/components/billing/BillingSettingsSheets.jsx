@@ -200,7 +200,7 @@ export function BillingCardsPage({ billingCtx, currency = 'EGP', isReadOnly = fa
               <input className="set-input" value={ovStmtKey} onChange={(e) => setOvStmtKey(e.target.value)} style={{ width: 110 }} placeholder="2027-01" />
             </FieldRow>
             <FieldRow label="Effective pay-by">
-              <input className="set-input" type="date" value={ovPayBy} onChange={(e) => setOvPayBy(e.target.value)} style={{ width: 150 }} />
+              <input className="set-input" type="date" value={ovPayBy} onChange={(e) => setOvPayBy(e.target.value)} style={{ width: 'min(148px, 44vw)', maxWidth: '100%', minWidth: 0, minInlineSize: 0 }} />
             </FieldRow>
             <Row icon={Calendar} color="#0EA5E9" label="Save pay-by override" onClick={handleSaveEffectiveDate} chevron={false} />
           </Section>
@@ -450,13 +450,13 @@ export function BillingSeedPage({ billingCtx, currency = 'EGP', privacyBlur = fa
           <span className="set-unit">{currency}</span>
         </FieldRow>
         <FieldRow label="Seed closing date" sub="Optional">
-          <input className="set-input" type="date" value={seedDate} onChange={(e) => setSeedDate(e.target.value)} style={{ width: 150 }} />
+          <input className="set-input" type="date" value={seedDate} onChange={(e) => setSeedDate(e.target.value)} style={{ width: 'min(148px, 44vw)', maxWidth: '100%', minWidth: 0, minInlineSize: 0 }} />
         </FieldRow>
         <FieldRow label="Seed nominal due" sub="Optional">
-          <input className="set-input" type="date" value={seedDueDate} onChange={(e) => setSeedDueDate(e.target.value)} style={{ width: 150 }} />
+          <input className="set-input" type="date" value={seedDueDate} onChange={(e) => setSeedDueDate(e.target.value)} style={{ width: 'min(148px, 44vw)', maxWidth: '100%', minWidth: 0, minInlineSize: 0 }} />
         </FieldRow>
         <FieldRow label="Effective pay-by" sub="Optional">
-          <input className="set-input" type="date" value={seedEffPayBy} onChange={(e) => setSeedEffPayBy(e.target.value)} style={{ width: 150 }} />
+          <input className="set-input" type="date" value={seedEffPayBy} onChange={(e) => setSeedEffPayBy(e.target.value)} style={{ width: 'min(148px, 44vw)', maxWidth: '100%', minWidth: 0, minInlineSize: 0 }} />
         </FieldRow>
         <FieldRow label="Seed minimum due" sub="Optional">
           <input className="set-input" inputMode="decimal" value={seedMinDue} onChange={(e) => setSeedMinDue(e.target.value)} placeholder="Auto" />

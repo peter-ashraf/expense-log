@@ -252,8 +252,8 @@ export function PaymentSimulatorBody({
       )}
 
       {/* Effective date */}
-      <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
-        <div>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end">
+        <div className="min-w-0">
           <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--bl-text-2)' }}>
             Effective payment date
           </label>
