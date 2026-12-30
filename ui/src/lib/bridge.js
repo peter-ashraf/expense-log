@@ -10,10 +10,11 @@ import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMercha
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
+import * as billing from '../../../js/billing.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.30.3';
-export const SCRIPT_LATEST = 19;
+export const APP_VERSION = '3.31.0';
+export const SCRIPT_LATEST = 20;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
 
@@ -37,7 +38,9 @@ export function markSmsDone(ids) {
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
-export { parseInstallmentSms, accountForLast4, inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
+export const isPreviewIsolatedEnv = () => store.isPreviewIsolatedEnv();
+export const PROD_ORIGIN = store.PROD_ORIGIN;
+export { parseInstallmentSms, accountForLast4, inst, billing, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -227,7 +230,9 @@ const CASH_PALETTE = ['#10B981', '#14B8A6', '#22C55E'];
 
 export function mapAccountUi(a, idx, v, monthKey) {
   const isCash = a.type === 'cash';
-  const credit = isCash ? null : inst.cardCredit(a, v.months.flatMap((k) => v.by[k].entries), v.plans || [], util.todayStr());
+  const bv = !isCash ? store.billingView() : null;
+  const bSum = bv && bv.active ? bv.byAccountName[String(a.name || '').toLowerCase()] : null;
+  const credit = isCash || bSum ? null : inst.cardCredit(a, v.months.flatMap((k) => v.by[k].entries), v.plans || [], util.todayStr());
   const color = isCash ? CASH_PALETTE[idx % CASH_PALETTE.length] : CARD_PALETTE[idx % CARD_PALETTE.length];
   const m = v.by[monthKey];
   let balance = 0;
@@ -244,6 +249,14 @@ export function mapAccountUi(a, idx, v, monthKey) {
       if (e.account === a.name && !e.converted) balance += e.type === 'Income' ? e.amount : -e.amount;
     }
   }
+  const cardBalance = bSum ? billing.fromPiasters(bSum.totalOwed) : credit ? credit.balance : 0;
+  const cardToPay = bSum ? Math.max(0, billing.fromPiasters(bSum.totalOwed)) : credit ? Math.max(0, credit.balance) : 0;
+  const cardDue = bSum ? Math.max(0, billing.fromPiasters(bSum.closedUnpaidTotal)) : credit ? credit.due : 0;
+  const cardOverdue = bSum ? (bSum.reminders || []).some((r) => r.kind === 'paymentOverdue') : credit ? credit.overdue : false;
+  const planHeld = bSum ? billing.fromPiasters(bSum.remainingEppBalance) : credit ? credit.held : 0;
+  const creditAvail = bSum
+    ? (bSum.availableCredit !== null && bSum.availableCredit !== undefined ? billing.fromPiasters(bSum.availableCredit) : null)
+    : credit ? credit.available : null;
   return {
     ...a,
     id: a.name,
@@ -252,13 +265,14 @@ export function mapAccountUi(a, idx, v, monthKey) {
     kineticKey: isCash ? 'cash' : 'card',
     balance: Math.round(balance * 100) / 100,
     // installment principal not billed yet: it holds part of the card's limit
-    planHeld: credit ? credit.held : 0,
-    // credit limit − this statement − the full unpaid principal of running plans (null: no credit limit set)
-    creditAvail: credit ? credit.available : null,
-    cardBalance: credit ? credit.balance : 0,
-    cardToPay: credit ? Math.max(0, credit.balance) : 0,
-    cardDue: credit ? credit.due : 0,
-    cardOverdue: credit ? credit.overdue : false,
+    planHeld,
+    // credit limit − this statement − unposted EPP (clamped in v2 billingView; null: no credit limit set)
+    creditAvail,
+    cardBalance,
+    cardToPay,
+    cardDue,
+    cardOverdue,
+    billingCardId: bSum?.card?.id || null,
   };
 }
 
@@ -389,7 +403,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
 
   const checkSmsInbox = async (force = false) => {
     const st = store.getState();
-    if (!st.cfg || st.cfg.demo || st.cfg.viewer || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
+    if (!st.cfg || st.cfg.demo || store.isReadOnly() || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
     if (lk.isLocked()) {
       smsWaitUnlock = true; // not now, and the throttle stays unused: re-run right after unlock
       return;
@@ -403,7 +417,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
       if (!list.length) return;
       const v = store.view();
       const ctx = {
-        today: util.todayStr(),
+        today: util.cairoTodayStr(),
         categories: v.categories,
         accounts: v.accounts,
         history: v.months.flatMap((k) => v.by[k].entries),
@@ -427,9 +441,11 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
       });
       const instMsgs = [];
       for (const m of list) {
-        const info = parseInstallmentSms(m.text, ctx.today);
-        if (info) { instMsgs.push({ m, info }); continue; }   // converts a logged entry; handled after this batch is logged
-        const rows = parseMessages(m.text, ctx).filter((r) => r.source === 'sms');
+        const msgToday = util.cairoTodayStr(m.received);
+        const msgCtx = { ...ctx, today: msgToday };
+        const info = parseInstallmentSms(m.text, msgToday);
+        if (info) { instMsgs.push({ m, info, msgToday }); continue; }   // converts a logged entry; handled after this batch is logged
+        const rows = parseMessages(m.text, msgCtx).filter((r) => r.source === 'sms');
         if (m.location) rows.forEach((r) => { r.location = m.location; });
         if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) {
           review.push(m);
@@ -456,9 +472,8 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         // installment approvals: exactly one matching card expense converts at once (toast with Undo); several go to
         // the quick-add sheet to pick from; none stays in the inbox for 3 days (the purchase SMS may still be on its
         // way), then goes to the sheet too, where it can be logged and converted in one go
-        for (const { m, info } of instMsgs) {
-          const got = String(m.received || '').slice(0, 10);
-          const smsDate = /^\d{4}-\d{2}-\d{2}$/.test(got) ? got : ctx.today;
+        for (const { m, info, msgToday } of instMsgs) {
+          const smsDate = msgToday || ctx.today;
           const cands = installmentCandidates(info, smsDate);
           if (cands.length === 1) {
             try {
@@ -608,22 +623,30 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
           !(cur && cur.viewer && cur.token === tok) &&
           (!cur || cur.viewer || confirm('Open this view-only link?\n\nYour own sheet stays saved (nothing uploads while viewing) and comes back when you leave view-only mode in Settings.'))
         ) {
-          try {
-            const vc = vUrl === 'demo' ? { demo: true, token: tok } : { url: vUrl, token: tok };
-            await store.connectViewer(vc);
-            try { localStorage.setItem(VLINK_KEY, viewLinkUrl(vc, tok)); } catch { /* ignore */ }
-            onToast?.('Opened view-only', 'success');
-          } catch (e) {
-            onToast?.(e.message || 'Could not open the link', 'error');
+          if (store.isPreviewIsolatedEnv() && vUrl !== 'demo') {
+            onToast?.('Preview mode — Demo / Isolated data only', 'error');
+          } else {
+            try {
+              const vc = vUrl === 'demo' ? { demo: true, token: tok } : { url: vUrl, token: tok };
+              await store.connectViewer(vc);
+              try { localStorage.setItem(VLINK_KEY, viewLinkUrl(vc, tok)); } catch { /* ignore */ }
+              onToast?.('Opened view-only', 'success');
+            } catch (e) {
+              onToast?.(e.message || 'Could not open the link', 'error');
+            }
           }
         }
         if (url && key && !store.getState().cfg) {
-          onOpenUrlConnect?.({ url, key });
-          try {
-            await store.connect({ url, key });
-            onToast?.('Connected to Google Sheet', 'success');
-          } catch (e) {
-            onToast?.(e.message || 'Could not connect', 'error');
+          if (store.isPreviewIsolatedEnv()) {
+            onToast?.('Preview mode — Demo / Isolated data only. Live Sheet links are blocked.', 'error');
+          } else {
+            onOpenUrlConnect?.({ url, key });
+            try {
+              await store.connect({ url, key });
+              onToast?.('Connected to Google Sheet', 'success');
+            } catch (e) {
+              onToast?.(e.message || 'Could not connect', 'error');
+            }
           }
         }
       }
@@ -633,16 +656,18 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         try { kept = localStorage.getItem(VLINK_KEY) || ''; } catch { /* ignore */ }
         if (kept && parseViewLink(kept)) {
           const cfg = parseViewLink(kept);
-          try {
-            await store.connectViewer(cfg);
-            onToast?.('Opened view-only', 'success');
-          } catch { /* user can reconnect manually */ }
+          if (!store.isPreviewIsolatedEnv() || cfg.demo) {
+            try {
+              await store.connectViewer(cfg);
+              onToast?.('Opened view-only', 'success');
+            } catch { /* user can reconnect manually */ }
+          }
         }
       }
 
       store.sync();
       const isLocalPreview =
-        location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+        location.hostname === '127.0.0.1' || location.hostname === 'localhost' || store.isPreviewIsolatedEnv();
       if ('serviceWorker' in navigator) {
         if (isLocalPreview) {
           navigator.serviceWorker
@@ -712,6 +737,7 @@ export function useExpenseStore() {
       isConnected: Boolean(st.cfg),
       isDemo: Boolean(st.cfg && st.cfg.demo),
       isViewer: store.isViewer(),
+      isReadOnly: store.isReadOnly(),
       isHydrated: storeHydrated,
       currency: (st.settings && st.settings.currency) || 'EGP',
     };

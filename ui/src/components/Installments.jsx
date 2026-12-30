@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { CalendarClock, CreditCard, Layers, Trash2, X, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAmt } from '../lib/helpers';
-import { inst, mapPlanUi, store, util } from '../lib/bridge';
+import { billing, inst, mapPlanUi, store, util } from '../lib/bridge';
 import { useIsRedesign } from '../lib/styles';
 import RedesignSelect from './RedesignSelect';
 import Priv from './Priv';
@@ -41,7 +41,7 @@ function Label({ children }) {
 }
 
 // Convert a card purchase into a plan, or edit / pay off / delete an existing one.
-export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose, onOpenWallets }) {
+export function InstallmentSheet({ open, target, view, currency = 'EGP', billingCtx = null, privacyBlur = false, onClose, onOpenWallets }) {
   const isRedesign = useIsRedesign();
   // target: { tx } (a UI entry to convert) or { plan } (an existing plan)
   const existing = target?.plan || (target?.tx && (view.plans || []).find((p) => p.entryId === target.tx.id)) || null;
@@ -53,6 +53,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
   const nextStmt = inst.cycleKeyOf(today, closingDay);
   const purchaseKey = raw ? inst.cycleKeyOf(raw.date, closingDay) : nextStmt;
   const defStart = purchaseKey > nextStmt ? purchaseKey : nextStmt;
+  const billingCard = billingCtx?.cards?.find((c) => String(c.accountName || c.name || '').toLowerCase() === String(accName).toLowerCase()) || null;
 
   const [f, setF] = useState(null);
   const [confirm, setConfirm] = useState('');
@@ -74,7 +75,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
         payDay: String(inst.planPayDay(existing, closingDay)),
       });
     } else {
-      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: defStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(inst.DEFAULT_SETTLE_FEE), payDay: String(inst.planPayDay(null, closingDay)) });
+      const eppDefStart = billingCard
+        ? billing.addMonthsKey(purchaseKey, billingCard.eppFirstInstallmentOffsetMonths ?? 1)
+        : defStart;
+      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: eppDefStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(billingCard?.eppEarlySettlementFeePercent ?? inst.DEFAULT_SETTLE_FEE), payDay: String(inst.planPayDay(null, closingDay)) });
     }
   }, [open, existing?.id, raw?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -94,23 +98,52 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
   };
   const math = useMemo(() => (draft ? inst.planMath(draft) : null), [JSON.stringify(draft)]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = existing ? mapPlanUi(existing, view).st : null;
+  const eppCheck = useMemo(() => {
+    if (!billingCard || !draft || !billing.isValidStatementKey(purchaseKey)) return null;
+    try {
+      return billing.validateEppConversion({
+        card: billingCard,
+        amountPiasters: billing.toPiasters(principal),
+        months,
+        enrollmentStatementKey: purchaseKey,
+        statementMetaMap: billingCtx?.statements || null,
+      });
+    } catch {
+      return null;
+    }
+  }, [billingCard, principal, months, purchaseKey, billingCtx?.statements, JSON.stringify(draft)]);
+  const settlePreview = useMemo(() => {
+    if (!status || status.closed || !draft) return null;
+    try {
+      return billing.computeEarlySettlement({
+        remainingPrincipalPiasters: billing.toPiasters(status.remaining),
+        feePercent: inst.settleFeePct({ settleFee: draft.settleFee }),
+        card: billingCard || undefined,
+      });
+    } catch {
+      return null;
+    }
+  }, [status?.remaining, status?.closed, draft?.settleFee, billingCard]);
   // the settlement fee as typed in the sheet (applies to the payoff even before "Save plan")
   const payoffFee = status && !status.closed ? Math.round(status.remaining * inst.settleFeePct({ settleFee: draft && draft.settleFee })) / 100 : 0;
   const startOpts = [0, 1, 2].map((n) => inst.addMonths(defStart, n));
   if (f && f.start && !startOpts.includes(f.start)) startOpts.unshift(f.start);
   const endKey = f && months >= 2 ? inst.addMonths(f.start, months - 1) : '';
 
+  const runMut = (fn, label) => (billingCtx?.runWithLockGuard ? billingCtx.runWithLockGuard(fn, label) : { ok: true, result: fn() });
+
   const save = () => {
     if (!math || !math.ok) return toast.error(math?.error || 'Check the plan');
     try {
-      store.saveInstallment({
+      const res = runMut(() => store.saveInstallment({
         ...(existing || {}),
         ...draft,
         id: existing?.id,
         entryId: existing ? existing.entryId : raw.id,
         account: accName,
         label: f.label || (raw && (raw.seller || raw.description)) || 'Installment plan',
-      });
+      }), existing ? 'update this installment plan' : 'convert purchase to EPP');
+      if (!res.ok) return;
       util.haptic(12);
       toast.success(existing ? 'Plan updated' : `Converted to ${months} × ${formatAmt(math.monthly)} ${currency}`);
       onClose();
@@ -120,15 +153,26 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
   };
   const payoff = () => {
     if (confirm !== 'payoff') { setConfirm('payoff'); return; }
-    const r = store.payoffInstallment(existing.id, { settleFee: draft.settleFee });
-    toast.success(`Paid off: ${formatAmt(r.principal)}${r.fee ? ` + ${formatAmt(r.fee)} settlement fee` : ''} ${currency} logged today`);
-    onClose();
+    try {
+      const res = runMut(() => store.payoffInstallment(existing.id, { settleFee: draft.settleFee }), 'pay off this installment plan');
+      if (!res.ok) return;
+      const r = res.result;
+      toast.success(`Paid off: ${formatAmt(r.principal)}${r.fee ? ` + ${formatAmt(r.fee)} settlement fee` : ''} ${currency} logged today`);
+      onClose();
+    } catch (e) {
+      toast.error(e.message || 'Could not pay off plan');
+    }
   };
   const del = () => {
     if (confirm !== 'delete') { setConfirm('delete'); return; }
-    store.deleteInstallment(existing.id);
-    toast('Plan deleted · the purchase counts in full again');
-    onClose();
+    try {
+      const res = runMut(() => store.deleteInstallment(existing.id), 'delete this installment plan');
+      if (!res.ok) return;
+      toast('Plan deleted · the purchase counts in full again');
+      onClose();
+    } catch (e) {
+      toast.error(e.message || 'Could not delete plan');
+    }
   };
 
   // credit check (a warning, never a block): only when the card has a credit limit. The purchase already sits in the
@@ -136,9 +180,14 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
   const hasLimit = Boolean(acc) && Number(acc.creditLimit) > 0;
   let creditLeft = null;
   if (hasLimit && !existing) {
-    const all = [];
-    for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
-    creditLeft = inst.cardCredit(acc, all, view.plans || [], today).available;
+    const bSum = billingCard ? billingCtx?.byCardId?.[billingCard.id] : null;
+    if (bSum && bSum.availableCredit !== null && bSum.availableCredit !== undefined) {
+      creditLeft = billing.fromPiasters(bSum.availableCredit);
+    } else {
+      const all = [];
+      for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
+      creditLeft = inst.cardCredit(acc, all, view.plans || [], today).available;
+    }
   }
 
   const row = (k, v, strong) => (
@@ -169,7 +218,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                   {existing ? 'Installment plan' : 'Convert to installments'}
                 </h3>
                 <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                  {formatAmt(principal)} {currency} · {accName}{raw ? ` · ${util.dateLong(raw.date)}` : ''}
+                  <Priv on={privacyBlur}>{`${formatAmt(principal)} ${currency}`}</Priv> · {accName}{raw ? ` · ${util.dateLong(raw.date)}` : ''}
                 </div>
               </div>
               <button type="button" onClick={onClose} aria-label="Close" className="p-2 rounded-full" style={{ backgroundColor: 'var(--bg-pill)' }}>
@@ -182,8 +231,33 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
                 <div className="p-3 rounded-2xl border text-[12px]" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--text-primary)' }}>
                   {status.closed
                     ? `Paid off on ${util.dateLong(existing.closed)} after ${status.paid} of ${status.months}.`
-                    : `${status.paid} of ${status.months} paid · ${formatAmt(status.remaining)} ${currency} principal left`}
-                  {status.closed && status.settleFee > 0 ? ` Settlement fee ${formatAmt(status.settleFee)} ${currency}.` : ''}
+                    : <>{status.paid} of {status.months} paid · <Priv on={privacyBlur}>{`${formatAmt(status.remaining)} ${currency}`}</Priv> principal left</>}
+                  {status.closed && status.settleFee > 0 ? <> Settlement fee <Priv on={privacyBlur}>{`${formatAmt(status.settleFee)} ${currency}`}</Priv>.</> : ''}
+                  {settlePreview && (
+                    <div className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Early settlement preview: <Priv on={privacyBlur}>{billing.formatPiasters(settlePreview.remainingPrincipalPiasters, currency)}</Priv> + <Priv on={privacyBlur}>{billing.formatPiasters(settlePreview.feePiasters, currency)}</Priv> ({settlePreview.feePercent}% fee) = <b><Priv on={privacyBlur}>{billing.formatPiasters(settlePreview.totalSettlementPiasters, currency)}</Priv></b>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!existing && eppCheck && (
+                <div className="space-y-1.5" data-testid="epp-validation-box">
+                  {eppCheck.firstSliceStatementKey && (
+                    <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      First installment slice posts in statement <b>{eppCheck.firstSliceStatementKey}</b> ({purchaseKey} + {billingCard?.eppFirstInstallmentOffsetMonths ?? 1} cycle).
+                    </div>
+                  )}
+                  {eppCheck.warnings.map((w) => (
+                    <div key={w} className="p-2.5 rounded-xl border text-[11.5px]" style={{ borderColor: 'var(--warning)', color: 'var(--warning)', backgroundColor: 'rgba(245, 158, 11, 0.1)' }}>
+                      {w}
+                    </div>
+                  ))}
+                  {eppCheck.errors.map((err) => (
+                    <div key={err} className="p-2.5 rounded-xl border text-[11.5px]" style={{ borderColor: 'var(--negative)', color: 'var(--negative)', backgroundColor: 'rgba(244, 63, 94, 0.1)' }}>
+                      {err}
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -319,13 +393,13 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', onClose
               <div className="p-3 rounded-2xl border" style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}>
                 {math && math.ok ? (
                   <>
-                    {row('Monthly', `${formatAmt(math.monthly)} ${currency}`, true)}
+                    {row('Monthly', <Priv on={privacyBlur}>{`${formatAmt(math.monthly)} ${currency}`}</Priv>, true)}
                     {row(`${math.months} months`, `${monthLabel(f.start)} – ${monthLabel(endKey)}`)}
-                    {row('Interest', `${formatAmt(math.interest)} ${currency}`)}
-                    {row('Admin fee', `${formatAmt(math.fee)} ${currency}`)}
+                    {row('Interest', <Priv on={privacyBlur}>{`${formatAmt(math.interest)} ${currency}`}</Priv>)}
+                    {row('Admin fee', <Priv on={privacyBlur}>{`${formatAmt(math.fee)} ${currency}`}</Priv>)}
                     <div className="border-t my-1.5" style={{ borderColor: 'var(--border-subtle)' }} />
-                    {row('Cost of the plan', `${formatAmt(math.cost)} ${currency}`, true)}
-                    {row('Total you pay', `${formatAmt(math.totalCost)} ${currency}`)}
+                    {row('Cost of the plan', <Priv on={privacyBlur}>{`${formatAmt(math.cost)} ${currency}`}</Priv>, true)}
+                    {row('Total you pay', <Priv on={privacyBlur}>{`${formatAmt(math.totalCost)} ${currency}`}</Priv>)}
                   </>
                 ) : (
                   <div className="text-[12px]" style={{ color: 'var(--negative)' }}>{math?.error || 'Fill in the plan'}</div>
@@ -415,9 +489,40 @@ export function PlansCard({ view, currency = 'EGP', privacyBlur = false, account
 // "Settle this statement" for one card.
 export function StatementCard({ view, account, currency = 'EGP', privacyBlur = false }) {
   if (!account || account.type === 'cash') return null;
+  const bv = store.billingView();
+  const bSum = bv && bv.active ? bv.byAccountName[String(account.name || '').toLowerCase()] : null;
   const all = [];
   for (const k of view.months || []) for (const e of view.by[k].entries) all.push(e);
-  const { statement: s, balance, held, available: avail, due, overdue } = inst.cardCredit(account, all, view.plans || [], util.todayStr());
+  const v1 = inst.cardCredit(account, all, view.plans || [], util.todayStr());
+  const curStmt = bSum?.currentStatement || null;
+  const closedUnpaidStmt = bSum?.closedStatements?.find((cs) => cs.totalDue - cs.paidAmount > 0) || null;
+  const s = bSum && curStmt
+    ? {
+        from: curStmt.periodStart,
+        to: curStmt.periodEnd,
+        dueDate: (closedUnpaidStmt?.effectivePayByDate || closedUnpaidStmt?.dueDate || curStmt.effectivePayByDate || curStmt.dueDate),
+        purchases: billing.fromPiasters(curStmt.purchases + (curStmt.cashAdvances || 0)),
+        installments: billing.fromPiasters(curStmt.installments),
+        fees: billing.fromPiasters((curStmt.fees || 0) + (curStmt.interest || 0)),
+        refunds: billing.fromPiasters(curStmt.refunds),
+        payments: billing.fromPiasters(curStmt.paidAmount),
+        carried: 0,
+        total: billing.fromPiasters(bSum.currentCycleNet),
+        prevDue: closedUnpaidStmt ? billing.fromPiasters(Math.max(0, closedUnpaidStmt.totalDue - closedUnpaidStmt.paidAmount)) : 0,
+        prevPaid: closedUnpaidStmt ? billing.fromPiasters(closedUnpaidStmt.paidAmount) : 0,
+        prevCharges: closedUnpaidStmt ? billing.fromPiasters(closedUnpaidStmt.totalDue) : 0,
+        prevRefunds: 0,
+        prevTo: closedUnpaidStmt ? closedUnpaidStmt.periodEnd : '',
+        pending: 0,
+      }
+    : v1.statement;
+  const balance = bSum ? billing.fromPiasters(bSum.totalOwed) : v1.balance;
+  const held = bSum ? billing.fromPiasters(bSum.remainingEppBalance) : v1.held;
+  const avail = bSum
+    ? (bSum.availableCredit !== null && bSum.availableCredit !== undefined ? billing.fromPiasters(bSum.availableCredit) : null)
+    : v1.available;
+  const due = bSum ? billing.fromPiasters(bSum.closedUnpaidTotal) : v1.due;
+  const overdue = bSum ? (bSum.reminders || []).some((r) => r.kind === 'paymentOverdue') : v1.overdue;
   const toPay = Math.max(0, balance);
   const line = (k, v) => (
     <div className="flex items-center justify-between text-[11px]">

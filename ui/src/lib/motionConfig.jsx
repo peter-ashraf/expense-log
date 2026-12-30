@@ -218,11 +218,13 @@ export function DynamicIslandToaster({ resolvedTheme, isRedesign = false }) {
       <Toaster
         position="top-center"
         theme={resolvedTheme}
-        offset="max(12px, env(safe-area-inset-top, 0px))"
+        offset="var(--toast-top)"
+        mobileOffset="var(--toast-top)"
       />
       <div
+        data-testid="toast-layer"
         className="fixed inset-x-0 top-0 z-[9999] flex justify-center px-4 pointer-events-none"
-        style={{ paddingTop: 'max(12px, var(--safe-t, env(safe-area-inset-top, 0px)))' }}
+        style={{ paddingTop: 'var(--toast-top, max(12px, var(--safe-t, env(safe-area-inset-top, 0px))))' }}
       >
         <AnimatePresence>
           {island && (

@@ -2,7 +2,7 @@ import * as store from './store.js';
 import { icon, catHue } from './icons.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from './insights.js';
 import { suggestNote, FUEL_BIG_FILL, parseMessages, suggestVehicles } from './quick.js';
-import { esc, num as rawNum, num0 as rawNum0, money as rawMoney, keyLabel, keyShort, todayStr, dayLabel, dateLong, dateShort, shiftDate, weekStart, monthKeyOf, haptic, csvEscape, saveFile, parseLoc, fmtLoc, mapUrl, currentLoc, resetGeoDenied } from './util.js';
+import { esc, num as rawNum, num0 as rawNum0, money as rawMoney, keyLabel, keyShort, todayStr, cairoTodayStr, dayLabel, dateLong, dateShort, shiftDate, weekStart, monthKeyOf, haptic, csvEscape, saveFile, parseLoc, fmtLoc, mapUrl, currentLoc, resetGeoDenied } from './util.js';
 import { buildWorkbook, parseWorkbook } from './xlsx.js';
 import { readCsvEntries, decodeText } from './csv.js';
 import * as lk from './lockui.js';
@@ -27,9 +27,9 @@ const money = (n, c) => (priv() ? MASK : rawMoney(n, c));
 const dots = (s) => (priv() ? '••' : s);                                   // a percentage or a count
 const maskTxt = (s) => (priv() ? String(s).replace(/\d[\d,.]*/g, '••') : s);   // a sentence with numbers in it
 
-const APP_VERSION = '3.30.3';
+const APP_VERSION = '3.31.0';
 // The Google Sheet script this app expects (same number as SCRIPT_VERSION in apps-script/Api.gs).
-const SCRIPT_LATEST = 19;
+const SCRIPT_LATEST = 20;
 
 const ui = { sel: new Set(), selOn: false, selOnly: false, actList: [], settingsPage: null, account: (() => { try { return localStorage.getItem('el_acc') || 'all'; } catch (e) { return 'all'; } })(), insScope: (() => { try { return localStorage.getItem('el_ins') === 'all' ? 'all' : 'month'; } catch (e) { return 'month'; } })(), tab: 'home', month: null, filter: 'all', q: '', animate: true, form: null, armedDelete: false, adding: null, newName: '', menuOpen: false, noClickUntil: 0, picking: false, calMonth: '' };
 
@@ -212,7 +212,7 @@ function entryRow(e, pending, sel) {
   // a note of its own: the shop it was bought from sits beside it, small and grey
   const seller = e.seller && e.description && e.seller.trim().toLowerCase() !== e.description.trim().toLowerCase() ? e.seller : '';
   const subtitle = (isInc ? 'Income' : `${e.category} · ${e.sub}`) + (ui.account === 'all' && multiAcc() && e.account ? ` · ${e.account}` : '');
-  const tag = store.isViewer() && !sel ? 'div' : 'button';   // view only: rows don't open the editor
+  const tag = store.isReadOnly() && !sel ? 'div' : 'button';   // view only / schema RO: rows don't open the editor
   const act = sel ? 'sel-row' : 'edit';                      // Activity rows: a tap edits, or toggles while selecting
   return `<${tag} class="row ${isInc ? 'inc' : 'exp'}${sel && sel.on ? ' selecting' : ''}${sel && sel.ids.has(e.id) ? ' picked' : ''}" ${tag === 'button' ? `data-act="${act}" data-id="${esc(e.id)}"` : ''}>
     ${sel && sel.on ? `<span class="check" aria-hidden="true">${icon('check', 14, 3)}</span>` : ''}
@@ -247,7 +247,7 @@ function renderTop() {
 
 // ---------------------------------------------------------------- tab bar
 function renderTabbar() {
-  const tabs = [['home', 'Home', 'home'], ['activity', 'Activity', 'list'], ['add', '', 'plus'], ['insights', 'Insights', 'chart'], ['settings', 'Settings', 'gear']].filter((t) => t[0] !== 'add' || !store.isViewer());
+  const tabs = [['home', 'Home', 'home'], ['activity', 'Activity', 'list'], ['add', '', 'plus'], ['insights', 'Insights', 'chart'], ['settings', 'Settings', 'gear']].filter((t) => t[0] !== 'add' || !store.isReadOnly());
   $('#tabbar').innerHTML = tabs.map(([id, label, ic]) =>
     id === 'add'
       ? `<button class="fab" data-act="new" aria-label="Add transaction">${icon('plus', 26, 2.4)}</button>`
@@ -793,15 +793,17 @@ function accountsCard(st) {
 
 function scriptCard(st) {
   const v = st.scriptVersion;
-  const state = v === undefined ? 'Checking at the next sync'
+  const isDemoScript = Boolean((st.cfg && st.cfg.demo) || v >= 1e9);
+  const state = isDemoScript ? 'Demo mode'
+    : v === undefined ? 'Checking at the next sync'
     : st.scriptLoader ? 'Updates automatically'
     : !v ? 'An older version without self-update'
       : su.busy ? 'Updating…'
         : v >= SCRIPT_LATEST ? 'Up to date' : `Version ${v}, version ${SCRIPT_LATEST} available`;
   return `<section class="card">
-      <div class="card-h"><h3>Google Sheet script</h3><span class="badge ${v >= SCRIPT_LATEST ? 'synced' : ''}">${v ? 'v' + v : '?'}</span></div>
+      <div class="card-h"><h3>Google Sheet script</h3><span class="badge ${isDemoScript || v >= SCRIPT_LATEST ? 'synced' : ''}">${isDemoScript ? 'Demo' : v ? 'v' + v : '?'}</span></div>
       <div class="kv"><span>Status</span><b>${esc(state)}</b></div>
-      ${v && v < SCRIPT_LATEST && !su.busy && !st.scriptLoader ? `<button class="btn ghost" data-act="su-now">${icon('cloud', 18)}Update the sheet script now</button>` : ''}
+      ${!isDemoScript && v && v < SCRIPT_LATEST && !su.busy && !st.scriptLoader ? `<button class="btn ghost" data-act="su-now">${icon('cloud', 18)}Update the sheet script now</button>` : ''}
       ${su.error && !st.scriptLoader
         ? (/usersettings|Apps Script API|has not been used|is disabled|not enabled|default Sheet Cloud/i.test(su.error)
             ? '<p class="warn">Google’s default Sheet Cloud project blocks in-place script updates even when the Apps Script API is on. <a href="setup.html#upgrade" target="_blank" rel="noopener"><b>Switch to Loader.gs once</b></a> (same URL and key) so future updates happen automatically.</p>'
@@ -1258,7 +1260,7 @@ const quickData = (r) => ({
 // ---- location of a purchase -------------------------------------------------------------------------------------
 // A bank SMS brings the place from the iPhone Shortcut; a brand-new typed entry asks the phone only when Save is
 // tapped (or "Use my location"), never on opening a form, Quick add or the editor. Saving never waits for the answer.
-const locCaptureOn = () => store.getState().settings.locCapture !== false && !store.isViewer();
+const locCaptureOn = () => store.getState().settings.locCapture !== false && !store.isReadOnly();
 
 // the location an SMS row came with (from the inbox); the phone is never asked for these
 function rowLoc(r) {
@@ -1400,7 +1402,7 @@ function smsRemember(ids) {
 
 async function checkSmsInbox(force = false) {
   const st = store.getState();
-  if (!st.cfg || st.cfg.demo || st.cfg.viewer || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
+  if (!st.cfg || st.cfg.demo || store.isReadOnly() || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
   if (lk.isLocked()) { smsWaitUnlock = true; return; }   // not now, and the throttle stays unused: re-run right after unlock
   if (!force && Date.now() - smsLast < 20000) return;
   smsBusy = true; smsLast = Date.now();
@@ -1411,7 +1413,8 @@ async function checkSmsInbox(force = false) {
     const ctx = quickCtx();
     const done = [], logged = [], review = [];
     for (const m of list) {
-      const rows = parseMessages(m.text, ctx).filter((r) => r.source === 'sms');
+      const msgCtx = { ...ctx, today: cairoTodayStr(m.received) };
+      const rows = parseMessages(m.text, msgCtx).filter((r) => r.source === 'sms');
       if (m.location) rows.forEach((r) => { r.location = m.location; });
       // a suggested note is never logged silently: the message waits in the review sheet (next time the app is open, if it can't show now)
       if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) { review.push(m); continue; }
@@ -2350,13 +2353,14 @@ function openTrash(rerender = false) {
 
 // ---------------------------------------------------------------- events
 // Everything that changes data. A view-only link never runs these (the store refuses them too).
-const WRITE_ACTS = /^(new|quick-.*|edit|save|delete|key|type|cat|sub|seller-.*|loc-(use|clear)|amt-.*|new-.*|date-.*|cal-.*|facc|acc-(add|delete|archive|type)|da-.*|import-.*|do-import|trash|restore|clear-trash|su-now|share-(new|revoke)|disconnect)$/;
+const WRITE_ACTS = /^(new|quick-.*|edit|save|delete|key|type|cat|sub|seller-.*|loc-(use|clear)|amt-.*|new-.*|date-.*|cal-.*|facc|acc-(add|delete|archive|type)|veh-(add|del)|da-.*|import-.*|do-import|trash|restore|clear-trash|share-(new|revoke))$/;
+const VIEWER_ONLY_ACTS = /^(su-now|disconnect)$/;
 
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act;
-  if (store.isViewer() && WRITE_ACTS.test(act)) return;
+  if ((store.isReadOnly() && WRITE_ACTS.test(act)) || (store.isViewer() && VIEWER_ONLY_ACTS.test(act))) return;
   switch (act) {
     case 'open-subs': resetSubsUI(); ui.tab = 'settings'; ui.settingsPage = 'subs'; ui.animate = true; haptic(6); $('#view').innerHTML = ''; render(); break;
     case 'tab':
@@ -2427,7 +2431,7 @@ document.addEventListener('click', async (ev) => {
     case 'loc-clear': if (ui.form) { ui.form.location = ''; ui.form.locAuto = false; haptic(6); refreshForm(); } break;
     case 'sel-row':
       if (performance.now() < ui.noClickUntil) break;
-      if (!ui.selOn) { if (!store.isViewer()) openSheet(el.dataset.id); break; }
+      if (!ui.selOn) { if (!store.isReadOnly()) openSheet(el.dataset.id); break; }
       if (ui.sel.has(el.dataset.id)) ui.sel.delete(el.dataset.id); else ui.sel.add(el.dataset.id);
       haptic(6); fillActivity();
       break;
@@ -2784,7 +2788,7 @@ document.addEventListener('click', async (ev) => {
 });
 
 document.addEventListener('change', (e) => {
-  if (store.isViewer() && e.target && (e.target.dataset.qsel !== undefined || (e.target.classList && e.target.classList.contains('acc-limit')))) return;
+  if (store.isReadOnly() && e.target && (e.target.dataset.qsel !== undefined || (e.target.classList && e.target.classList.contains('acc-limit')) || e.target.id === 'budgetInput' || e.target.id === 'fuelInput')) return;
   if (e.target && e.target.dataset && e.target.dataset.qsel !== undefined && ui.quick) {
     const r = ui.quick.rows[+e.target.dataset.qsel];
     if (r) { if (e.target.checked) ui.quick.sel.add(r); else ui.quick.sel.delete(r); }
@@ -2881,9 +2885,26 @@ window.addEventListener('orientationchange', () => setTimeout(fitApp, 250));
 let lastStatusKey = '';
 function render() {
   const st = store.getState();
-  if (!st.cfg) { document.body.classList.remove('viewer'); renderOnboarding(); return; }
+  const banner = $('#roBanner');
+  if (!st.cfg) {
+    document.body.classList.remove('viewer');
+    if (banner) { banner.hidden = true; banner.textContent = ''; }
+    renderOnboarding();
+    return;
+  }
   document.body.classList.remove('onboard');
-  document.body.classList.toggle('viewer', store.isViewer());
+  document.body.classList.toggle('viewer', store.isReadOnly());
+  if (banner) {
+    if (st.readOnlySchema && !store.isViewer()) {
+      banner.hidden = false;
+      banner.textContent = st.rolledBackToV1
+        ? `Read-only: rolled back to schema v${st.schemaVersion} while sheet is v${st.remoteSchemaVersion}.`
+        : `Read-only: update the app to edit schema v${Math.max(st.schemaVersion || 1, st.remoteSchemaVersion || 1)} data.`;
+    } else {
+      banner.hidden = true;
+      banner.textContent = '';
+    }
+  }
   renderTop();
   renderTabbar();
   renderTab();

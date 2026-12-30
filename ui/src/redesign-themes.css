@@ -3193,3 +3193,61 @@ html[data-redesign="on"][data-style="slate"] .set-icon {
   font-weight: 800;
   letter-spacing: 0.05em;
 }
+
+/* ---- Redesign Theme Mapping for Shared Billing UI ---- */
+html[data-redesign="on"] {
+  --bl-bg: var(--tt-bg);
+  --bl-surface: var(--tt-surface);
+  --bl-surface-solid: var(--tt-surface);
+  --bl-surface-2: var(--tt-surface-2);
+  --bl-border: var(--tt-border);
+  --bl-border-strong: var(--tt-border-strong);
+  --bl-text: var(--tt-text);
+  --bl-text-2: var(--tt-text-2);
+  --bl-text-3: var(--tt-text-3);
+  --bl-accent: var(--tt-accent);
+  --bl-accent-2: var(--tt-accent-2);
+  --bl-accent-soft: var(--tt-accent-soft);
+  --bl-accent-fg: var(--tt-accent-fg);
+  --bl-ok: var(--tt-ok);
+  --bl-ok-soft: var(--tt-ok-soft);
+  --bl-warn: var(--tt-warn);
+  --bl-warn-soft: var(--tt-warn-soft);
+  --bl-danger: var(--tt-danger);
+  --bl-danger-soft: var(--tt-danger-soft);
+  --bl-radius: var(--tt-r-card, 20px);
+  --bl-blur: none;
+  --bl-shadow: var(--tt-shadow);
+  --bl-num-font: var(--tt-font-display);
+  --header-chrome-h: 72px;
+}
+
+html[data-redesign="on"][data-style="atelier"] .bl-card {
+  box-shadow: none;
+  border-color: var(--tt-border-strong);
+}
+
+html[data-redesign="on"][data-style="atelier"] .bl-num {
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+html[data-redesign="on"][data-style="sage"] .bl-card {
+  border-radius: 22px;
+}
+
+html[data-redesign="on"][data-style="slate"] .bl-card {
+  border-radius: 12px;
+  box-shadow: none;
+  border-color: var(--tt-border-strong);
+}
+
+html[data-redesign="on"][data-style="slate"] .bl-num {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html[data-redesign="on"] .bl-preview-bar {
+  background: var(--tt-warn-soft);
+  color: var(--tt-warn);
+  border-bottom-color: color-mix(in srgb, var(--tt-warn) 25%, transparent);
+}
+

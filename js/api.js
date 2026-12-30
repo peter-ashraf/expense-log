@@ -1,7 +1,32 @@
 import { uid } from './util.js';
+import * as billing from './billing.js';
 
-// Transport layer: real Apps Script endpoint, or a local in-browser demo server.
+export const PROD_ORIGIN = 'https://cc-expenses.pages.dev';
+
+export function isPreviewIsolatedEnv() {
+  if (typeof globalThis !== 'undefined' && globalThis.__EL_PREVIEW_ISOLATED__ === true) {
+    return true;
+  }
+  if (typeof location === 'undefined' || !location.hostname) {
+    return false;
+  }
+  return location.origin !== PROD_ORIGIN;
+}
+
+export function isPreviewTestSheetAllowed(cfg) {
+  if (!cfg || cfg.demo) return true;
+  return Boolean(cfg.previewTestSheet === true && typeof cfg.url === 'string' && cfg.url.trim());
+}
+
+// Transport layer: real Apps Script endpoint, local in-browser demo server, or preview blocker.
 export function makeTransport(cfg) {
+  if (isPreviewIsolatedEnv() && !isPreviewTestSheetAllowed(cfg)) {
+    return {
+      async call() {
+        throw new Error('Preview mode — Demo / Isolated data only. Remote Google Sheet sync is blocked in preview builds.');
+      },
+    };
+  }
   return cfg.demo ? demoTransport(cfg) : remoteTransport(cfg);
 }
 
@@ -39,49 +64,211 @@ const DEMO_KEY = 'el_demo_server';
 const CATS = {
   Food: ['Groceries', 'Dining Out', 'Coffee'],
   Transport: ['Fuel', 'Taxi', 'Public Transit'],
-  Bills: ['Mobile', 'Internet', 'Electricity', 'Water', 'Landline'],
+  Bills: ['Mobile', 'Internet', 'Electricity', 'Water', 'Landline', 'Fees'],
   Shopping: ['Clothes', 'Electronics', 'Household'],
   Entertainment: ['Streaming', 'Cinema', 'Games'],
   Health: ['Doctor Visits', 'Pharmacy', 'Insurance', 'Gym'],
   Education: ['Courses', 'Books', 'Tuition'],
   Travel: ['Flights', 'Hotels', 'Tours', 'Transport'],
   Subscriptions: ['Netflix', 'Spotify', 'Youtube Premium', 'Claude AI', 'Other Services'],
+  Installments: ['Installment', 'Fees & interest'],
   Miscellaneous: ['Other'],
 };
 
 function seed() {
-  const e = (date, description, amount, type, category, sub) => ({ id: uid(), date, description, amount, type, category, sub });
-  const y = new Date().getFullYear();
-  const m = new Date().getMonth() + 1;
-  const mk = (back) => {
-    const d = new Date(y, m - 1 - back, 1);
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-  };
-  const entries = [];
-  [2, 1, 0].forEach((back) => {
-    const k = mk(back);
-    entries.push(e(k + '-01', 'Salary', 16500, 'Income', 'Income', 'Income'));
-    entries.push(e(k + '-02', 'Rent', 4200, 'Expense', 'Bills', 'Internet'));
-    entries.push(e(k + '-03', 'Weekly groceries', 612.4, 'Expense', 'Food', 'Groceries'));
-    entries.push(e(k + '-05', 'Metro card', 180, 'Expense', 'Transport', 'Public Transit'));
-    entries.push(e(k + '-06', 'Netflix', 149.99, 'Expense', 'Subscriptions', 'Netflix'));
-    entries.push(e(k + '-08', 'Dinner with friends', 435, 'Expense', 'Food', 'Dining Out'));
-    entries.push(e(k + '-11', 'Gym membership', 320, 'Expense', 'Health', 'Gym'));
-    entries.push(e(k + '-14', 'Headphones', 899, 'Expense', 'Shopping', 'Electronics'));
-    entries.push(e(k + '-18', 'Fuel', 310, 'Expense', 'Transport', 'Fuel'));
-    entries.push(e(k + '-09', 'Anghami Plus', 59.99, 'Expense', 'Subscriptions', 'Other Services'));
+  const card1 = billing.createCardConfig({
+    id: 'demo-card-1',
+    name: 'Platinum Card',
+    accountName: 'Platinum Card',
+    cutoffDay: 8,
+    dueDay: 5,
+    dueMonthOffset: 1,
+    creditLimit: 7500000,
+    minPaymentPercent: 5,
+    monthlyInterestRate: 3.99,
+    cashAdvanceMinMode: 'percent',
+    paymentAllocationOrder: 'cashAdvanceFirst',
   });
-  entries.push(e(mk(0) + '-04', 'Taxi', 95, 'Expense', 'Transport', 'Taxi'));
-  entries.push(e(mk(0) + '-09', 'Street food', 60, 'Expense', 'Food', 'Dining Out'));
-  entries.forEach((x) => { x.account = x.description === 'Taxi' || x.description === 'Street food' ? 'Cash' : 'Credit Card'; });
-  const accounts = [{ name: 'Credit Card', type: 'card', limit: 9000, archived: false }, { name: 'Cash', type: 'cash', limit: 1500, archived: false }];
-  const subscriptions = [
-    { id: 'demo-sub-nf', name: 'Netflix', amount: 149.99, day: 6, category: 'Subscriptions', sub: 'Netflix', account: 'Credit Card', logo: 'netflix', color: '#E50914', rating: '', paused: false, skipped: '' },
-    { id: 'demo-sub-sp', name: 'Spotify', amount: 99, day: 14, category: 'Subscriptions', sub: '', account: 'Credit Card', logo: 'spotify', color: '#1DB954', rating: '🔥', paused: false, skipped: '' },
-    { id: 'demo-sub-gm', name: 'Gemini AI Pro', amount: 650, day: 20, category: 'Subscriptions', sub: '', account: 'Credit Card', logo: '', color: '', rating: '', paused: false, skipped: '' },
-    { id: 'demo-sub-gym', name: 'Gym', amount: 320, day: 11, category: 'Health', sub: 'Gym', account: 'Credit Card', logo: '', color: '#F97316', rating: '', paused: false, skipped: '' },
+  const card2 = billing.createCardConfig({
+    id: 'demo-card-2',
+    name: 'Rewards Visa',
+    accountName: 'Rewards Visa',
+    cutoffDay: 20,
+    dueDay: 15,
+    dueMonthOffset: 1,
+    creditLimit: 4000000,
+    minPaymentPercent: 5,
+    monthlyInterestRate: 3.5,
+  });
+  const tplSms = {
+    id: 'demo-tpl-sms',
+    cardId: 'demo-card-1',
+    name: 'SMS Alert Fee',
+    feeType: 'smsAlert',
+    type: 'smsAlert',
+    amountPiasters: 1500,
+    dayOfMonth: 8,
+    enabled: true,
+    note: 'Monthly SMS notification fee',
+  };
+
+  const today = billing.cairoTodayStr();
+  const clamp = (d, lo, hi) => (d < lo ? lo : d > hi ? hi : d);
+
+  const openKey = billing.statementFor(today, card1).key;
+  const prevKey = billing.addMonthsKey(openKey, -1);
+  const olderKey = billing.addMonthsKey(openKey, -2);
+  const olderP = billing.statementPeriod(olderKey, card1);
+  const prevP = billing.statementPeriod(prevKey, card1);
+  const openP = billing.statementPeriod(openKey, card1);
+
+  const c2OpenKey = billing.statementFor(today, card2).key;
+  const c2OpenP = billing.statementPeriod(c2OpenKey, card2);
+
+  const entries = [];
+  const billingLedgerMeta = [];
+  const add = (id, date, description, amount, type, category, sub, account, meta = null, extra = {}) => {
+    entries.push({ id, date, description, amount, type, category, sub, account, ...extra });
+    if (meta) {
+      billingLedgerMeta.push({
+        entryId: id,
+        cardId: meta.cardId,
+        txType: meta.txType || 'purchase',
+        status: meta.status || 'confirmed',
+        statementKey: meta.statementKey,
+        transactionDate: meta.transactionDate || date,
+        postingDate: meta.postingDate || '',
+        effectiveDate: meta.effectiveDate || (meta.txType === 'payment' ? date : ''),
+        feeType: meta.feeType || '',
+        linkedTxId: meta.linkedTxId || '',
+        needsReview: Boolean(meta.needsReview),
+        manualStatementOverride: Boolean(meta.manualStatementOverride),
+        notes: meta.notes || '',
+        templateId: meta.templateId || '',
+      });
+    }
+  };
+
+  // Older cycle (locked & paid in full)
+  const olderD1 = billing.shiftIsoDate(olderP.periodStart, 3);
+  const olderD2 = billing.shiftIsoDate(olderP.periodStart, 10);
+  const olderPayDate = billing.shiftIsoDate(olderP.periodEnd, 5);
+  add('demo-old-1', olderD1, 'Supermarket run', 1850, 'Expense', 'Food', 'Groceries', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: olderKey });
+  add('demo-old-2', olderD2, 'Home internet', 940, 'Expense', 'Bills', 'Internet', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: olderKey });
+  add('demo-old-pay', olderPayDate, 'Card payment', 2790, 'Income', 'Income', 'Income', 'Platinum Card', { cardId: card1.id, txType: 'payment', statementKey: prevKey, effectiveDate: olderPayDate });
+
+  // Previous closed cycle (partially paid — drives Card 1 "Due Next")
+  const prevD1 = billing.shiftIsoDate(prevP.periodStart, 2);
+  const prevD2 = billing.shiftIsoDate(prevP.periodStart, 9);
+  const prevD3 = billing.shiftIsoDate(prevP.periodStart, 16);
+  const prevFeeD = prevP.periodEnd;
+  const prevPayDate = clamp(billing.shiftIsoDate(prevP.periodEnd, 3), openP.periodStart, today);
+  add('demo-prev-1', prevD1, 'Monthly groceries', 2400, 'Expense', 'Food', 'Groceries', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: prevKey });
+  add('demo-prev-2', prevD2, 'Utility bill', 1150, 'Expense', 'Bills', 'Electricity', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: prevKey });
+  add('demo-prev-3', prevD3, 'Weekend dining', 612.4, 'Expense', 'Food', 'Dining Out', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: prevKey });
+  add('demo-prev-fee', prevFeeD, 'Stamp Duty', 25, 'Expense', 'Bills', 'Fees', 'Platinum Card', { cardId: card1.id, txType: 'fee', feeType: 'stampDuty', statementKey: prevKey });
+  add('demo-prev-pay', prevPayDate, 'Card payment', 1500, 'Income', 'Income', 'Income', 'Platinum Card', { cardId: card1.id, txType: 'payment', statementKey: openKey, effectiveDate: prevPayDate });
+
+  // Current open cycle (purchases, refund, needsReview credit, converted purchase + slice 1/6)
+  const openD1 = clamp(billing.shiftIsoDate(openP.periodStart, 1), openP.periodStart, today);
+  const openD2 = clamp(billing.shiftIsoDate(openP.periodStart, 3), openP.periodStart, today);
+  const openD3 = clamp(billing.shiftIsoDate(openP.periodStart, 5), openP.periodStart, today);
+  const openD4 = clamp(billing.shiftIsoDate(openP.periodStart, 6), openP.periodStart, today);
+  const openD5 = clamp(billing.shiftIsoDate(openP.periodStart, 8), openP.periodStart, today);
+  add('demo-open-1', openD1, 'Fuel station', 890, 'Expense', 'Transport', 'Fuel', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: openKey });
+  add('demo-open-2', openD2, 'Dinner with friends', 435, 'Expense', 'Food', 'Dining Out', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: openKey });
+  add('demo-open-3', openD3, 'Gym membership', 310, 'Expense', 'Health', 'Gym', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: openKey });
+  add('demo-open-4', openD4, 'Netflix', 149.99, 'Expense', 'Subscriptions', 'Netflix', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: openKey });
+  add('demo-open-ref', openD3, 'Merchant refund', 420, 'Income', 'Income', 'Income', 'Platinum Card', { cardId: card1.id, txType: 'refund', statementKey: openKey });
+  add('demo-open-rev', openD5, 'Bank credit adjustment', 350, 'Income', 'Income', 'Income', 'Platinum Card', { cardId: card1.id, txType: 'refund', needsReview: true, statementKey: openKey });
+  add('demo-epp-orig', openD1, 'Wireless Monitor', 6000, 'Expense', 'Shopping', 'Electronics', 'Platinum Card', { cardId: card1.id, txType: 'purchase', statementKey: openKey }, { seller: 'Tech Store' });
+  const slice1Date = clamp(openP.periodEnd, openP.periodStart, today);
+  add('inst-demo-plan-1-1', slice1Date, 'Wireless Monitor · 1/6', 1000, 'Expense', 'Installments', 'Installment', 'Platinum Card', { cardId: card1.id, txType: 'installment', statementKey: openKey });
+
+  // Rewards Visa open cycle
+  const c2D1 = c2OpenP.periodStart;
+  const c2D2 = clamp(billing.shiftIsoDate(c2OpenP.periodStart, 3), c2OpenP.periodStart, today);
+  add('demo-c2-1', c2D1, 'Clothing store', 1250, 'Expense', 'Shopping', 'Clothes', 'Rewards Visa', { cardId: card2.id, txType: 'purchase', statementKey: c2OpenKey });
+  add('demo-c2-2', c2D2, 'Coffee & snacks', 540, 'Expense', 'Food', 'Coffee', 'Rewards Visa', { cardId: card2.id, txType: 'purchase', statementKey: c2OpenKey });
+
+  // Cash entries
+  add('demo-cash-1', today, 'Taxi', 95, 'Expense', 'Transport', 'Taxi', 'Cash');
+  add('demo-cash-2', billing.shiftIsoDate(today, -1), 'Street food', 60, 'Expense', 'Food', 'Dining Out', 'Cash');
+
+  const billingStatements = [
+    {
+      cardId: card1.id,
+      key: olderKey,
+      effectivePayByDate: olderP.dueDate,
+      bankTotalDue: 279000,
+      locked: true,
+      needsReconciliation: false,
+      reconciledAt: olderP.dueDate,
+      notes: 'Reconciled demo statement',
+    },
+    {
+      cardId: card1.id,
+      key: prevKey,
+      // Intentionally 1 day before nominal due date so effective vs nominal pay-by displays clearly
+      effectivePayByDate: billing.shiftIsoDate(prevP.dueDate, -1),
+      bankTotalDue: null,
+      locked: false,
+      needsReconciliation: false,
+      reconciledAt: '',
+      notes: 'Pay-by shifted earlier due to weekend/holiday',
+    },
   ];
-  return { firstStart: 150000, months: [mk(2), mk(1), mk(0)], entries, accounts, subscriptions, cats: JSON.parse(JSON.stringify(CATS)) };
+
+  const installments = [
+    {
+      id: 'demo-plan-1',
+      entryId: 'demo-epp-orig',
+      label: 'Wireless Monitor',
+      account: 'Platinum Card',
+      principal: 6000,
+      months: 6,
+      rateType: '',
+      rate: 0,
+      feeType: '',
+      fee: 0,
+      start: openKey,
+      monthly: 1000,
+      closed: '',
+      paidOff: 0,
+      settleFee: 5,
+      payDay: 8,
+    },
+  ];
+
+  const accounts = [
+    { name: 'Platinum Card', type: 'card', limit: 25000, archived: false, closingDay: 8, creditLimit: 75000, dueDays: 28, last4: '4029', balanceAnchor: null, balanceAnchorDate: '' },
+    { name: 'Rewards Visa', type: 'card', limit: 15000, archived: false, closingDay: 20, creditLimit: 40000, dueDays: 26, last4: '8812', balanceAnchor: null, balanceAnchorDate: '' },
+    { name: 'Cash', type: 'cash', limit: 2000, archived: false },
+  ];
+
+  const subscriptions = [
+    { id: 'demo-sub-nf', name: 'Netflix', amount: 149.99, day: 6, category: 'Subscriptions', sub: 'Netflix', account: 'Platinum Card', logo: 'netflix', color: '#E50914', rating: '', paused: false, skipped: '' },
+    { id: 'demo-sub-sp', name: 'Spotify', amount: 99, day: 14, category: 'Subscriptions', sub: '', account: 'Platinum Card', logo: 'spotify', color: '#1DB954', rating: '🔥', paused: false, skipped: '' },
+    { id: 'demo-sub-gym', name: 'Gym', amount: 310, day: 11, category: 'Health', sub: 'Gym', account: 'Platinum Card', logo: '', color: '#F97316', rating: '', paused: false, skipped: '' },
+  ];
+
+  const months = [...new Set(entries.map((x) => x.date.slice(0, 7)))].sort();
+  return {
+    firstStart: 150000,
+    months,
+    entries,
+    accounts,
+    subscriptions,
+    installments,
+    cats: JSON.parse(JSON.stringify(CATS)),
+    prefs: {
+      schemaVersion: 2,
+      billingCards: [card1, card2],
+      recurringFeeTemplates: [tplSms],
+    },
+    billingStatements,
+    billingLedgerMeta,
+  };
 }
 
 function demoTransport(cfg = {}) {
@@ -98,6 +285,9 @@ function demoTransport(cfg = {}) {
     subscriptions: s.subscriptions || [],
     installments: s.installments || [],
     prefs: s.prefs || {},
+    schemaVersion: Number(s.prefs && s.prefs.schemaVersion) || 1,
+    billingStatements: s.billingStatements || [],
+    billingLedgerMeta: s.billingLedgerMeta || [],
     // like the real server, a blank account means the default (first) account
     entries: s.entries.map((x) => ({ ...x, account: x.account || (s.accounts || [{ name: 'Credit Card' }])[0].name })),
     firstStart: s.firstStart,
@@ -105,6 +295,36 @@ function demoTransport(cfg = {}) {
     serverTime: Date.now(),
     scriptVersion: 1e9,   // the demo never needs a script update
   });
+  const normalizeBankDue = (v) => {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new Error('bankTotalDue must be a finite integer or null.');
+    return Math.round(n);
+  };
+  const upsertMeta = (s, item) => {
+    if (!item || !item.entryId) throw new Error('entryId is required.');
+    s.billingLedgerMeta = s.billingLedgerMeta || [];
+    const entryId = String(item.entryId).trim();
+    const row = {
+      entryId,
+      cardId: String(item.cardId || '').trim(),
+      txType: String(item.txType || 'purchase').trim(),
+      status: String(item.status || 'confirmed').trim(),
+      statementKey: String(item.statementKey || '').trim(),
+      transactionDate: String(item.transactionDate || '').trim(),
+      postingDate: String(item.postingDate || '').trim(),
+      effectiveDate: String(item.effectiveDate || '').trim(),
+      feeType: String(item.feeType || '').trim(),
+      linkedTxId: String(item.linkedTxId || '').trim(),
+      needsReview: Boolean(item.needsReview),
+      manualStatementOverride: Boolean(item.manualStatementOverride),
+      notes: String(item.notes || ''),
+      templateId: String(item.templateId || '').trim(),
+    };
+    const idx = s.billingLedgerMeta.findIndex((x) => String(x.entryId) === entryId);
+    if (idx >= 0) s.billingLedgerMeta[idx] = row;
+    else s.billingLedgerMeta.push(row);
+  };
   return {
     async call(action, body = {}) {
       await new Promise((r) => setTimeout(r, 350));
@@ -138,6 +358,12 @@ function demoTransport(cfg = {}) {
       }
       if (action === 'selfUpdate') return { ok: true, updated: false, version: 1e9 };
       if (action === 'push') {
+        const sheetSchemaVersion = Number(s.prefs && s.prefs.schemaVersion) || 1;
+        const rawClientVer = body.clientSchemaVersion;
+        const clientVer = rawClientVer === undefined || rawClientVer === null || rawClientVer === '' ? 1 : Number(rawClientVer);
+        if (!Number.isFinite(clientVer) || clientVer < sheetSchemaVersion) {
+          throw new Error(`SCHEMA_VERSION_MISMATCH: sheet is v${sheetSchemaVersion}, client is v${clientVer}`);
+        }
         if (!s.cats) s.cats = JSON.parse(JSON.stringify(CATS));
         for (const op of body.ops || []) {
           try {
@@ -225,9 +451,53 @@ function demoTransport(cfg = {}) {
               const i = s.subscriptions.findIndex((x) => x.id === op.id);
               if (i >= 0) s.subscriptions[i] = row; else s.subscriptions.push(row);
             } else if (op.type === 'setPref') {
-              if (!Array.isArray(op.value) || (op.key !== 'ignoredSuggestions' && op.key !== 'fuelVehicles')) throw new Error('Unknown preference.');
-              const list = [...new Set(op.value.map((x) => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean))];
-              s.prefs = { ...(s.prefs || {}), [op.key]: op.key === 'fuelVehicles' ? list.slice(0, 8) : list.slice(-200) };
+              if (op.key === 'schemaVersion') {
+                const sv = Math.round(Number(op.value));
+                if (!Number.isFinite(sv) || sv < 1) throw new Error('schemaVersion must be a positive integer.');
+                s.prefs = { ...(s.prefs || {}), schemaVersion: sv };
+              } else if (op.key === 'billingCards' || op.key === 'recurringFeeTemplates') {
+                if (!Array.isArray(op.value)) throw new Error(op.key + ' must be a list.');
+                const json = JSON.stringify(op.value);
+                if (json.length > 45000) throw new Error(op.key + ' exceeds safe cell size.');
+                s.prefs = { ...(s.prefs || {}), [op.key]: JSON.parse(json) };
+              } else if (op.key === 'ignoredSuggestions' || op.key === 'fuelVehicles') {
+                if (!Array.isArray(op.value)) throw new Error('Unknown preference.');
+                const list = [...new Set(op.value.map((x) => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean))];
+                s.prefs = { ...(s.prefs || {}), [op.key]: op.key === 'fuelVehicles' ? list.slice(0, 8) : list.slice(-200) };
+              } else {
+                throw new Error('Unknown preference.');
+              }
+            } else if (op.type === 'saveBillingStatement') {
+              const d = op.data || {};
+              const cardId = String(d.cardId || '').trim();
+              const key = String(d.key || '').trim();
+              if (!cardId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) throw new Error('Invalid billing statement cardId/key.');
+              const row = {
+                cardId,
+                key,
+                effectivePayByDate: String(d.effectivePayByDate || '').trim(),
+                bankTotalDue: normalizeBankDue(d.bankTotalDue),
+                locked: Boolean(d.locked),
+                needsReconciliation: Boolean(d.needsReconciliation),
+                reconciledAt: String(d.reconciledAt || '').trim(),
+                notes: String(d.notes || ''),
+              };
+              s.billingStatements = s.billingStatements || [];
+              const idx = s.billingStatements.findIndex((x) => x.cardId === cardId && x.key === key);
+              if (idx >= 0) s.billingStatements[idx] = row; else s.billingStatements.push(row);
+            } else if (op.type === 'deleteBillingStatement') {
+              const cardId = String(op.cardId || (op.data && op.data.cardId) || '').trim();
+              const key = String(op.key || (op.data && op.data.key) || '').trim();
+              s.billingStatements = (s.billingStatements || []).filter((x) => !(x.cardId === cardId && x.key === key));
+            } else if (op.type === 'saveBillingLedgerMeta') {
+              upsertMeta(s, { entryId: op.id, ...(op.data || {}) });
+            } else if (op.type === 'saveBillingLedgerMetaBatch') {
+              const items = Array.isArray(op.items) ? op.items : [];
+              if (items.length > 200) throw new Error('Batch exceeds 200 rows.');
+              for (const item of items) upsertMeta(s, item);
+            } else if (op.type === 'deleteBillingLedgerMeta') {
+              const entryId = String(op.entryId || op.id || '').trim();
+              s.billingLedgerMeta = (s.billingLedgerMeta || []).filter((x) => String(x.entryId) !== entryId);
             } else if (op.type === 'deleteSubscription') {
               s.subscriptions = (s.subscriptions || []).filter((x) => x.id !== op.id);
             } else if (op.type === 'delete') {

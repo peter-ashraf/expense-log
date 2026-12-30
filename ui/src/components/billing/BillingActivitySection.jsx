@@ -1,0 +1,411 @@
+import React, { useState } from 'react';
+import { Plus, AlertTriangle, Check, Layers, Pencil, Trash2, Lock, Sparkles } from 'lucide-react';
+import { appToast as toast } from '../../lib/motionConfig';
+import { billing, store } from '../../lib/bridge';
+import Priv from '../Priv';
+
+export default function BillingActivitySection({
+  billingCtx,
+  currency = 'EGP',
+  privacyBlur = false,
+  isViewer = false,
+  isReadOnly = false,
+  onEditTx,
+  onDeleteTx,
+  onInstallmentsTx,
+  onOpenFeeEntry,
+  renderChronological,
+}) {
+  const [mode, setMode] = useState('statement'); // 'statement' | 'chrono' | 'fees'
+  const [adjustingFeeId, setAdjustingFeeId] = useState(null);
+  const [adjustAmt, setAdjustAmt] = useState('');
+  const { statementGroups, feesLedger, fmtMoney, fmtShortDate, runWithLockGuard } = billingCtx;
+
+  const handleConfirmReview = (tx, txType) => {
+    const res = runWithLockGuard(() => {
+      store.confirmReviewItem(tx.id, { txType });
+    }, `mark "${tx.title}" as ${txType}`);
+    if (res.ok) {
+      toast.success(txType === 'payment' ? 'Confirmed as payment' : 'Confirmed as balance credit (refund)');
+    }
+  };
+
+  const handleConfirmPredicted = (pf, overrideAmount = null) => {
+    const amtP = overrideAmount !== null ? billing.toPiasters(overrideAmount) : pf.amountPiasters;
+    if (!(amtP > 0)) {
+      toast.error('Fee amount must be greater than zero.');
+      return;
+    }
+    const res = runWithLockGuard(() => {
+      store.confirmPredictedFee(
+        { ...pf, amountPiasters: amtP },
+        { description: pf.description }
+      );
+    }, `confirm predicted fee "${pf.description}"`);
+    if (res.ok) {
+      setAdjustingFeeId(null);
+      setAdjustAmt('');
+      toast.success(`Confirmed ${pf.description} (${fmtMoney(amtP)})`);
+    }
+  };
+
+  const statusChipCls = (st) => {
+    if (st === 'Paid') return 'bl-chip-ok';
+    if (st === 'Unpaid' || st === 'Partially paid' || st === 'Needs reconciliation') return 'bl-chip-warn';
+    if (st === 'Seed' || st === 'Locked') return 'bl-chip-neutral';
+    return 'bl-chip-accent';
+  };
+
+  return (
+    <div className="space-y-3" data-testid="billing-activity-section">
+      {/* Shared segmented view toggle */}
+      <div className="bl-seg grid-cols-3" role="tablist" aria-label="Activity view mode">
+        {[
+          { id: 'statement', label: 'By Statement' },
+          { id: 'chrono', label: 'Chronological' },
+          { id: 'fees', label: 'Fees & Interest' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={mode === t.id}
+            data-testid={`activity-mode-${t.id}`}
+            className={mode === t.id ? 'is-active' : ''}
+            onClick={() => setMode(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'chrono' && renderChronological?.()}
+
+      {mode === 'statement' && (
+        <div className="space-y-3" data-testid="activity-by-statement">
+          {statementGroups.length === 0 ? (
+            <div className="bl-card p-6 text-center text-[12.5px]" style={{ color: 'var(--bl-text-3)' }}>
+              No credit-card statement entries yet.
+            </div>
+          ) : (
+            statementGroups.map((g) => {
+              const dueTotal = g.statement ? Math.max(0, g.statement.totalDue) : 0;
+              return (
+                <section key={g.key} className="bl-card overflow-hidden">
+                  <div
+                    className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
+                    style={{ borderColor: 'var(--bl-border)', backgroundColor: 'var(--bl-surface-2)' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h3 className="text-[13px] font-extrabold">{g.dueLabel}</h3>
+                        <span className={`bl-chip ${statusChipCls(g.status)}`}>
+                          {g.status === 'Locked' && <Lock size={9} />}
+                          {g.status}
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] mt-0.5 truncate" style={{ color: 'var(--bl-text-3)' }}>
+                        {g.cardName} · {g.periodLabel}
+                      </div>
+                    </div>
+                    {g.statement && (
+                      <div className="text-right shrink-0">
+                        <div className="bl-num text-[13px] font-extrabold">
+                          <Priv on={privacyBlur} mask="••••">{fmtMoney(dueTotal)}</Priv>
+                        </div>
+                        <div className="text-[10px]" style={{ color: 'var(--bl-text-3)' }}>
+                          {g.statement.isOpen ? 'Cycle net' : 'Statement due'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="divide-y" style={{ borderColor: 'var(--bl-border)' }}>
+                    {g.items.map((tx) => {
+                      const amtP = billing.toPiasters(tx.origAmount ?? tx.amount);
+                      const isCredit = tx.isRefund || tx.isPayment;
+                      const isConverted = Boolean(tx.converted);
+                      return (
+                        <div
+                          key={tx.id}
+                          className="px-3.5 py-2.5 space-y-1.5"
+                          style={{ borderColor: 'var(--bl-border)' }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => !isViewer && onEditTx?.(tx)}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[13px] font-bold truncate" style={{ color: 'var(--bl-text)' }}>
+                                  {tx.title}
+                                </span>
+                                {tx.dueChip && <span className="bl-chip bl-chip-accent">{tx.dueChip}</span>}
+                                {tx.isCashAdvance && <span className="bl-chip bl-chip-danger">Cash advance</span>}
+                                {tx.txType === 'fee' && <span className="bl-chip bl-chip-warn">Fee</span>}
+                                {tx.txType === 'interest' && <span className="bl-chip bl-chip-warn">Interest</span>}
+                                {isConverted && <span className="bl-chip bl-chip-neutral">Converted to EPP</span>}
+                              </div>
+
+                              <div className="text-[10.5px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--bl-text-3)' }}>
+                                <span>{fmtShortDate(tx.txDate || tx.date)}</span>
+                                <span>· {tx.subCategory || tx.category}</span>
+                                {tx.isRefund && (
+                                  <span className="font-semibold" style={{ color: 'var(--bl-ok)' }}>
+                                    · Balance credit (not a payment)
+                                  </span>
+                                )}
+                                {tx.isPayment && (
+                                  <span className="font-semibold" style={{ color: 'var(--bl-accent)' }}>
+                                    · Payment applied
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+
+                            <div className="text-right shrink-0">
+                              <div
+                                className="bl-num text-[13px] font-extrabold"
+                                style={{
+                                  color: isConverted
+                                    ? 'var(--bl-text-3)'
+                                    : isCredit
+                                      ? 'var(--bl-ok)'
+                                      : 'var(--bl-text)',
+                                  textDecoration: isConverted ? 'line-through' : 'none',
+                                }}
+                              >
+                                <Priv on={privacyBlur} mask="••••">
+                                  {isCredit ? `−${fmtMoney(amtP)}` : fmtMoney(amtP)}
+                                </Priv>
+                              </div>
+                              {!isReadOnly && (
+                                <div className="inline-flex items-center gap-1 mt-1">
+                                  {onInstallmentsTx && !isCredit && !tx.instPlan && !tx.isFeeOrInterest && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onInstallmentsTx(tx)}
+                                      title="Convert to EPP"
+                                      aria-label={`Convert ${tx.title} to EPP`}
+                                      className="p-1 rounded-lg"
+                                      style={{ backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-accent)' }}
+                                    >
+                                      <Layers size={11} />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditTx?.(tx)}
+                                    title="Edit"
+                                    aria-label={`Edit ${tx.title}`}
+                                    className="p-1 rounded-lg"
+                                    style={{ backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-text-2)' }}
+                                  >
+                                    <Pencil size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteTx?.(tx)}
+                                    title="Delete"
+                                    aria-label={`Delete ${tx.title}`}
+                                    className="p-1 rounded-lg"
+                                    style={{ backgroundColor: 'var(--bl-danger-soft)', color: 'var(--bl-danger)' }}
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 1-tap Needs Review confirmation */}
+                          {tx.needsReview && !isReadOnly && (
+                            <div
+                              className="rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 flex-wrap"
+                              style={{ backgroundColor: 'var(--bl-warn-soft)' }}
+                              data-testid={`needs-review-${tx.id}`}
+                            >
+                              <span className="text-[10.5px] font-semibold inline-flex items-center gap-1" style={{ color: 'var(--bl-warn)' }}>
+                                <AlertTriangle size={12} />
+                                Needs review · counted as balance credit
+                              </span>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid={`confirm-refund-${tx.id}`}
+                                  onClick={() => handleConfirmReview(tx, 'refund')}
+                                  className="px-2.5 py-1 rounded-full text-[10.5px] font-bold border"
+                                  style={{ backgroundColor: 'var(--bl-surface-solid)', borderColor: 'var(--bl-border-strong)', color: 'var(--bl-text)' }}
+                                >
+                                  Refund
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`confirm-payment-${tx.id}`}
+                                  onClick={() => handleConfirmReview(tx, 'payment')}
+                                  className="px-2.5 py-1 rounded-full text-[10.5px] font-bold"
+                                  style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+                                >
+                                  Payment
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {mode === 'fees' && (
+        <div className="space-y-3" data-testid="activity-fees-ledger">
+          <div className="bl-card p-3.5 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--bl-text-3)' }}>
+                Confirmed Fees &amp; Interest
+              </div>
+              <div className="bl-num text-[20px] font-extrabold mt-0.5">
+                <Priv on={privacyBlur} mask="••••">{fmtMoney(feesLedger.totalConfirmedPiasters)}</Priv>
+              </div>
+            </div>
+            {!isReadOnly && (
+              <button
+                type="button"
+                data-testid="add-fee-entry-btn"
+                onClick={() => onOpenFeeEntry?.()}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-full text-[12px] font-bold shrink-0"
+                style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+              >
+                <Plus size={13} />
+                <span>Fee / Interest</span>
+              </button>
+            )}
+          </div>
+
+          {/* Predicted recurring fees (visually distinct dashed cards) */}
+          {feesLedger.predictedFees.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider px-1" style={{ color: 'var(--bl-text-3)' }}>
+                Predicted (display only until confirmed)
+              </div>
+              {feesLedger.predictedFees.map((pf) => {
+                const isAdj = adjustingFeeId === pf.id;
+                return (
+                  <div key={pf.id} className="bl-card-dashed p-3 space-y-2" data-testid={`predicted-fee-${pf.id}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[13px] font-bold">{pf.description}</span>
+                          <span className="bl-chip bl-chip-neutral">
+                            <Sparkles size={9} /> Predicted
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--bl-text-3)' }}>
+                          {pf.cardName} · {pf.statementKey} · {fmtShortDate(pf.transactionDate)}
+                        </div>
+                      </div>
+                      <div className="bl-num text-[13.5px] font-extrabold shrink-0">
+                        <Priv on={privacyBlur} mask="••••">{fmtMoney(pf.amountPiasters)}</Priv>
+                      </div>
+                    </div>
+
+                    {!isReadOnly && (
+                      isAdj ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={adjustAmt}
+                            onChange={(e) => setAdjustAmt(e.target.value)}
+                            placeholder={privacyBlur ? '••••' : String(billing.fromPiasters(pf.amountPiasters))}
+                            className="bl-input bl-num flex-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmPredicted(pf, adjustAmt || billing.fromPiasters(pf.amountPiasters))}
+                            className="px-3 py-2 rounded-xl text-[11.5px] font-bold"
+                            style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setAdjustingFeeId(null); setAdjustAmt(''); }}
+                            className="px-2.5 py-2 rounded-xl text-[11.5px] font-semibold border"
+                            style={{ borderColor: 'var(--bl-border-strong)', color: 'var(--bl-text-2)' }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`confirm-predicted-${pf.id}`}
+                            onClick={() => handleConfirmPredicted(pf)}
+                            className="flex-1 py-1.5 rounded-xl text-[11.5px] font-bold inline-flex items-center justify-center gap-1"
+                            style={{ backgroundColor: 'var(--bl-ok-soft)', color: 'var(--bl-ok)' }}
+                          >
+                            <Check size={12} /> Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdjustingFeeId(pf.id);
+                              setAdjustAmt(String(billing.fromPiasters(pf.amountPiasters)));
+                            }}
+                            className="flex-1 py-1.5 rounded-xl text-[11.5px] font-bold border"
+                            style={{ borderColor: 'var(--bl-border-strong)', color: 'var(--bl-text-2)' }}
+                          >
+                            Adjust
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Confirmed fees & interest */}
+          <div className="bl-card overflow-hidden">
+            <div className="px-3.5 py-2 border-b text-[10.5px] font-bold uppercase tracking-wider" style={{ borderColor: 'var(--bl-border)', color: 'var(--bl-text-3)' }}>
+              Confirmed entries ({feesLedger.confirmedFees.length})
+            </div>
+            {feesLedger.confirmedFees.length === 0 ? (
+              <div className="p-5 text-center text-[12px]" style={{ color: 'var(--bl-text-3)' }}>
+                No confirmed fees or interest logged yet.
+              </div>
+            ) : (
+              <div className="divide-y" style={{ borderColor: 'var(--bl-border)' }}>
+                {feesLedger.confirmedFees.map((tx) => (
+                  <div key={tx.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13px] font-bold truncate">{tx.title}</span>
+                        <span className="bl-chip bl-chip-warn">{tx.txType === 'interest' ? 'Interest' : 'Fee'}</span>
+                      </div>
+                      <div className="text-[10.5px]" style={{ color: 'var(--bl-text-3)' }}>
+                        {tx.billingCard?.name} · {tx.statementKey} · {fmtShortDate(tx.txDate || tx.date)}
+                      </div>
+                    </div>
+                    <div className="bl-num text-[13px] font-extrabold shrink-0">
+                      <Priv on={privacyBlur} mask="••••">{fmtMoney(billing.toPiasters(tx.origAmount ?? tx.amount))}</Priv>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
