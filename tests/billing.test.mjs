@@ -1,0 +1,990 @@
+// node tests/billing.test.mjs (also discovered by node --test tests/*.test.mjs)
+// Comprehensive Phase 1 billing engine + store.js + demoTransport + Api.gs VM + bridge/app integration tests.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.join(__dirname, '..');
+
+// Minimal browser globals for store.js / db.js / api.js (localStorage fallback).
+const mem = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => { mem.set(k, String(v)); },
+  removeItem: (k) => { mem.delete(k); },
+  clear: () => { mem.clear(); },
+  key: (i) => [...mem.keys()][i] || null,
+  get length() { return mem.size; },
+};
+if (!globalThis.window) {
+  globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+}
+Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
+
+const billing = await import('../js/billing.js');
+const inst = await import('../js/installments.js');
+const util = await import('../js/util.js');
+const store = await import('../js/store.js');
+const { parseMessages, parseInstallmentSms } = await import('../js/quick.js');
+
+let passed = 0;
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log('ok  :', name);
+  } catch (err) {
+    failed++;
+    console.log('FAIL:', name, '->', err && err.message ? err.message : err);
+  }
+}
+
+function resetLocal({ online = true } = {}) {
+  mem.clear();
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: online }, configurable: true });
+}
+
+function seedRemoteStore(serverObj) {
+  mem.set('el_demo_server', JSON.stringify(serverObj));
+}
+
+function makeBaseServer(overrides = {}) {
+  return {
+    firstStart: 0,
+    months: ['2026-10', '2026-11', '2026-12'],
+    entries: [],
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, dueDays: 28, balanceAnchor: 12345, balanceAnchorDate: '2026-11-08' },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    subscriptions: [],
+    installments: [],
+    cats: {
+      Food: ['Groceries', 'Dining Out'],
+      Bills: ['Mobile', 'Internet', 'Fees'],
+      Shopping: ['Electronics', 'Clothes'],
+      Installments: ['Installment', 'Fees & interest'],
+    },
+    prefs: {},
+    billingStatements: [],
+    billingLedgerMeta: [],
+    ...overrides,
+  };
+}
+
+// Helper to run apps-script/Api.gs inside an isolated in-memory Sheets mock.
+function makeApiGsMock({ tz = 'Africa/Cairo' } = {}) {
+  const src = fs.readFileSync(path.join(rootDir, 'apps-script', 'Api.gs'), 'utf8')
+    .replace("var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';", "var API_KEY = 'test-key';");
+  const appendLog = [];
+  const formatLog = [];
+  class Range {
+    constructor(sh, r, c, nr, nc) { this.sh = sh; this.r = r; this.c = c; this.nr = nr; this.nc = nc; }
+    _each(fn) { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) fn(this.r + i, this.c + j, i, j); }
+    getValues() { const o = []; for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) row.push(this.sh.get(this.r + i, this.c + j)); o.push(row); } return o; }
+    getValue() { return this.sh.get(this.r, this.c); }
+    setValues(v) { this._each((r, c, i, j) => this.sh.set(r, c, v[i][j])); return this; }
+    setValue(v) { this._each((r, c) => this.sh.set(r, c, v)); return this; }
+    setFormula(f) { this.sh.set(this.r, this.c, f); return this; }
+    getFormula() { const v = this.sh.get(this.r, this.c); return typeof v === 'string' && v.charAt(0) === '=' ? v : ''; }
+    setFormulas(v) { this._each((r, c, i, j) => this.sh.set(r, c, v[i][j])); return this; }
+    clearContent() { this._each((r, c) => this.sh.set(r, c, '')); return this; }
+    sort({ column }) {
+      const rows = this.getValues();
+      const val = (x) => (x[column - 1] instanceof Date ? x[column - 1].getTime() : x[column - 1]);
+      rows.sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0));
+      this.setValues(rows); return this;
+    }
+    setNumberFormat(fmt) { formatLog.push({ sheet: this.sh.name, r: this.r, c: this.c, nr: this.nr, nc: this.nc, fmt }); return this; }
+    setFontWeight() { return this; }
+  }
+  class Sheet {
+    constructor(ss, name) { this.ss = ss; this.name = name; this.cells = new Map(); this.maxRows = 100; this.maxCols = 26; this.hidden = new Set(); this.rules = []; this.hiddenSheet = false; }
+    get(r, c) { const v = this.cells.get(r + ':' + c); return v === undefined ? '' : v; }
+    set(r, c, v) { if (v === '' || v === null || v === undefined) this.cells.delete(r + ':' + c); else this.cells.set(r + ':' + c, v); }
+    getName() { return this.name; }
+    setName(n) { this.name = n; }
+    getRange(a, b, c, d) {
+      if (typeof a === 'string') {
+        const m = /^([A-Z])(\d+)(?::([A-Z])(\d+))?$/.exec(a);
+        const c1 = m[1].charCodeAt(0) - 64, r1 = +m[2];
+        const c2 = m[3] ? m[3].charCodeAt(0) - 64 : c1, r2 = m[4] ? +m[4] : r1;
+        return new Range(this, r1, c1, r2 - r1 + 1, c2 - c1 + 1);
+      }
+      return new Range(this, a, b, c || 1, d || 1);
+    }
+    getLastRow() { let m = 0; for (const k of this.cells.keys()) m = Math.max(m, +k.split(':')[0]); return m; }
+    getLastColumn() { let m = 0; for (const k of this.cells.keys()) m = Math.max(m, +k.split(':')[1]); return m; }
+    getMaxRows() { return this.maxRows; }
+    getMaxColumns() { return this.maxCols; }
+    insertColumnsAfter(a, n) { this.maxCols += n; }
+    insertRowsAfter(a, n) { this.maxRows += n; }
+    deleteRow(row) {
+      const nc = new Map();
+      for (const [k, v] of this.cells) { const [r, c] = k.split(':').map(Number); if (r < row) nc.set(k, v); else if (r > row) nc.set((r - 1) + ':' + c, v); }
+      this.cells = nc;
+    }
+    copyTo(ss) { const s = new Sheet(ss, 'Copy of ' + this.name); s.cells = new Map(this.cells); s.rules = this.rules.slice(); s.hidden = new Set(this.hidden); ss.sheets.push(s); return s; }
+    getConditionalFormatRules() { return this.rules; }
+    setConditionalFormatRules(r) { this.rules = r; }
+    isColumnHiddenByUser(c) { return this.hidden.has(c); }
+    hideColumns(c) { this.hidden.add(c); }
+    setFrozenRows() {}
+    appendRow(arr) { appendLog.push(this.name); const r = this.getLastRow() + 1; arr.forEach((v, i) => this.set(r, i + 1, v)); }
+    setColumnWidths() {}
+    getIndex() { return this.ss.sheets.indexOf(this) + 1; }
+    hideSheet() { this.hiddenSheet = true; }
+    setColumnWidth() {}
+  }
+  const ss = {
+    sheets: [], active: null,
+    getSheets() { return this.sheets; },
+    getSheetByName(n) { return this.sheets.find((s) => s.name === n) || null; },
+    insertSheet(n) { const s = new Sheet(this, n); this.sheets.push(s); return s; },
+    setActiveSheet(s) { this.active = s; },
+    moveActiveSheet(pos) { const i = this.sheets.indexOf(this.active); this.sheets.splice(i, 1); this.sheets.splice(pos - 1, 0, this.active); },
+    getNumSheets() { return this.sheets.length; },
+    getSpreadsheetTimeZone() { return tz; },
+  };
+  const cat = ss.insertSheet('Categories');
+  ['Categories', 'Food', 'Bills', 'Income'].forEach((v, i) => cat.set(1, i + 1, v));
+  cat.set(2, 2, 'Groceries');
+  cat.set(2, 3, 'Fees');
+  cat.set(2, 4, 'Income');
+  ss.insertSheet('Summary');
+  const rule = { whenFormulaSatisfied() { return this; }, setBackground() { return this; }, setFontColor() { return this; }, setRanges() { return this; }, build() { return {}; } };
+  let uuidN = 0;
+  const g = {
+    SpreadsheetApp: { getActive: () => ss, newConditionalFormatRule: () => Object.assign({}, rule), flush() {} },
+    Utilities: {
+      getUuid: () => 'uuid-' + (++uuidN),
+      formatDate: (d, zone, f) => {
+        const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' });
+        const pts = fmt.formatToParts(d);
+        const y = pts.find((p) => p.type === 'year').value;
+        const m = pts.find((p) => p.type === 'month').value;
+        const day = pts.find((p) => p.type === 'day').value;
+        return f === 'yyyy-MM' ? `${y}-${m}` : `${y}-${m}-${day}`;
+      },
+    },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ContentService: { createTextOutput: (s) => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 1 } },
+    console,
+    PropertiesService: (() => { const m = new Map(); return { getScriptProperties: () => ({ getProperty: (k) => (m.has(k) ? m.get(k) : null), setProperty: (k, v) => m.set(k, v) }) }; })(),
+    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => '' }) },
+    ScriptApp: { getScriptId: () => 'S1', getOAuthToken: () => 't', getService: () => ({ getUrl: () => '' }) },
+  };
+  const api = new Function(...Object.keys(g), src + ';return {doPost, setPref_, saveBillingStatement_, saveBillingLedgerMeta_, saveBillingLedgerMetaBatch_}')(...Object.values(g));
+  const call = (action, extra = {}, key = 'test-key') => JSON.parse(api.doPost({ postData: { contents: JSON.stringify({ key, action, ...extra }) } }).s);
+  const callToken = (token, action = 'view') => JSON.parse(api.doPost({ postData: { contents: JSON.stringify({ token, action }) } }).s);
+  return { ss, src, call, callToken, appendLog, formatLog };
+}
+
+// =========================================================================
+// 1. Assignment boundaries, short-month clamping, transactionDate vs postingDate, effectivePayByDate
+// =========================================================================
+await check('1. statement assignment boundaries (8/9 cutoff, Jan rollover)', () => {
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB', cutoffDay: 8, dueDay: 5, dueMonthOffset: 1 });
+  assert.equal(billing.statementFor('2026-12-08', card).key, '2026-12');
+  assert.equal(billing.statementFor('2026-12-09', card).key, '2027-01');
+  assert.equal(billing.statementFor('2027-01-08', card).key, '2027-01');
+  assert.equal(billing.statementFor('2027-01-09', card).key, '2027-02');
+  const dec = billing.statementPeriod('2026-12', card);
+  assert.equal(dec.periodStart, '2026-11-09');
+  assert.equal(dec.periodEnd, '2026-12-08');
+  assert.equal(dec.dueDate, '2027-01-05');
+});
+
+await check('1b. short-month clamping (cutoffDay 31) and effectivePayByDate override', () => {
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB', cutoffDay: 31, dueDay: 31, dueMonthOffset: 1 });
+  const feb = billing.statementPeriod('2026-02', card);
+  assert.equal(feb.periodEnd, '2026-02-28');
+  assert.equal(feb.dueDate, '2026-03-31');
+  const febLeap = billing.statementPeriod('2028-02', card);
+  assert.equal(febLeap.periodEnd, '2028-02-29');
+  const ov = billing.statementFor('2026-12-05', billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5 }), { 'c1:2026-12': { effectivePayByDate: '2027-01-06' } });
+  assert.equal(ov.dueDate, '2027-01-05');
+  assert.equal(ov.effectivePayByDate, '2027-01-06');
+});
+
+await check('1c. transactionDate governs assignment over postingDate', () => {
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB', cutoffDay: 8, dueDay: 5 });
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 't1', txType: 'purchase', transactionDate: '2026-12-08', postingDate: '2026-12-10', amountPiasters: 10000 },
+    ],
+    asOfDate: '2026-12-20',
+  });
+  const dec = res.statements.find((s) => s.key === '2026-12');
+  const jan = res.statements.find((s) => s.key === '2027-01');
+  assert.equal(dec.purchases, 10000);
+  assert.equal(jan.purchases, 0);
+});
+
+// =========================================================================
+// 2. CIB Platinum Oct-26 / Nov-26 / Dec-26 fixtures (including ±0.01 min variance)
+// =========================================================================
+await check('2. CIB Platinum Oct-26, Nov-26, Dec-26 statement fixtures & ±0.01 min variance note', () => {
+  const card = billing.createCardConfig({
+    id: 'cib-plat',
+    name: 'CIB Platinum',
+    cutoffDay: 8,
+    dueDay: 5,
+    dueMonthOffset: 1,
+    minPaymentPercent: 5,
+    seedStatementKey: '2026-10',
+    seedDate: '2026-10-08',
+    seedDueDate: '2026-11-05',
+    openingBalanceSeed: billing.toPiasters('7,864.68'),
+    seedMinimumDue: billing.toPiasters('393.23'),
+  });
+  assert.equal(billing.floorToPiaster(billing.toPiasters('7,864.68'), 5), billing.toPiasters('393.23'));
+  assert.equal(billing.floorToPiaster(billing.toPiasters('16,800.95'), 5), billing.toPiasters('840.04'));
+
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'p-oct', txType: 'payment', effectiveDate: '2026-11-02', transactionDate: '2026-11-02', amountPiasters: billing.toPiasters('7,864.68') },
+      { id: 'nov-spend', txType: 'purchase', transactionDate: '2026-10-20', amountPiasters: billing.toPiasters('16,800.95') },
+      { id: 'p-dec', txType: 'payment', effectiveDate: '2026-12-03', transactionDate: '2026-12-03', amountPiasters: billing.toPiasters('27,895.00') },
+      { id: 'dec-spend', txType: 'purchase', transactionDate: '2026-11-15', amountPiasters: billing.toPiasters('16,764.88') },
+    ],
+    asOfDate: '2026-12-20',
+  });
+  const oct = res.statements.find((s) => s.key === '2026-10');
+  const nov = res.statements.find((s) => s.key === '2026-11');
+  const dec = res.statements.find((s) => s.key === '2026-12');
+  assert.equal(oct.status, 'paid');
+  assert.equal(oct.minimumDue, 39323);
+  assert.equal(nov.totalDue, 1680095);
+  assert.equal(nov.minimumDue, 84004);
+  assert.equal(nov.status, 'paid');
+  assert.equal(dec.prepaymentsApplied, 2789500 - 1680095);
+  assert.equal(dec.totalDue, 567083);
+  const bankMin = billing.toPiasters('283.53');
+  assert.ok(Math.abs(dec.minimumDue - bankMin) <= 1, `Dec-26 min within ±0.01 (calc=${billing.fromPiasters(dec.minimumDue)}, bank=${billing.fromPiasters(bankMin)})`);
+  console.log(`      note: Dec-26 minimum variance calc=${billing.fromPiasters(dec.minimumDue)} vs bank=${billing.fromPiasters(bankMin)} (diff=${dec.minimumDue - bankMin} piaster)`);
+  assert.equal(res.totalOwed, res.ledgerIdentityTotal);
+});
+
+// =========================================================================
+// 3. Full payment by effectivePayByDate & late payment detection
+// =========================================================================
+await check('3. full payment on-time vs late against effectivePayByDate', () => {
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5, seedStatementKey: '2026-11', seedDate: '2026-11-08', seedDueDate: '2026-12-05', openingBalanceSeed: 100000 });
+  const base = billing.computeCardBilling({ card, transactions: [], asOfDate: '2026-12-06' });
+  const simOnTime = billing.simulatePayment({ card, billing: base, preset: 'statementInFull', effectiveDate: '2026-12-06' });
+  assert.equal(simOnTime.onTimeForAllClosed, false);
+  const resWithExt = billing.computeCardBilling({
+    card,
+    statementMeta: { 'c1:2026-11': { effectivePayByDate: '2026-12-07' } },
+    transactions: [{ id: 'p1', txType: 'payment', effectiveDate: '2026-12-06', amountPiasters: 100000 }],
+    asOfDate: '2026-12-10',
+  });
+  const s = resWithExt.statements.find((x) => x.key === '2026-11');
+  assert.equal(s.paidByDueDate, 100000);
+  assert.equal(s.status, 'paid');
+});
+
+// =========================================================================
+// 4. Overpayment/prepayment & negative credit balance carryover
+// =========================================================================
+await check('4. overpayment prepays open cycle without polluting closed paidAmount; credit balance minDue=0', () => {
+  const card = billing.createCardConfig({
+    id: 'c1',
+    cutoffDay: 8,
+    dueDay: 5,
+    seedStatementKey: '2026-12',
+    seedDate: '2026-12-08',
+    seedDueDate: '2027-01-05',
+    openingBalanceSeed: billing.toPiasters('5,670.83'),
+  });
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'cur', txType: 'purchase', transactionDate: '2026-12-12', amountPiasters: billing.toPiasters('22,029.17') },
+      { id: 'pay', txType: 'payment', effectiveDate: '2026-12-20', amountPiasters: billing.toPiasters('15,000.00') },
+    ],
+    asOfDate: '2026-12-25',
+  });
+  const dec = res.statements.find((s) => s.key === '2026-12');
+  const jan = res.statements.find((s) => s.key === '2027-01');
+  assert.equal(dec.paidAmount, billing.toPiasters('5,670.83'));
+  assert.equal(jan.prepaymentsApplied, billing.toPiasters('9,329.17'));
+  assert.equal(res.totalOwed, billing.toPiasters('12,700.00'));
+  assert.equal(res.totalOwed, res.ledgerIdentityTotal);
+
+  const credit = billing.computeCardBilling({
+    card,
+    transactions: [{ id: 'bigpay', txType: 'payment', effectiveDate: '2026-12-20', amountPiasters: billing.toPiasters('10,000.00') }],
+    asOfDate: '2026-12-25',
+  });
+  assert.ok(credit.totalOwed < 0);
+  assert.equal(credit.currentStatement.minimumDue, 0);
+  assert.equal(credit.currentStatement.status, 'credit');
+});
+
+// =========================================================================
+// 5. Partial payment & carryover identities
+// =========================================================================
+await check('5. partial payment leaves statement partiallyPaid and preserves identities 1 & 2', () => {
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 200000 });
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'pay1', txType: 'payment', effectiveDate: '2026-11-20', amountPiasters: 50000 },
+      { id: 'tx1', txType: 'purchase', transactionDate: '2026-11-25', amountPiasters: 80000 },
+    ],
+    asOfDate: '2026-12-01',
+  });
+  assert.equal(res.closedStatements[0].status, 'partiallyPaid');
+  assert.equal(res.closedStatements[0].paidAmount, 50000);
+  assert.equal(res.totalOwed, 230000);
+  assert.equal(res.totalOwed, res.ledgerIdentityTotal);
+  assert.equal(res.totalOwed, res.closedUnpaidTotal + res.currentCycleNet);
+});
+
+// =========================================================================
+// 6. Predicted recurring fee + prior-month dating (Jan->Dec rollover) + confirmPredictedFee templateId
+// =========================================================================
+await check('6. predicted fee display-only, Jan->Dec rollover, and confirmPredictedFee dedup via store.js', async () => {
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  const tpl = { id: 'tpl-sol', cardId: 'c1', name: 'Solidarity insurance', feeType: 'solidarityInsurance', amountPiasters: 2500, dayOfMonth: 15, enabled: true };
+  const gen = billing.generatePredictedFees({ card, templates: [tpl], statementKey: '2027-01', existingEntries: [] });
+  assert.equal(gen.length, 1);
+  assert.equal(gen[0].transactionDate, '2026-12-15');
+  assert.equal(gen[0].status, 'predicted');
+
+  const computed = billing.computeCardBilling({ card, transactions: gen, asOfDate: '2026-12-20' });
+  assert.equal(computed.totalOwed, 0);
+  assert.equal(computed.currentStatement.fees, 0);
+  assert.equal(computed.predictedFees.length, 1);
+
+  resetLocal();
+  seedRemoteStore(makeBaseServer({ prefs: { schemaVersion: 2, billingCards: [card], recurringFeeTemplates: [tpl] } }));
+  await store.init();
+  await store.connect({ demo: true });
+  const before = store.getBillingSummary('c1', '2026-12-20');
+  assert.equal(before.predictedFees.length, 1);
+  assert.equal(before.totalOwed, 0);
+
+  const feeEntryId = store.confirmPredictedFee(before.predictedFees[0]);
+  assert.ok(feeEntryId);
+  const after = store.getBillingSummary('c1', '2026-12-20');
+  assert.equal(after.totalOwed, 2500);
+  assert.equal(after.predictedFees.length, 0);
+  assert.equal(store.getState().billing.ledgerMeta[feeEntryId].templateId, 'tpl-sol');
+});
+
+// =========================================================================
+// 7. Reconciliation lock, unexplainedDifference, CRUD locks & atomic addMany
+// =========================================================================
+await check('7. reconciliation lock, unexplainedDifference, CRUD guards, atomic addMany, validateEppConversion', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5, seedStatementKey: '2026-10', seedDate: '2026-10-08', openingBalanceSeed: 100000 });
+  seedRemoteStore(makeBaseServer({
+    entries: [
+      { id: 'tx-nov', date: '2026-11-01', description: 'Dinner', amount: 500, type: 'Expense', category: 'Food', sub: 'Dining Out', account: 'CIB Platinum' },
+      { id: 'tx-dec', date: '2026-12-01', description: 'Coffee', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  store.reconcileStatement('c1', '2026-11', { bankTotalDue: 60000, lock: true });
+  const sum = store.getBillingSummary('c1', '2026-12-20');
+  const nov = sum.statements.find((s) => s.key === '2026-11');
+  assert.equal(nov.totalDue, 60000);
+  assert.equal(nov.unexplainedDifference, 10000);
+
+  // Blocked add / edit / delete / restoreTrash / confirmReviewItem on locked statement
+  assert.throws(() => store.addEntry({ date: '2026-11-02', description: 'Locked', amount: 10, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' }), /locked/i);
+  assert.throws(() => store.updateEntry('tx-nov', { date: '2026-11-01', description: 'Edit', amount: 600, type: 'Expense', category: 'Food', sub: 'Dining Out', account: 'CIB Platinum' }), /locked/i);
+  assert.throws(() => store.deleteEntry('tx-nov'), /locked/i);
+
+  // Moving unlocked entry into locked cycle fails
+  assert.throws(() => store.updateEntry('tx-dec', { date: '2026-11-03', description: 'Move in', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' }), /locked/i);
+
+  // Atomic addMany leaves queue untouched if one entry hits locked statement
+  const qLenBefore = store.getState().queue.length;
+  assert.throws(() => store.addMany([
+    { date: '2026-12-15', description: 'Valid', amount: 50, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+    { date: '2026-11-04', description: 'Bad', amount: 50, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+  ]), /locked/i);
+  assert.equal(store.getState().queue.length, qLenBefore);
+
+  // Reopen -> delete -> re-lock -> restoreTrash must fail without consuming trash
+  store.reopenStatement('c1', '2026-11');
+  const trashId = store.deleteEntry('tx-nov');
+  store.reconcileStatement('c1', '2026-11', { bankTotalDue: 60000, lock: true });
+  assert.throws(() => store.restoreTrash(trashId), /locked/i);
+  assert.ok(store.getState().trash.some((t) => t.trashId === trashId));
+
+  // confirmReviewItem blocked when locked
+  store.reopenStatement('c1', '2026-11');
+  const revId = store.addEntry({ date: '2026-11-02', description: 'Misc credit', amount: 200, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' }, { needsReview: true, txType: 'refund' });
+  store.reconcileStatement('c1', '2026-11', { bankTotalDue: 60000, lock: true });
+  assert.throws(() => store.confirmReviewItem(revId, { txType: 'payment' }), /locked/i);
+
+  // validateEppConversion checks cardId:key and <= seedStatementKey
+  const eppLocked = billing.validateEppConversion({ card, amountPiasters: 100000, months: 12, enrollmentStatementKey: '2026-11', statementMetaMap: store.getState().billing.statements });
+  assert.equal(eppLocked.ok, false);
+  const eppSeed = billing.validateEppConversion({ card, amountPiasters: 100000, months: 12, enrollmentStatementKey: '2026-10', statementMetaMap: {} });
+  assert.equal(eppSeed.ok, false);
+});
+
+// =========================================================================
+// 8. Calendar vs billing split across 1–8 Dec and 9–31 Dec
+// =========================================================================
+await check('8. calendar vs billing split (1–8 Dec vs 9–31 Dec)', () => {
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5 });
+  const split = billing.computeCalendarVsBillingSplit({
+    card,
+    calendarMonthKey: '2026-12',
+    transactions: [
+      { id: 'a', txType: 'purchase', transactionDate: '2026-12-03', amountPiasters: 10000 },
+      { id: 'b', txType: 'purchase', transactionDate: '2026-12-15', amountPiasters: 25000 },
+      { id: 'p', txType: 'payment', transactionDate: '2026-12-20', amountPiasters: 99999 },
+    ],
+  });
+  assert.equal(split.calendarTotal, 35000);
+  assert.equal(split.beforeCutoff.total, 10000);
+  assert.equal(split.afterCutoff.total, 25000);
+});
+
+// =========================================================================
+// 9. Custom seedDate (both directions + periodStart = seedDate + 1 + needsReconciliation), Stage A/B, batch
+// =========================================================================
+await check('9. custom seedDate scoping both directions, periodStart = seedDate + 1, seed needsReconciliation (RL2/RL3)', () => {
+  const card = billing.createCardConfig({
+    id: 'c1',
+    cutoffDay: 8,
+    dueDay: 5,
+    seedStatementKey: '2026-11',
+    seedDate: '2026-11-12',
+    openingBalanceSeed: 50000,
+  });
+  const res = billing.computeCardBilling({
+    card,
+    statementMeta: { 'c1:2026-11': { needsReconciliation: true, locked: false } },
+    transactions: [
+      // Nominal stmtKey = 2026-12 (> seedKey), YET txDate <= seedDate -> MUST be excluded!
+      { id: 'pre', txType: 'purchase', transactionDate: '2026-11-10', statementKey: '2026-12', amountPiasters: 9999 },
+      { id: 'post', txType: 'purchase', transactionDate: '2026-11-14', amountPiasters: 15000 },
+    ],
+    asOfDate: '2026-11-20',
+  });
+  assert.ok(res.excludedHistoricalIds.includes('pre'));
+  const seed = res.statements.find((s) => s.key === '2026-11');
+  const next = res.statements.find((s) => s.key === '2026-12');
+  assert.equal(seed.needsReconciliation, true);
+  assert.equal(seed.totalDue, 50000);
+  assert.equal(next.periodStart, '2026-11-13');
+  assert.equal(next.purchases, 15000);
+
+  // Reverse direction: seedDate < nominal periodEnd (2026-11-05 < 2026-11-08)
+  const cardEarly = billing.createCardConfig({ id: 'c2', cutoffDay: 8, seedStatementKey: '2026-11', seedDate: '2026-11-05', openingBalanceSeed: 10000 });
+  const r2 = billing.computeCardBilling({
+    card: cardEarly,
+    transactions: [{ id: 'after-seed', txType: 'purchase', transactionDate: '2026-11-07', statementKey: '2026-11', amountPiasters: 4000 }],
+    asOfDate: '2026-11-20',
+  });
+  assert.equal(r2.statements.find((s) => s.key === '2026-12').purchases, 4000);
+  assert.equal(r2.statements.find((s) => s.key === '2026-12').periodStart, '2026-11-06');
+});
+
+await check('9b. Stage A idempotency, card-only migration, needsReview refund, queue folding, batch, Stage B clears balanceAnchor', async () => {
+  resetLocal();
+  const entries = [
+    { id: 'c-exp', date: '2026-12-01', description: 'Shop', amount: 300, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+    { id: 'c-amb', date: '2026-12-02', description: 'Amazon return', amount: 50, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    { id: 'cash-exp', date: '2026-12-02', description: 'Taxi', amount: 25, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Cash' },
+  ];
+  // Include >200 entries to verify 200-row batch chunking.
+  for (let i = 0; i < 205; i++) {
+    entries.push({ id: `bulk-${i}`, date: '2026-12-03', description: `B${i}`, amount: 1, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' });
+  }
+  seedRemoteStore(makeBaseServer({
+    entries,
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, balanceAnchor: 5000, balanceAnchorDate: '2026-11-08' },
+      { name: 'Temp Card', type: 'card', limit: 0, archived: false },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  // Pending v1 deleteAccount op before Stage A
+  store.deleteAccount('Temp Card', 'Cash');
+  const m1 = await store.runStageAMigration();
+  assert.equal(m1.cardsMigrated, 1, 'cash & deleted Temp Card skipped');
+  assert.equal(m1.needsReviewCount, 1, 'ambiguous card Income flagged needsReview');
+  const batches = store.getState().queue.filter((o) => o.type === 'saveBillingLedgerMetaBatch');
+  assert.equal(batches.length, 2, '207 card entries chunked into 2 batches (<=200 each)');
+  assert.ok(batches.every((b) => b.items.length <= 200));
+
+  // Idempotent re-run creates 0 new meta items
+  const m2 = await store.runStageAMigration();
+  assert.equal(m2.metaCreated, 0);
+
+  // Sync Stage A to demoTransport
+  await store.sync();
+  await store.sync();
+  assert.equal(store.getState().remoteSchemaVersion, 2);
+
+  // Stage B preview & confirmed apply clears balanceAnchor
+  const cardId = store.getState().billing.cards[0].id;
+  const prev = store.previewStageBSeedSetup({ cardId, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 100000 });
+  assert.equal(prev.diff.balanceAnchorBefore, 5000);
+  assert.equal(prev.diff.balanceAnchorAfter, null);
+  assert.throws(() => store.applyStageBSeedSetup({ cardId, confirmed: false, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 100000 }), /confirmation/i);
+  store.applyStageBSeedSetup({ cardId, confirmed: true, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 100000 });
+  const acc = store.view().accounts.find((a) => a.name === 'CIB Platinum');
+  assert.equal(acc.balanceAnchor, null);
+  assert.equal(acc.balanceAnchorDate, '');
+  await store.sync();
+  const remoteAcc = JSON.parse(mem.get('el_demo_server')).accounts.find((a) => a.name === 'CIB Platinum');
+  assert.equal(remoteAcc.balanceAnchor, null);
+});
+
+// =========================================================================
+// 10. Multi-card, RM1 live e.account & deleteAccount, availableCredit, EPP, cash advance FIFO
+// =========================================================================
+await check('10. multi-card isolation, simulatePayment refuses all, RM1 live account beats stale meta.cardId & deleteAccount', async () => {
+  assert.throws(() => billing.simulatePayment({ card: 'all', billing: null }), /single credit card/i);
+  resetLocal();
+  const cardA = billing.createCardConfig({ id: 'card-a', name: 'Card A Renamed', accountName: 'Card A', cutoffDay: 8, dueDay: 5, creditLimit: 500000 });
+  const cardB = billing.createCardConfig({ id: 'card-b', name: 'Card B', accountName: 'Card B', cutoffDay: 20, dueDay: 15, creditLimit: 300000 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Card A', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 5000 },
+      { name: 'Card B', type: 'card', limit: 0, archived: false, closingDay: 20, creditLimit: 3000 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'e-stale-cash', date: '2026-12-05', description: 'Now cash', amount: 200, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Cash' },
+      { id: 'e-stale-b', date: '2026-12-25', description: 'Now B', amount: 300, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card B' },
+      { id: 'e-a', date: '2026-12-05', description: 'On A', amount: 150, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card A' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [cardA, cardB] },
+    billingLedgerMeta: [
+      { entryId: 'e-stale-cash', cardId: 'card-a', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-05' },
+      { entryId: 'e-stale-b', cardId: 'card-a', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-25' },
+      { entryId: 'e-a', cardId: 'card-a', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-05' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  const sumA = store.getBillingSummary('card-a', '2026-12-26');
+  const sumB = store.getBillingSummary('card-b', '2026-12-26');
+  assert.equal(sumA.totalOwed, 15000, 'stale meta pointing to card-a ignored for Cash & Card B entries');
+  assert.equal(sumB.totalOwed, 30000);
+  // Card B cutoff 20: 2026-12-25 belongs to 2027-01 (recomputed!)
+  assert.equal(sumB.statements.find((s) => s.key === '2027-01').purchases, 30000);
+
+  // deleteAccount Card B -> Card A reassigns e-stale-b & recomputes statementKey (2026-12-25 > cutoff 8 => 2027-01)
+  store.deleteAccount('Card B', 'Card A');
+  assert.ok(!store.getState().billing.cards.some((c) => c.id === 'card-b'));
+  assert.equal(store.getState().billing.ledgerMeta['e-stale-b'].cardId, 'card-a');
+  assert.equal(store.getState().billing.ledgerMeta['e-stale-b'].statementKey, '2027-01');
+
+  // deleteAccount Card C -> Cash cleans card & meta
+  store.addAccount('Card C', 'card', 0);
+  const cardC = store.saveBillingCard({ id: 'card-c', name: 'Card C', accountName: 'Card C', cutoffDay: 8 });
+  const ec = store.addEntry({ date: '2026-12-10', description: 'Temp', amount: 40, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card C' });
+  store.deleteAccount('Card C', 'Cash');
+  assert.ok(!store.getState().billing.cards.some((c) => c.id === cardC.id));
+  assert.equal(store.getState().billing.ledgerMeta[ec], undefined);
+});
+
+await check('10b. availableCredit clamped [0, limit], EPP terms (500/3-60/+1/5%/no 105% min double-count) & rate plan via buildBillingInputs', async () => {
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', cutoffDay: 8, dueDay: 5, creditLimit: 100000 });
+  const over = billing.computeCardBilling({ card, transactions: [{ id: 'x', txType: 'purchase', transactionDate: '2026-12-01', amountPiasters: 150000 }], asOfDate: '2026-12-10' });
+  assert.equal(over.availableCredit, 0);
+  const cred = billing.computeCardBilling({ card, transactions: [{ id: 'p', txType: 'payment', effectiveDate: '2026-12-01', amountPiasters: 50000 }], asOfDate: '2026-12-10' });
+  assert.equal(cred.availableCredit, 100000);
+
+  // Min due with EPP slice: 1000 revolving + 500 EPP = 1500 total -> 5% of 1000 (50) + 500 = 550 (NOT 5% of 1500 + 500!)
+  assert.equal(billing.computeMinimumDue({ totalDue: 150000, postedEppSlices: 50000, minPaymentPercent: 5 }), 55000);
+  const settle = billing.computeEarlySettlement({ remainingPrincipalPiasters: 100000, card });
+  assert.equal(settle.feePiasters, 5000);
+  assert.equal(settle.totalSettlementPiasters, 105000);
+
+  // postedVsUnpostedSlices in installments.js
+  const slices = inst.postedVsUnpostedSlices({ id: 'p1', principal: 12000, months: 6, start: '2026-11' }, '2026-12', 8);
+  assert.equal(slices.posted.length, 2);
+  assert.equal(slices.unposted.length, 4);
+  assert.equal(slices.postedPrincipal + slices.unpostedPrincipal, 12000);
+
+  // Rate-based plan (monthly: 0, rate: 24% annual) preserved through store.buildBillingInputs()
+  resetLocal();
+  seedRemoteStore(makeBaseServer({
+    entries: [{ id: 'orig-1', date: '2026-11-15', description: 'Laptop', amount: 12000, type: 'Expense', category: 'Shopping', sub: 'Electronics', account: 'CIB Platinum' }],
+    installments: [{ id: 'plan-rate', entryId: 'orig-1', label: 'Laptop', account: 'CIB Platinum', principal: 12000, months: 12, rateType: 'annual', rate: 24, feeType: '', fee: 0, start: '2026-12', monthly: 0, closed: '', paidOff: 0, settleFee: 5, payDay: 8 }],
+    prefs: { schemaVersion: 2, billingCards: [billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 })] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  const inputs = store.buildBillingInputs('c1', '2026-12-08');
+  assert.equal(inputs.installmentPlans[0].schedulePiasters[0].amount, 113472, '24% APR PMT 1134.72 preserved');
+});
+
+await check('10c. cash advance fee (4%/min 40), percent vs full min mode, card-wide FIFO payoff across 3+ cycles', () => {
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8, dueDay: 5, monthlyInterestRate: 3.99, cashAdvanceFeePercent: 4, cashAdvanceFeeMin: 4000 });
+  assert.equal(billing.computeCashAdvanceFee(50000, card), 4000, 'min EGP 40');
+  assert.equal(billing.computeCashAdvanceFee(200000, card), 8000, '4% of EGP 2000');
+  assert.equal(billing.computeMinimumDue({ totalDue: 100000, unpaidCashAdvance: 100000, minPaymentPercent: 5, cashAdvanceMinMode: 'percent' }), 5000);
+  assert.equal(billing.computeMinimumDue({ totalDue: 100000, unpaidCashAdvance: 100000, minPaymentPercent: 5, cashAdvanceMinMode: 'full' }), 100000);
+
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'ca1', txType: 'cashAdvance', transactionDate: '2026-10-01', amountPiasters: 100000 },
+      { id: 'ca2', txType: 'cashAdvance', transactionDate: '2026-11-10', amountPiasters: 100000 },
+      { id: 'pay1', txType: 'payment', effectiveDate: '2026-10-20', amountPiasters: 40000 },
+      { id: 'pay2', txType: 'payment', effectiveDate: '2026-12-01', amountPiasters: 80000 },
+      { id: 'pay3', txType: 'payment', effectiveDate: '2027-01-10', amountPiasters: 80000 },
+    ],
+    asOfDate: '2027-02-01',
+  });
+  assert.equal(res.hasActiveCashAdvance, false);
+  assert.equal(res.allocationOrderUnverified, true);
+  assert.equal(res.cashAdvanceLedger[0].paidOffDate, '2026-12-01');
+  assert.equal(res.cashAdvanceLedger[1].paidOffDate, '2027-01-10');
+  assert.ok(res.estimatedCashAdvanceInterestPiasters > 0);
+  assert.equal(res.cashAdvancePaidEvents.length, 4, 'pay2 splits FIFO across ca1 (600) and ca2 (200)');
+});
+
+// =========================================================================
+// 11. Refunds != payments
+// =========================================================================
+await check('11. refund reduces open cycle only, never closed paidAmount or minimumDue; simulator warns', () => {
+  const card = billing.createCardConfig({
+    id: 'c1',
+    cutoffDay: 8,
+    dueDay: 5,
+    seedStatementKey: '2026-12',
+    seedDate: '2026-12-08',
+    openingBalanceSeed: billing.toPiasters('5,670.83'),
+  });
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { id: 'ref', txType: 'refund', transactionDate: '2026-12-12', amountPiasters: 100000 },
+      { id: 'pay-net', txType: 'payment', effectiveDate: '2026-12-20', amountPiasters: billing.toPiasters('4,670.83') },
+    ],
+    asOfDate: '2026-12-25',
+  });
+  const dec = res.statements.find((s) => s.key === '2026-12');
+  const jan = res.statements.find((s) => s.key === '2027-01');
+  assert.equal(dec.paidAmount, billing.toPiasters('4,670.83'));
+  assert.equal(dec.totalDue - dec.paidAmount, 100000, 'netting refund leaves 1,000 unpaid on closed statement');
+  assert.equal(jan.refunds, 100000);
+  assert.equal(res.totalOwed, billing.toPiasters('0'));
+
+  const sim = billing.simulatePayment({ card, billing: res, customAmount: 100000, usingRefund: true, effectiveDate: '2026-12-25' });
+  assert.ok(sim.warnings.some((w) => /refund/i.test(w)));
+});
+
+// =========================================================================
+// 12. Sync, rollback, version guards & regressions (B1, B2a/b, RB1a/b, B3b, H4, H5, RM2, RM3, RL1-RL4, M3, M6, L1-L4, trailing sync)
+// =========================================================================
+await check('12. B1: inst-* entry counted 1x and txIdOf supports entryId-only objects', () => {
+  const card = billing.createCardConfig({ id: 'c1', cutoffDay: 8 });
+  const res = billing.computeCardBilling({
+    card,
+    transactions: [
+      { entryId: 'orig-x', txType: 'purchase', transactionDate: '2026-11-10', amountPiasters: 60000 },
+      { entryId: 'inst-px-1', txType: 'installment', transactionDate: '2026-12-08', amountPiasters: 10000 },
+      { entryId: 'rev-1', txType: 'refund', needsReview: true, transactionDate: '2026-12-05', amountPiasters: 5000 },
+    ],
+    installmentPlans: [{ id: 'px', entryId: 'orig-x', cardId: 'c1', start: '2026-12', months: 6, principalPiasters: 60000 }],
+    asOfDate: '2026-12-08',
+  });
+  assert.equal(res.statements.find((s) => s.key === '2026-12').installments, 10000, 'slice counted once, not twice');
+  assert.ok(res.convertedSourceIds.includes('orig-x'));
+  assert.ok(res.needsReviewIds.includes('rev-1'));
+});
+
+await check('12. B2a/B2b: offline rollback -> reload -> reconnect stays read-only sending clientSchemaVersion=1', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8 });
+  seedRemoteStore(makeBaseServer({ prefs: { schemaVersion: 1 } }));
+  await store.init();
+  await store.connect({ demo: true });
+  await store.runStageAMigration();
+  await store.sync();
+  assert.equal(store.getState().schemaVersion, 2);
+
+  // Simulate rollback locally while remote is already v2
+  await store.rollbackPreMigrationBackup();
+  assert.equal(store.getState().rolledBackToV1, true);
+  assert.equal(store.getState().readOnlySchema, true);
+  assert.throws(() => store.addEntry({ date: '2026-12-20', description: 'Blocked', amount: 10, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' }), /Read-only/i);
+
+  // Reload from storage: stays rolled back & read-only
+  await store.init();
+  assert.equal(store.getState().rolledBackToV1, true);
+  assert.equal(store.getState().readOnlySchema, true);
+
+  // Verify direct push with clientSchemaVersion=1 is rejected by demoTransport
+  const { makeTransport } = await import('../js/api.js');
+  const tr = makeTransport({ demo: true });
+  await assert.rejects(() => tr.call('push', { ops: [], clientSchemaVersion: 1 }), /SCHEMA_VERSION_MISMATCH/);
+});
+
+await check('12. RB1a/RB1b: 2-device pull-then-write & offline-queue-then-sync advance to v2 without lockout', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8 });
+  seedRemoteStore(makeBaseServer({ prefs: { schemaVersion: 2, billingCards: [card] } }));
+  await store.init();
+  // Device B starts fresh v1, connects (pulls v2 -> auto-advances to v2)
+  await store.connect({ demo: true });
+  assert.equal(store.getState().schemaVersion, 2);
+  assert.equal(store.getState().readOnlySchema, false);
+  const idA = store.addEntry({ date: '2026-12-10', description: 'DevB', amount: 50, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' });
+  await store.sync();
+  assert.ok(store.getState().billing.ledgerMeta[idA]);
+
+  // RB1b: Device B queues offline card entry before discovering remote v2, then syncs -> advances & backfills meta
+  resetLocal({ online: false });
+  seedRemoteStore(makeBaseServer({ prefs: { schemaVersion: 2, billingCards: [card] } }));
+  mem.set('el:cfg', JSON.stringify({ demo: true }));
+  mem.set('el:snap', JSON.stringify({ categories: { order: ['Food'], map: { Food: ['Groceries'] } }, accounts: [{ name: 'CIB Platinum', type: 'card' }], months: ['2026-12'], entries: [], firstStart: 0 }));
+  mem.set('el:schemaMeta', JSON.stringify({ schemaVersion: 1, remoteSchemaVersion: 1, rolledBackToV1: false }));
+  await store.init();
+  const offId = store.addEntry({ date: '2026-12-11', description: 'Offline card', amount: 75, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' });
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
+  await store.sync();
+  assert.equal(store.getState().schemaVersion, 2);
+  assert.equal(store.getState().readOnlySchema, false);
+  assert.ok(store.getState().billing.ledgerMeta[offId], 'backfilled meta created after RB1b push');
+  await store.sync(); // flushes backfilled saveBillingLedgerMeta
+  const srv = JSON.parse(mem.get('el_demo_server'));
+  assert.ok(srv.billingLedgerMeta.some((m) => m.entryId === offId));
+});
+
+await check('12. B3b: server-authoritative rebuild drops deleted remote billing items', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8 });
+  seedRemoteStore(makeBaseServer({
+    entries: [{ id: 'del-me', date: '2026-12-10', description: 'Gone', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' }],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [{ entryId: 'del-me', cardId: 'c1', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-10' }],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  assert.ok(store.getState().billing.ledgerMeta['del-me']);
+  // Remote device deletes entry and meta
+  const srv = JSON.parse(mem.get('el_demo_server'));
+  srv.entries = [];
+  srv.billingLedgerMeta = [];
+  seedRemoteStore(srv);
+  await store.sync();
+  assert.equal(store.getState().billing.ledgerMeta['del-me'], undefined);
+  assert.equal(store.getBillingSummary('c1', '2026-12-20').totalOwed, 0);
+});
+
+await check('12. H4: Api.gs v20 mock — writeTextRow_, zero appendRow in billing/prefs, col 14 TemplateID, ""->null, Date->yyyy-MM, schema guard, viewer RO', () => {
+  const mk = makeApiGsMock({ tz: 'Africa/Cairo' });
+  const r1 = mk.call('push', {
+    clientSchemaVersion: 2,
+    ops: [
+      { opId: 'p1', type: 'setPref', id: 'pref-sv', key: 'schemaVersion', value: 2 },
+      { opId: 's1', type: 'saveBillingStatement', id: 'c1:2026-12', data: { cardId: 'c1', key: '2026-12', effectivePayByDate: '2027-01-05', bankTotalDue: null, locked: false, needsReconciliation: false } },
+      { opId: 'm1', type: 'saveBillingLedgerMetaBatch', id: 'b1', items: [{ entryId: 'e1', cardId: 'c1', txType: 'fee', status: 'confirmed', statementKey: '2026-12', transactionDate: '2026-12-01', templateId: 'tpl-1' }] },
+      { opId: 'm2', type: 'saveBillingLedgerMetaBatch', id: 'b2', items: [{ entryId: 'e1', cardId: 'c1', txType: 'fee', status: 'confirmed', statementKey: '2026-12', transactionDate: '2026-12-01', templateId: 'tpl-1-upd' }] },
+    ],
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.schemaVersion, 2);
+  assert.equal(r1.billingStatements[0].bankTotalDue, null, '"" parses back as null, not 0');
+  assert.equal(r1.billingLedgerMeta.length, 1, 'batch dedup by entryId');
+  assert.equal(r1.billingLedgerMeta[0].templateId, 'tpl-1-upd', 'col 14 TemplateID persisted');
+  assert.equal(mk.appendLog.length, 0, 'zero appendRow() calls in prefs/billing writers');
+
+  // Inject Date object into Key & StatementKey to verify tz yyyy-MM formatting
+  mk.ss.getSheetByName('BillingStatements').set(2, 2, new Date('2026-12-01T00:00:00+02:00'));
+  mk.ss.getSheetByName('BillingLedgerMeta').set(2, 5, new Date('2027-01-01T00:00:00+02:00'));
+  const pulled = mk.call('pull');
+  assert.equal(pulled.billingStatements[0].key, '2026-12');
+  assert.equal(pulled.billingLedgerMeta[0].statementKey, '2027-01');
+
+  // Missing clientSchemaVersion defaults to 1 and is rejected against sheet v2
+  const rej = mk.call('push', { ops: [] });
+  assert.match(rej.error, /SCHEMA_VERSION_MISMATCH/);
+
+  // Viewer token can read v2 snapshot but cannot push
+  const vw = mk.call('shareCreate', { name: 'ReadOnly' });
+  const vs = mk.callToken(vw.token, 'view');
+  assert.equal(vs.schemaVersion, 2);
+  assert.equal(vs.billingLedgerMeta[0].templateId, 'tpl-1-upd');
+  assert.equal(mk.callToken(vw.token, 'push').ok, false);
+});
+
+await check('12. H5 & RM2: v19 live Sheet blocks Stage A & holds v20 ops without retry loop; pre-sync non-demo migration rejected', async () => {
+  resetLocal();
+  const realFetch = globalThis.fetch;
+  let calls = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        categories: { order: ['Food'], map: { Food: ['Groceries'] } },
+        accounts: [{ name: 'CIB Platinum', type: 'card', limit: 0, archived: false }],
+        subscriptions: [],
+        installments: [],
+        prefs: {},
+        firstStart: 0,
+        months: ['2026-12'],
+        entries: [],
+        scriptVersion: 19,
+        applied: (body.ops || []).map((o) => o.opId),
+        rejected: [],
+      }),
+    };
+  };
+  try {
+    mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+    await store.init();
+    // RM2: pre-sync non-demo migration rejected
+    await assert.rejects(() => store.runStageAMigration(), /Sync once before migrating/i);
+    await store.sync();
+    // H5: v19 blocks Stage A
+    await assert.rejects(() => store.runStageAMigration(), /Update Google Sheet script to v20 first/i);
+    // Normal v19 add op syncs, while held v20 billing op stays queued
+    store.saveBillingCard({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8 });
+    store.addEntry({ date: '2026-12-15', description: 'Live v19', amount: 20, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' });
+    calls = [];
+    await store.sync();
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].ops.every((o) => !store.isV20BillingOp(o)), 'v20 ops filtered out on v19');
+    assert.ok(store.getState().queue.every((o) => store.isV20BillingOp(o)), 'only held v20 ops remain');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+await check('12. RM3, RL1-RL4, M3, M6, L1-L4: Cairo guard, dedup, manualOverride, SMS date, NaN, purity, RO inst, leaveViewer', async () => {
+  // RM3
+  const expectedToday = billing.cairoTodayStr();
+  assert.equal(billing.cairoTodayStr('30/12/2026'), expectedToday);
+  assert.equal(billing.cairoTodayStr(null), expectedToday);
+  assert.equal(util.cairoTodayStr('30/12/2026'), expectedToday);
+  assert.equal(util.cairoTodayStr(null), expectedToday);
+
+  // RL1: short / 'other' dedup requires exact match
+  assert.equal(billing.detectSubscriptionDuplicates([{ id: 't1', type: 'other' }], [{ id: 's1', name: 'Other Services' }]).length, 0);
+  assert.equal(billing.detectSubscriptionDuplicates([{ id: 't2', type: 'other' }], [{ id: 's2', name: 'other' }]).length, 1);
+  // L4: camelCase type humanized
+  assert.equal(billing.detectSubscriptionDuplicates([{ id: 't3', type: 'solidarityInsurance' }], [{ id: 's3', name: 'Solidarity Insurance' }]).length, 1);
+
+  // RL2: manualStatementOverride persisted when explicit statementKey passed
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8 });
+  seedRemoteStore(makeBaseServer({ prefs: { schemaVersion: 2, billingCards: [card] } }));
+  await store.init();
+  await store.connect({ demo: true });
+  const ovId = store.addEntry({ date: '2026-12-01', description: 'Manual', amount: 50, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' }, { statementKey: '2027-01' });
+  assert.equal(store.getState().billing.ledgerMeta[ovId].manualStatementOverride, true);
+  assert.equal(store.getState().billing.ledgerMeta[ovId].statementKey, '2027-01');
+  // Non-date/non-account edit preserves manualStatementOverride
+  store.updateEntry(ovId, { date: '2026-12-01', description: 'Manual edited', amount: 55, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' });
+  assert.equal(store.getState().billing.ledgerMeta[ovId].manualStatementOverride, true);
+  assert.equal(store.getState().billing.ledgerMeta[ovId].statementKey, '2027-01');
+
+  // M3: dateless SMS uses cairoTodayStr(m.received)
+  const receivedUtc = '2026-12-08T22:30:00Z'; // 2026-12-09 00:30 Africa/Cairo!
+  const smsDay = util.cairoTodayStr(receivedUtc);
+  assert.equal(smsDay, '2026-12-09');
+  const parsed = parseMessages('Your credit card ending 1234 was charged EGP 100.00 at CAFE.', { today: smsDay, categories: { order: ['Food'], map: { Food: ['Dining Out'] } }, accounts: [{ name: 'CIB Platinum', type: 'card', last4: '1234' }], history: [] });
+  assert.equal(parsed[0].date, '2026-12-09');
+  assert.equal(billing.statementFor(parsed[0].date, card).key, '2027-01');
+  assert.equal(parseInstallmentSms('no installment here', smsDay), null);
+
+  // M6: createCardConfig rejects NaN/Infinity, keeps '' as null
+  assert.throws(() => billing.createCardConfig({ creditLimit: NaN }), /creditLimit/i);
+  assert.throws(() => billing.createCardConfig({ creditLimit: Infinity }), /creditLimit/i);
+  assert.equal(billing.createCardConfig({ creditLimit: '' }).creditLimit, null);
+
+  // L1: scalePercentToInt unexported; JSON serialization safe (no BigInt)
+  assert.equal('scalePercentToInt' in billing, false);
+  const fullJson = JSON.stringify(store.getBillingSummary('c1', '2026-12-20'));
+  assert.ok(fullJson.length > 0);
+
+  // L2: generateInstallmentEntries blocked under RO
+  mem.set('el:schemaMeta', JSON.stringify({ schemaVersion: 1, remoteSchemaVersion: 99, rolledBackToV1: false }));
+  await store.init();
+  assert.equal(store.generateInstallmentEntries(), 0);
+
+  // L3: leaveViewer clears vbilling
+  mem.set('el:vbilling', JSON.stringify({ cards: [card], feeTemplates: [], statements: {}, ledgerMeta: {} }));
+  await store.leaveViewer();
+  assert.equal(mem.get('el:vbilling'), 'null');
+});
+
+await check('12. mid-flight sync() trailing-timer regression: edit queued during active sync is NOT swallowed', async () => {
+  resetLocal();
+  const realFetch = globalThis.fetch;
+  let pushCount = 0;
+  let releaseFirst;
+  const firstStarted = new Promise((res) => {
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.action === 'push') {
+        pushCount++;
+        if (pushCount === 1) {
+          res();
+          await new Promise((r) => { releaseFirst = r; });
+        }
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          categories: { order: ['Food'], map: { Food: ['Groceries'] } },
+          accounts: [{ name: 'Cash', type: 'cash', limit: 0, archived: false }],
+          subscriptions: [],
+          installments: [],
+          prefs: {},
+          schemaVersion: 1,
+          firstStart: 0,
+          months: ['2026-12'],
+          entries: [],
+          scriptVersion: 20,
+          applied: (body.ops || []).map((o) => o.opId),
+          rejected: [],
+        }),
+      };
+    };
+  });
+  try {
+    mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+    await store.init();
+    store.addEntry({ date: '2026-12-10', description: 'First', amount: 10, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Cash' });
+    const p1 = store.sync();
+    await firstStarted;
+    // Queue second edit mid-flight and call sync() while active sync is still running.
+    store.addEntry({ date: '2026-12-10', description: 'MidFlight', amount: 20, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Cash' });
+    await store.sync(); // must NOT clear trailing timer!
+    releaseFirst();
+    await p1;
+    // Wait for trailing sync (300ms) to flush second op.
+    await new Promise((r) => setTimeout(r, 500));
+    assert.ok(pushCount >= 2, `expected trailing follow-up sync, got pushCount=${pushCount}`);
+    assert.equal(store.getState().queue.length, 0, 'mid-flight edit flushed');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

@@ -1,19 +1,53 @@
 import * as db from './db.js';
 import { makeTransport } from './api.js';
 import * as vault from './vault.js';
-import { uid, monthKeyOf, round2, todayStr } from './util.js';
+import { uid, monthKeyOf, round2, todayStr, cairoTodayStr } from './util.js';
 import * as inst from './installments.js';
+import * as billing from './billing.js';
 import { cleanVehicles, resolveVehicles } from './quick.js';
+
+export const APP_SCHEMA_VERSION = 2;
+
+const BILLING_OP_TYPES = new Set([
+  'saveBillingStatement',
+  'deleteBillingStatement',
+  'saveBillingLedgerMeta',
+  'saveBillingLedgerMetaBatch',
+  'deleteBillingLedgerMeta',
+]);
+const BILLING_PREF_KEYS = new Set(['schemaVersion', 'billingCards', 'recurringFeeTemplates']);
+const NON_ENTRY_OPS = new Set([
+  'addCategory',
+  'addSub',
+  'addAccount',
+  'updateAccount',
+  'deleteAccount',
+  'saveSubscription',
+  'deleteSubscription',
+  'setPref',
+  'saveInstallment',
+  'deleteInstallment',
+  ...BILLING_OP_TYPES,
+]);
+
+export function isV20BillingOp(op) {
+  if (!op) return false;
+  if (BILLING_OP_TYPES.has(op.type)) return true;
+  return op.type === 'setPref' && BILLING_PREF_KEYS.has(op.key);
+}
+
+const emptyBilling = () => ({ cards: [], feeTemplates: [], statements: {}, ledgerMeta: {} });
+const EMPTY = () => ({ categories: { order: [], map: {} }, accounts: [], firstStart: 0, months: [], entries: [] });
 
 // ---- state -----------------------------------------------------------------
 // snap  : last known server state (authoritative once synced)
 // queue : local changes not yet confirmed by the server (add / update / delete)
 // view(): snap + queue applied on top, so the UI is always instant and offline-capable.
 // Viewer mode (a view-only link): cfg = { viewer: true, url, token }, kept under its own keys ('viewer', 'vsnap',
-// 'vlastSync') so the owner's setup on the same phone is left as it is. It only ever reads ('view'); nothing is queued.
+// 'vlastSync', 'vbilling') so the owner's setup on the same phone is left as it is.
 const S = {
   cfg: null,
-  snap: { categories: { order: [], map: {} }, accounts: [], firstStart: 0, months: [], entries: [] },
+  snap: EMPTY(),
   queue: [],
   settings: { currency: '', theme: 'system', glass: true, lock: { method: 'off', delay: 60 } },
   status: 'idle', // idle | syncing | synced | offline | error
@@ -21,6 +55,12 @@ const S = {
   lastSync: 0,
   rejected: [],
   trash: [], // recently deleted entries, kept on this device so they can be restored
+  schemaVersion: 1,
+  remoteSchemaVersion: 1,
+  rolledBackToV1: false,
+  readOnlySchema: false,
+  billing: emptyBilling(),
+  vbilling: null,
 };
 const subs = new Set();
 let transport = null;
@@ -29,6 +69,7 @@ let syncing = false;
 let syncStarted = 0;
 let inflight = null;   // AbortController of the request sync() is waiting on
 let timer = null;
+let pendingTrailingSync = false;
 let retries = 0;
 
 export const getState = () => S;
@@ -36,16 +77,45 @@ export const onChange = (fn) => { subs.add(fn); return () => subs.delete(fn); };
 function emit() { cache = null; subs.forEach((f) => f()); }
 
 export const isViewer = () => !!(S.cfg && S.cfg.viewer);
+export const isReadOnly = () => isViewer() || Boolean(S.readOnlySchema);
 const k = (name) => (isViewer() ? 'v' + name : name);   // where this mode keeps its copy
-// Backstop for viewer mode: every change to the data stops here, whatever the screen shows.
-function guard() { if (isViewer()) throw new Error('View only'); }
+const activeBilling = () => (isViewer() ? (S.vbilling || emptyBilling()) : S.billing);
 
-async function persist() {
-  if (isViewer()) { try { await db.set('vsnap', S.snap); return true; } catch (e) { return false; } }
-  try { await Promise.all([db.set('snap', S.snap), db.set('queue', S.queue)]); return true; } catch (e) { return false; }   // stuck storage: memory still has it, the next save retries
+export function checkSchemaGuard() {
+  const localV = Number(S.schemaVersion) || 1;
+  const remoteV = Number(S.remoteSchemaVersion) || 1;
+  S.readOnlySchema = localV > APP_SCHEMA_VERSION || remoteV > APP_SCHEMA_VERSION || (Boolean(S.rolledBackToV1) && remoteV > localV);
+  return S.readOnlySchema;
 }
 
-const EMPTY = () => ({ categories: { order: [], map: {} }, accounts: [], firstStart: 0, months: [], entries: [] });
+// Backstop for viewer / schema-read-only mode: every change to the data stops here, whatever the screen shows.
+function guard() {
+  if (isViewer()) throw new Error('View only');
+  if (S.readOnlySchema) throw new Error('Read-only: schema version mismatch');
+}
+
+function schemaMetaSnapshot() {
+  return {
+    schemaVersion: Number(S.schemaVersion) || 1,
+    remoteSchemaVersion: Number(S.remoteSchemaVersion) || 1,
+    rolledBackToV1: Boolean(S.rolledBackToV1),
+  };
+}
+
+async function persist() {
+  if (isViewer()) {
+    try { await Promise.all([db.set('vsnap', S.snap), db.set('vbilling', S.vbilling)]); return true; } catch (e) { return false; }
+  }
+  try {
+    await Promise.all([
+      db.set('snap', S.snap),
+      db.set('queue', S.queue),
+      db.set('billing', S.billing),
+      db.set('schemaMeta', schemaMetaSnapshot()),
+    ]);
+    return true;
+  } catch (e) { return false; }   // stuck storage: memory still has it, the next save retries
+}
 
 export async function init() {
   S.ownerCfg = (await db.get('cfg')) || null;
@@ -55,8 +125,20 @@ export async function init() {
   S.queue = vcfg ? [] : (await db.get('queue')) || [];
   S.status = 'idle';
   S.error = '';
-  S.settings = Object.assign(S.settings, (await db.get('settings')) || {});
+  S.settings = Object.assign({ currency: '', theme: 'system', glass: true, lock: { method: 'off', delay: 60 } }, (await db.get('settings')) || {});
   S.lastSync = (await db.get(k('lastSync'))) || 0;
+  const sm = (await db.get('schemaMeta')) || {};
+  S.schemaVersion = Number(sm.schemaVersion) || Number(S.snap.schemaVersion) || 1;
+  S.remoteSchemaVersion = Number(sm.remoteSchemaVersion) || Number(S.snap.schemaVersion) || 1;
+  S.rolledBackToV1 = Boolean(sm.rolledBackToV1);
+  if (vcfg) {
+    S.vbilling = (await db.get('vbilling')) || rebuildBillingFromSnapAndQueue(S.snap, []);
+    S.billing = emptyBilling();
+  } else {
+    S.billing = (await db.get('billing')) || rebuildBillingFromSnapAndQueue(S.snap, S.queue);
+    S.vbilling = null;
+  }
+  checkSchemaGuard();
   const cutoff = Date.now() - 60 * 86400000;
   S.trash = ((await db.get('trash')) || []).filter((t) => t.deletedAt > cutoff);
   transport = S.cfg ? makeTransport(S.cfg) : null;
@@ -67,6 +149,7 @@ export async function init() {
 export async function connectViewer(cfg) {
   S.cfg = { viewer: true, ...cfg };
   S.snap = EMPTY();
+  S.vbilling = emptyBilling();
   S.queue = [];
   S.rejected = [];
   S.lastSync = 0;
@@ -85,15 +168,23 @@ export async function connectViewer(cfg) {
 // Forgets the view-only link and its copy; back to the owner's setup, or to the start screen.
 export async function leaveViewer() {
   clearTimeout(timer);
-  await Promise.all([db.set('viewer', null), db.set('vsnap', null), db.set('vlastSync', 0)]);
+  timer = null;
+  pendingTrailingSync = false;
+  S.vbilling = null;
+  await Promise.all([db.set('viewer', null), db.set('vsnap', null), db.set('vbilling', null), db.set('vlastSync', 0)]);
   await init();
 }
 
 export async function connect(cfg) {
   S.cfg = cfg;
-  S.snap = { categories: { order: [], map: {} }, accounts: [], firstStart: 0, months: [], entries: [] };
+  S.snap = EMPTY();
   S.queue = [];
   S.rejected = [];
+  S.billing = emptyBilling();
+  S.schemaVersion = 1;
+  S.remoteSchemaVersion = 1;
+  S.rolledBackToV1 = false;
+  S.readOnlySchema = false;
   await db.set('cfg', cfg);
   await persist();
   transport = makeTransport(cfg);
@@ -108,19 +199,39 @@ export async function connect(cfg) {
 
 // Rewrites everything saved on this phone from memory (used when encryption is switched on or off).
 export async function persistEverything() {
-  await Promise.all([db.set(isViewer() ? 'viewer' : 'cfg', S.cfg), persist(), db.set('settings', S.settings), db.set(k('lastSync'), S.lastSync), db.set('trash', S.trash)]);
+  const tasks = [
+    db.set(isViewer() ? 'viewer' : 'cfg', S.cfg),
+    persist(),
+    db.set('settings', S.settings),
+    db.set(k('lastSync'), S.lastSync),
+    db.set('trash', S.trash),
+  ];
+  try {
+    const bkp = await db.get('preMigrationBackup_v1');
+    if (bkp) tasks.push(db.set('preMigrationBackup_v1', bkp));
+  } catch (e) { /* ignore */ }
+  await Promise.all(tasks);
 }
 
 export async function disconnect() {
+  clearTimeout(timer);
+  timer = null;
+  pendingTrailingSync = false;
   await db.clearAll();
   vault.forget();
   S.cfg = null;
   S.ownerCfg = null;
-  S.snap = { categories: { order: [], map: {} }, accounts: [], firstStart: 0, months: [], entries: [] };
+  S.snap = EMPTY();
   S.queue = [];
   S.status = 'idle';
   S.error = '';
   S.lastSync = 0;
+  S.billing = emptyBilling();
+  S.vbilling = null;
+  S.schemaVersion = 1;
+  S.remoteSchemaVersion = 1;
+  S.rolledBackToV1 = false;
+  S.readOnlySchema = false;
   transport = null;
   emit();
 }
@@ -131,17 +242,232 @@ export async function saveSettings(patch) {
   emit();
 }
 
+// ---- billing state rebuild & helpers ----------------------------------------
+
+function cardMatchesAccount(card, accountName) {
+  if (!card || !accountName) return false;
+  return String(card.accountName || card.name || '').toLowerCase() === String(accountName).toLowerCase();
+}
+
+function findCardForAccount(accountName, b = activeBilling()) {
+  if (!accountName || !b || !Array.isArray(b.cards)) return null;
+  return b.cards.find((c) => cardMatchesAccount(c, accountName)) || null;
+}
+
+function safeClone(val, fallback) {
+  try { return val == null ? fallback : JSON.parse(JSON.stringify(val)); } catch (e) { return fallback; }
+}
+
+function rebuildBillingFromSnapAndQueue(snap, queue) {
+  const prefs = (snap && snap.prefs && typeof snap.prefs === 'object') ? snap.prefs : {};
+  const rawCards = Array.isArray(prefs.billingCards) ? prefs.billingCards : [];
+  let cards = [];
+  for (const c of rawCards) {
+    try { cards.push(billing.normalizeCardConfig(c)); } catch (e) { /* skip invalid remote card */ }
+  }
+  let feeTemplates = Array.isArray(prefs.recurringFeeTemplates) ? safeClone(prefs.recurringFeeTemplates, []) : [];
+  const statements = {};
+  for (const st of (snap && Array.isArray(snap.billingStatements) ? snap.billingStatements : [])) {
+    if (!st || !st.cardId || !st.key) continue;
+    statements[`${st.cardId}:${st.key}`] = {
+      cardId: String(st.cardId),
+      key: String(st.key),
+      effectivePayByDate: String(st.effectivePayByDate || ''),
+      bankTotalDue: st.bankTotalDue === null || st.bankTotalDue === undefined || st.bankTotalDue === '' ? null : Math.round(Number(st.bankTotalDue)),
+      locked: Boolean(st.locked),
+      needsReconciliation: Boolean(st.needsReconciliation),
+      reconciledAt: String(st.reconciledAt || ''),
+      notes: String(st.notes || ''),
+    };
+  }
+  const ledgerMeta = {};
+  for (const m of (snap && Array.isArray(snap.billingLedgerMeta) ? snap.billingLedgerMeta : [])) {
+    if (!m || !m.entryId) continue;
+    ledgerMeta[String(m.entryId)] = normalizeMetaRow(m.entryId, m);
+  }
+  for (const o of (queue || [])) {
+    if (!o) continue;
+    if (o.type === 'setPref' && o.key === 'billingCards' && Array.isArray(o.value)) {
+      cards = o.value.map((c) => {
+        try { return billing.normalizeCardConfig(c); } catch (e) { return null; }
+      }).filter(Boolean);
+    } else if (o.type === 'setPref' && o.key === 'recurringFeeTemplates' && Array.isArray(o.value)) {
+      feeTemplates = safeClone(o.value, []);
+    } else if (o.type === 'saveBillingStatement' && o.data && o.data.cardId && o.data.key) {
+      const d = o.data;
+      statements[`${d.cardId}:${d.key}`] = {
+        cardId: String(d.cardId),
+        key: String(d.key),
+        effectivePayByDate: String(d.effectivePayByDate || ''),
+        bankTotalDue: d.bankTotalDue === null || d.bankTotalDue === undefined || d.bankTotalDue === '' ? null : Math.round(Number(d.bankTotalDue)),
+        locked: Boolean(d.locked),
+        needsReconciliation: Boolean(d.needsReconciliation),
+        reconciledAt: String(d.reconciledAt || ''),
+        notes: String(d.notes || ''),
+      };
+    } else if (o.type === 'deleteBillingStatement') {
+      const cardId = o.cardId || (o.data && o.data.cardId);
+      const key = o.key || (o.data && o.data.key);
+      if (cardId && key) delete statements[`${cardId}:${key}`];
+    } else if (o.type === 'saveBillingLedgerMeta' && o.id) {
+      ledgerMeta[String(o.id)] = normalizeMetaRow(o.id, o.data || {});
+    } else if (o.type === 'saveBillingLedgerMetaBatch' && Array.isArray(o.items)) {
+      for (const item of o.items) {
+        if (item && item.entryId) ledgerMeta[String(item.entryId)] = normalizeMetaRow(item.entryId, item);
+      }
+    } else if (o.type === 'deleteBillingLedgerMeta') {
+      const eid = o.entryId || o.id;
+      if (eid) delete ledgerMeta[String(eid)];
+    }
+  }
+  return { cards, feeTemplates, statements, ledgerMeta };
+}
+
+function normalizeMetaRow(entryId, d) {
+  return {
+    entryId: String(entryId).trim(),
+    cardId: String(d.cardId || '').trim(),
+    txType: String(d.txType || 'purchase').trim(),
+    status: String(d.status || 'confirmed').trim(),
+    statementKey: String(d.statementKey || '').trim(),
+    transactionDate: String(d.transactionDate || '').trim(),
+    postingDate: String(d.postingDate || '').trim(),
+    effectiveDate: String(d.effectiveDate || '').trim(),
+    feeType: String(d.feeType || '').trim(),
+    linkedTxId: String(d.linkedTxId || '').trim(),
+    needsReview: Boolean(d.needsReview),
+    manualStatementOverride: Boolean(d.manualStatementOverride),
+    notes: String(d.notes || ''),
+    templateId: String(d.templateId || '').trim(),
+  };
+}
+
+function assertStatementUnlocked(cardId, statementKey) {
+  if (!cardId || !statementKey) return;
+  const ov = S.billing.statements[`${cardId}:${statementKey}`] || S.billing.statements[statementKey];
+  const card = S.billing.cards.find((c) => c.id === cardId);
+  if ((ov && ov.locked) || (card && card.seedStatementKey && statementKey <= card.seedStatementKey)) {
+    throw new Error(`Statement ${statementKey} is locked and cannot be modified.`);
+  }
+}
+
+function defaultTxTypeForEntry(entryId, data) {
+  if (data && data.type === 'Income') return inst.isPayment(data) ? 'payment' : 'refund';
+  const idStr = String(entryId || '');
+  if (/-fee$|-settle$/.test(idStr)) return 'fee';
+  if (inst.planOfEntryId(idStr)) return 'installment';
+  return 'purchase';
+}
+
+export function attachBillingMetaForEntry(entryId, data, opts = {}) {
+  const card = opts.cardId
+    ? S.billing.cards.find((c) => c.id === opts.cardId)
+    : findCardForAccount(data && data.account, S.billing);
+  if (!card) return null;
+
+  const rawDate = opts.transactionDate || (data && data.date);
+  const txDate = billing.isValidIsoDate(rawDate) ? rawDate : billing.cairoTodayStr(rawDate);
+  const txType = opts.txType || defaultTxTypeForEntry(entryId, data);
+  const explicitOverride = Boolean(
+    opts.manualStatementOverride || (opts.statementKey && billing.isValidStatementKey(opts.statementKey))
+  );
+  const statementKey = explicitOverride && billing.isValidStatementKey(opts.statementKey)
+    ? opts.statementKey
+    : billing.statementFor(txDate, card, S.billing.statements).key;
+
+  if (!opts.skipLockCheck) assertStatementUnlocked(card.id, statementKey);
+
+  const meta = normalizeMetaRow(entryId, {
+    entryId,
+    cardId: card.id,
+    txType,
+    status: opts.status || 'confirmed',
+    statementKey,
+    transactionDate: txDate,
+    postingDate: opts.postingDate || '',
+    effectiveDate: opts.effectiveDate || (txType === 'payment' ? txDate : ''),
+    feeType: opts.feeType || '',
+    linkedTxId: opts.linkedTxId || '',
+    needsReview: Boolean(opts.needsReview),
+    manualStatementOverride: explicitOverride,
+    notes: opts.notes || '',
+    templateId: opts.templateId || '',
+  });
+  if (!opts.dryRun) {
+    S.billing.ledgerMeta[entryId] = meta;
+    if (!opts.skipEnqueue) {
+      enqueue({ type: 'saveBillingLedgerMeta', id: entryId, data: meta });
+    }
+  }
+  return meta;
+}
+
 // ---- mutations --------------------------------------------------------------
-export function addEntry(data) {
+export function addEntry(data, billingOpts = {}) {
   guard();
   const id = uid();
-  enqueue({ type: 'add', id, data: clean(data) });
+  const cleaned = clean(data);
+  const meta = S.billing.cards.length
+    ? attachBillingMetaForEntry(id, cleaned, { ...billingOpts, skipEnqueue: true, dryRun: true })
+    : null;
+  if (meta) S.billing.ledgerMeta[id] = meta;
+  enqueue({ type: 'add', id, data: cleaned });
+  if (meta) enqueue({ type: 'saveBillingLedgerMeta', id, data: meta });
   return id;
 }
-export function updateEntry(id, data) {
+
+export function updateEntry(id, data, billingOpts = {}) {
   guard();
+  const v = view();
+  const old = findEntry(v, id);
+  const oldMeta = S.billing.ledgerMeta[id] || null;
   const cleaned = clean(data);
+  const oldCard = (oldMeta && S.billing.cards.find((c) => c.id === oldMeta.cardId))
+    || (old && findCardForAccount(old.account, S.billing))
+    || null;
+  if (oldCard) {
+    const oldKey = (oldMeta && oldMeta.statementKey) || (old && billing.statementFor(old.date, oldCard, S.billing.statements).key);
+    if (oldKey) assertStatementUnlocked(oldCard.id, oldKey);
+  }
+  const newCard = findCardForAccount(cleaned.account, S.billing);
+  let nextMeta = null;
+  if (newCard) {
+    const dateChanged = Boolean(old && old.date !== cleaned.date);
+    const accChanged = Boolean(old && String(old.account || '').toLowerCase() !== String(cleaned.account || '').toLowerCase());
+    const preserveManual = !dateChanged && !accChanged && Boolean(oldMeta && oldMeta.manualStatementOverride) && !billingOpts.statementKey;
+    const mergedOpts = {
+      ...(oldMeta ? {
+        txType: oldMeta.txType,
+        status: oldMeta.status,
+        postingDate: oldMeta.postingDate,
+        effectiveDate: oldMeta.effectiveDate,
+        feeType: oldMeta.feeType,
+        linkedTxId: oldMeta.linkedTxId,
+        needsReview: oldMeta.needsReview,
+        notes: oldMeta.notes,
+        templateId: oldMeta.templateId,
+      } : {}),
+      ...billingOpts,
+      cardId: newCard.id,
+      ...(preserveManual ? { statementKey: oldMeta.statementKey, manualStatementOverride: true } : {}),
+      ...((dateChanged || accChanged) && !billingOpts.statementKey ? { manualStatementOverride: false } : {}),
+      ...(dateChanged && !billingOpts.effectiveDate && (billingOpts.txType || (oldMeta && oldMeta.txType)) === 'payment' ? { effectiveDate: cleaned.date } : {}),
+      skipLockCheck: false,
+      skipEnqueue: true,
+      dryRun: true,
+    };
+    nextMeta = attachBillingMetaForEntry(id, cleaned, mergedOpts);
+  }
+
   enqueue({ type: 'update', id, data: cleaned });
+  if (oldMeta && !newCard) {
+    delete S.billing.ledgerMeta[id];
+    enqueue({ type: 'deleteBillingLedgerMeta', id, entryId: id });
+  } else if (nextMeta) {
+    S.billing.ledgerMeta[id] = nextMeta;
+    enqueue({ type: 'saveBillingLedgerMeta', id, data: nextMeta });
+  }
+
   // Keep any linked installment plan's principal & account in sync with the edited original purchase.
   const plan = view().plans.find((p) => p.entryId === id);
   if (plan && cleaned.type === 'Expense' && cleaned.amount > 0) {
@@ -159,22 +485,36 @@ export function updateEntry(id, data) {
     }
   }
 }
+
 export function deleteEntry(id) {
   guard();
   const v = view();
-  let e = null;
-  for (const k of v.months) {
-    const f = v.by[k].entries.find((x) => x.id === id);
-    if (f) { e = f; break; }
+  const e = findEntry(v, id);
+  const meta = S.billing.ledgerMeta[id] || null;
+  const card = (meta && S.billing.cards.find((c) => c.id === meta.cardId))
+    || (e && findCardForAccount(e.account, S.billing))
+    || null;
+  if (card) {
+    const stmtKey = (meta && meta.statementKey) || (e && billing.statementFor(e.date, card, S.billing.statements).key);
+    if (stmtKey) assertStatementUnlocked(card.id, stmtKey);
   }
   let trashId = null;
   if (e) {
     trashId = uid();
-    S.trash.unshift({ trashId, deletedAt: Date.now(), data: { date: e.date, description: e.description, amount: e.amount, type: e.type, category: e.category, sub: e.sub, account: e.account, seller: e.seller, location: e.location } });
+    S.trash.unshift({
+      trashId,
+      deletedAt: Date.now(),
+      data: { date: e.date, description: e.description, amount: e.amount, type: e.type, category: e.category, sub: e.sub, account: e.account, seller: e.seller, location: e.location },
+      ...(meta ? { meta: safeClone(meta, null) } : {}),
+    });
     S.trash = S.trash.slice(0, 100);
     db.set('trash', S.trash);
   }
   enqueue({ type: 'delete', id });
+  if (meta) {
+    delete S.billing.ledgerMeta[id];
+    enqueue({ type: 'deleteBillingLedgerMeta', id, entryId: id });
+  }
   return trashId;
 }
 
@@ -183,9 +523,16 @@ export function restoreTrash(trashId) {
   guard();
   const i = S.trash.findIndex((t) => t.trashId === trashId);
   if (i < 0) return null;
-  const [t] = S.trash.splice(i, 1);
+  const t = S.trash[i];
+  const card = (t.meta && S.billing.cards.find((c) => c.id === t.meta.cardId))
+    || findCardForAccount(t.data && t.data.account, S.billing);
+  if (card) {
+    const key = (t.meta && t.meta.statementKey) || billing.statementFor(t.data.date, card, S.billing.statements).key;
+    assertStatementUnlocked(card.id, key);
+  }
+  S.trash.splice(i, 1);
   db.set('trash', S.trash);
-  return addEntry(t.data);
+  return addEntry(t.data, t.meta || {});
 }
 
 export function clearTrash() {
@@ -195,14 +542,29 @@ export function clearTrash() {
   emit();
 }
 
-// Many adds at once (used by Excel import): one save, one redraw, one sync.
+// Many adds at once (used by Excel/SMS import): atomic lock pre-check, one save, one redraw, one sync.
 export function addMany(list) {
   guard();
-  for (const d of list) S.queue.push({ type: 'add', id: uid(), opId: uid(), ts: Date.now(), data: clean(d) });
+  const prepared = [];
+  for (const d of list) {
+    const id = uid();
+    const cleaned = clean(d);
+    const meta = S.billing.cards.length
+      ? attachBillingMetaForEntry(id, cleaned, { ...(d.billingOpts || {}), skipEnqueue: true, dryRun: true })
+      : null;
+    prepared.push({ id, cleaned, meta });
+  }
+  for (const item of prepared) {
+    S.queue.push({ type: 'add', id: item.id, opId: uid(), ts: Date.now(), data: item.cleaned });
+    if (item.meta) {
+      S.billing.ledgerMeta[item.id] = item.meta;
+      S.queue.push({ type: 'saveBillingLedgerMeta', id: item.id, opId: uid(), ts: Date.now(), data: item.meta });
+    }
+  }
   persist();
   emit();
   scheduleSync();
-  return list.length;
+  return prepared.length;
 }
 
 const clean = (d) => ({
@@ -227,8 +589,35 @@ function enqueue(op) {
     persist(); emit(); scheduleSync();
     return;
   }
+  if (op.type === 'saveBillingStatement' || op.type === 'deleteBillingStatement') {
+    const cardId = op.cardId || (op.data && op.data.cardId);
+    const key = op.key || (op.data && op.data.key);
+    S.queue = S.queue.filter((o) => {
+      if (o.type !== 'saveBillingStatement' && o.type !== 'deleteBillingStatement') return true;
+      const oc = o.cardId || (o.data && o.data.cardId);
+      const ok = o.key || (o.data && o.data.key);
+      return !(oc === cardId && ok === key);
+    });
+    S.queue.push(op);
+    persist(); emit(); scheduleSync();
+    return;
+  }
+  if (op.type === 'saveBillingLedgerMeta' || op.type === 'deleteBillingLedgerMeta') {
+    const eid = String(op.entryId || op.id || '');
+    S.queue = S.queue.filter((o) => {
+      if (o.type !== 'saveBillingLedgerMeta' && o.type !== 'deleteBillingLedgerMeta') return true;
+      return String(o.entryId || o.id || '') !== eid;
+    });
+    S.queue.push(op);
+    persist(); emit(); scheduleSync();
+    return;
+  }
+  if (op.type === 'saveBillingLedgerMetaBatch') {
+    S.queue.push(op);
+    persist(); emit(); scheduleSync();
+    return;
+  }
   if (op.type === 'saveInstallment' || op.type === 'deleteInstallment') {
-    // like subscriptions: only the latest pending change per plan matters
     const known = (S.snap.installments || []).some((x) => x.id === op.id);
     S.queue = S.queue.filter((o) => !((o.type === 'saveInstallment' || o.type === 'deleteInstallment') && o.id === op.id));
     if (op.type === 'saveInstallment' || known) S.queue.push(op);
@@ -236,21 +625,20 @@ function enqueue(op) {
     return;
   }
   if (op.type === 'saveSubscription' || op.type === 'deleteSubscription') {
-    // only the latest pending change per subscription matters; a never-uploaded one that is deleted just disappears
     const known = (S.snap.subscriptions || []).some((x) => x.id === op.id);
     S.queue = S.queue.filter((o) => !((o.type === 'saveSubscription' || o.type === 'deleteSubscription') && o.id === op.id));
     if (op.type === 'saveSubscription' || known) S.queue.push(op);
     persist(); emit(); scheduleSync();
     return;
   }
-  const i = S.queue.findIndex((o) => o.id === op.id && o.type !== 'delete');
+  const i = S.queue.findIndex((o) => o.id === op.id && !NON_ENTRY_OPS.has(o.type) && o.type !== 'delete');
   if (op.type === 'update') {
     if (i >= 0) S.queue[i].data = op.data; // fold into pending add/update
     else S.queue.push(op);
   } else if (op.type === 'delete') {
     if (i >= 0) {
       const wasAdd = S.queue[i].type === 'add';
-      S.queue = S.queue.filter((o) => o.id !== op.id);
+      S.queue = S.queue.filter((o) => !(o.id === op.id && !NON_ENTRY_OPS.has(o.type)));
       if (!wasAdd) S.queue.push(op);
     } else if (!S.queue.some((o) => o.id === op.id && o.type === 'delete')) {
       S.queue.push(op);
@@ -264,11 +652,10 @@ function enqueue(op) {
 }
 
 // ---- categories ----------------------------------------------------------------
-// Server list + categories / sub-categories added on this device that have not synced yet.
 function mergedCategories() {
   const order = S.snap.categories.order.slice();
   const map = {};
-  for (const k of Object.keys(S.snap.categories.map)) map[k] = S.snap.categories.map[k].slice();
+  for (const key of Object.keys(S.snap.categories.map)) map[key] = S.snap.categories.map[key].slice();
   const has = (list, n) => list.some((x) => x.toLowerCase() === n.toLowerCase());
   for (const o of S.queue) {
     if (o.type === 'addCategory' && !has(order, o.name)) { order.push(o.name); map[o.name] = []; }
@@ -277,7 +664,6 @@ function mergedCategories() {
   return { order, map };
 }
 
-// Returns an error message, or '' when the name is fine.
 export function nameError(name, existing, reserved = []) {
   const n = String(name || '').replace(/\s+/g, ' ').trim();
   if (!n) return 'Type a name first.';
@@ -302,8 +688,6 @@ export function addSub(category, name) {
 }
 
 // ---- accounts ------------------------------------------------------------------
-// Server list (the first one is the default) + accounts added or changed on this device that have not synced yet.
-// An older server that knows nothing about accounts just gives us the single default one.
 const DEFAULT_ACCOUNT = { name: 'Credit Card', type: 'card', limit: 0, archived: false, closingDay: 0, creditLimit: 0, dueDays: 0, balanceAnchor: null, balanceAnchorDate: '' };
 
 function mergedAccounts() {
@@ -331,12 +715,11 @@ function mergedAccounts() {
 }
 
 const clean4 = (v) => { const t = String(v == null ? '' : v).replace(/\D/g, ''); return t.length === 4 ? t : ''; };
-// The bank's outstanding amount as of a date (negative = in credit); both or neither.
 const cleanAnchor = (v, d) => {
   const ok = v !== '' && v !== null && v !== undefined && isFinite(Number(v)) && /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
   return ok ? { balanceAnchor: round2(Number(v)), balanceAnchorDate: String(d) } : { balanceAnchor: null, balanceAnchorDate: '' };
 };
-const cleanDue = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 60 ? n : 0; };   // 0 = the default (25 days)
+const cleanDue = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 60 ? n : 0; };
 const cleanDay = (d) => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 0; };
 
 function resolveAccountName(list, name) {
@@ -357,19 +740,44 @@ export function updateAccount(name, patch) {
   enqueue({ type: 'updateAccount', id: uid(), name, ...patch });
 }
 
-// Remove an account for good: entries in `dropIds` are deleted, the rest (and its subscriptions) move to `moveTo` first (in queue order, so the server
-// sees them moved before the account goes). Returns how many entries were moved.
 export function deleteAccount(name, moveTo, dropIds = new Set()) {
   guard();
   const v = view();
   const key = name.toLowerCase();
+  const delCard = findCardForAccount(name, S.billing);
+  const destCard = moveTo ? findCardForAccount(moveTo, S.billing) : null;
   let moved = 0;
   const own = [];
-  for (const k of v.months) for (const e of v.by[k].entries) if (String(e.account).toLowerCase() === key) own.push(e);
+  for (const mk of v.months) for (const e of v.by[mk].entries) if (String(e.account).toLowerCase() === key) own.push(e);
   for (const e of own) {
-    if (dropIds.has(e.id)) { deleteEntry(e.id); continue; }    // goes to Recently deleted, can be restored
+    if (dropIds.has(e.id)) { deleteEntry(e.id); continue; }
     enqueue({ type: 'update', id: e.id, data: clean({ date: e.date, description: e.description, amount: e.amount, type: e.type, category: e.category, sub: e.sub, account: moveTo, seller: e.seller, location: e.location }) });
+    if (delCard) {
+      if (destCard) {
+        const prevMeta = S.billing.ledgerMeta[e.id] || {};
+        attachBillingMetaForEntry(e.id, { ...e, account: moveTo }, {
+          ...prevMeta,
+          cardId: destCard.id,
+          statementKey: undefined,
+          manualStatementOverride: false,
+          skipLockCheck: true,
+        });
+      } else if (S.billing.ledgerMeta[e.id]) {
+        delete S.billing.ledgerMeta[e.id];
+        enqueue({ type: 'deleteBillingLedgerMeta', id: e.id, entryId: e.id });
+      }
+    }
     moved++;
+  }
+  if (delCard) {
+    S.billing.cards = S.billing.cards.filter((c) => c.id !== delCard.id);
+    for (const [eid, m] of Object.entries(S.billing.ledgerMeta)) {
+      if (m && m.cardId === delCard.id) {
+        delete S.billing.ledgerMeta[eid];
+        enqueue({ type: 'deleteBillingLedgerMeta', id: eid, entryId: eid });
+      }
+    }
+    enqueue({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(S.billing.cards, []) });
   }
   for (const x of v.subs) if (String(x.account).toLowerCase() === key) saveSubscription({ ...x, account: moveTo });
   for (const x of v.plans) if (String(x.account).toLowerCase() === key) saveInstallment({ ...x, account: moveTo }, { generate: false });
@@ -378,14 +786,13 @@ export function deleteAccount(name, moveTo, dropIds = new Set()) {
 }
 
 // ---- subscriptions -----------------------------------------------------------
-// Server list + changes made on this device that have not synced yet. An older server script sends no list at all.
 function mergedSubs() {
   const list = (S.snap.subscriptions || []).map((x) => ({ ...x }));
   for (const o of S.queue) {
     if (o.type === 'saveSubscription') {
       const i = list.findIndex((x) => x.id === o.id);
-      const v = { id: o.id, ...o.data, amount: Number(o.data.amount), day: Number(o.data.day) };
-      if (i >= 0) list[i] = v; else list.push(v);
+      const val = { id: o.id, ...o.data, amount: Number(o.data.amount), day: Number(o.data.day) };
+      if (i >= 0) list[i] = val; else list.push(val);
     } else if (o.type === 'deleteSubscription') {
       const i = list.findIndex((x) => x.id === o.id);
       if (i >= 0) list.splice(i, 1);
@@ -401,8 +808,6 @@ export function saveSubscription(sub) {
     name: String(sub.name || '').replace(/\s+/g, ' ').trim(), amount: round2(sub.amount), day: Math.round(Number(sub.day)),
     category: sub.category || '', sub: sub.sub || '', account: sub.account || '', logo: sub.logo || '', color: sub.color || '',
     rating: sub.rating || '', paused: !!sub.paused, skipped: sub.skipped || '',
-    // script v12+: "Ends" (YYYY-MM-DD, cancelled at the end of the period) and "Cycle" ('' monthly, 'yearly-MM'). An older
-    // script just ignores them, so they then live only until the next sync.
     ends: /^\d{4}-\d{2}-\d{2}$/.test(String(sub.ends || '')) ? sub.ends : '',
     cycle: /^yearly-(0[1-9]|1[0-2])$/.test(String(sub.cycle || '')) ? sub.cycle : '',
   };
@@ -411,7 +816,6 @@ export function saveSubscription(sub) {
 }
 
 // ---- synced preferences (script v12 "Prefs" tab) ------------------------------
-// Once the server has sent a prefs object (script v12+, and the demo) they sync; an older script has no Prefs tab, so they stay on this device.
 export const prefsSynced = () => !!(S.snap && S.snap.prefs && typeof S.snap.prefs === 'object');
 export function getPref(key) {
   for (let i = S.queue.length - 1; i >= 0; i--) if (S.queue[i].type === 'setPref' && S.queue[i].key === key) return S.queue[i].value;
@@ -426,31 +830,28 @@ export function ignoredSuggestions() {
 }
 export function setIgnoredSuggestions(list) {
   const v = [...new Set(list.map(String))].slice(-200);
-  if (!prefsSynced() || isViewer()) return saveSettings({ ignoredSuggestions: v });
+  if (!prefsSynced() || isReadOnly()) return saveSettings({ ignoredSuggestions: v });
   guard();
   enqueue({ type: 'setPref', id: 'pref-ignoredSuggestions', key: 'ignoredSuggestions', value: v });
   if (S.settings.ignoredSuggestions && S.settings.ignoredSuggestions.length) saveSettings({ ignoredSuggestions: [] });
 }
-// Vehicles for the fuel cutoff (script v15 pref "fuelVehicles"; an older script keeps them on this device only).
-// Nothing saved yet: whoever had the old Haval / Verna setup (a cutoff, or notes like "Fuel - Haval") keeps it, everyone else has none.
 const VEHICLES_SYNC_V = 15;
-const canSyncVehicles = () => prefsSynced() && !isViewer() && Number(S.scriptVersion) >= VEHICLES_SYNC_V;
+const canSyncVehicles = () => prefsSynced() && !isReadOnly() && Number(S.scriptVersion) >= VEHICLES_SYNC_V;
 export function fuelVehicles() {
   const synced = prefsSynced() ? getPref('fuelVehicles') : undefined;
   const stored = Array.isArray(synced) ? synced : S.settings && S.settings.fuelVehicles;
   if (Array.isArray(stored)) return cleanVehicles(stored);
   const v = view();
-  return resolveVehicles(undefined, S.settings && S.settings.fuelCutoff, v.months.flatMap((k) => v.by[k].entries));
+  return resolveVehicles(undefined, S.settings && S.settings.fuelCutoff, v.months.flatMap((mk) => v.by[mk].entries));
 }
 export function setFuelVehicles(list) {
   const v = cleanVehicles(list);
   if (canSyncVehicles()) { guard(); enqueue({ type: 'setPref', id: 'pref-fuelVehicles', key: 'fuelVehicles', value: v }); }
   return saveSettings({ fuelVehicles: v });
 }
-// keys hidden on this device before the sheet could hold them: union them up once the script supports it
 function migrateLocalPrefs() {
   const local = (S.settings && S.settings.ignoredSuggestions) || [];
-  if (!local.length || isViewer() || !(S.snap && S.snap.prefs)) return;
+  if (!local.length || isReadOnly() || !(S.snap && S.snap.prefs)) return;
   setIgnoredSuggestions(ignoredSuggestions());
 }
 
@@ -459,15 +860,14 @@ export function deleteSubscription(id) {
   enqueue({ type: 'deleteSubscription', id });
 }
 
-// ---- installment plans (script v13 "Installments" tab; see js/installments.js) -------------
-// Server list + changes made on this device that have not synced yet. An older script sends no list: the feature hides.
+// ---- installment plans --------------------------------------------------------
 function mergedPlans() {
   const list = (S.snap.installments || []).map((x) => ({ ...x }));
   for (const o of S.queue) {
     if (o.type === 'saveInstallment') {
       const i = list.findIndex((x) => x.id === o.id);
-      const v = { id: o.id, ...o.data };
-      if (i >= 0) list[i] = v; else list.push(v);
+      const val = { id: o.id, ...o.data };
+      if (i >= 0) list[i] = val; else list.push(val);
     } else if (o.type === 'deleteInstallment') {
       const i = list.findIndex((x) => x.id === o.id);
       if (i >= 0) list.splice(i, 1);
@@ -476,11 +876,10 @@ function mergedPlans() {
   return list;
 }
 
-const findEntry = (v, id) => { for (const k of v.months) { const e = v.by[k].entries.find((x) => x.id === id); if (e) return e; } return null; };
+const findEntry = (v, id) => { for (const mk of v.months) { const e = v.by[mk].entries.find((x) => x.id === id); if (e) return e; } return null; };
 const cardClosing = (v, name) => { const a = v.accounts.find((x) => x.name.toLowerCase() === String(name || '').toLowerCase()); return a ? a.closingDay || 0 : 0; };
 export const planNowKey = (plan, v = view()) => inst.cycleKeyOf(todayStr(), cardClosing(v, plan.account));
 
-// Saves (adds or edits) a plan and makes the entries it owes. Returns the plan id.
 export function saveInstallment(plan, { generate = true } = {}) {
   guard();
   const id = plan.id || uid();
@@ -493,11 +892,10 @@ export function saveInstallment(plan, { generate = true } = {}) {
     monthly: round2(plan.monthly) > 0 ? round2(plan.monthly) : 0,
     closed: /^\d{4}-\d{2}-\d{2}$/.test(String(plan.closed || '')) ? plan.closed : '', paidOff: Math.max(0, Math.round(Number(plan.paidOff) || 0)),
     settleFee: inst.settleFeePct(plan),
-    payDay: Math.round(Number(plan.payDay)) >= 1 && Math.round(Number(plan.payDay)) <= 31 ? Math.round(Number(plan.payDay)) : 0,   // 0 = the card's closing day / the 1st
+    payDay: Math.round(Number(plan.payDay)) >= 1 && Math.round(Number(plan.payDay)) <= 31 ? Math.round(Number(plan.payDay)) : 0,
   };
   const m = inst.planMath(data);
   if (!m.ok) throw new Error(m.error);
-  // the generated entries need the Installments category on the sheet; queue it first (same push, applied in order)
   const cats = mergedCategories();
   if (!cats.map[inst.INST_CATEGORY]) addCategory(inst.INST_CATEGORY);
   const subsNow = mergedCategories().map[inst.INST_CATEGORY] || [];
@@ -507,19 +905,16 @@ export function saveInstallment(plan, { generate = true } = {}) {
   return id;
 }
 
-// Delete a plan: the original purchase counts again and the entries the plan made are removed.
 export function deleteInstallment(id) {
   guard();
   const v = view();
   const own = [];
-  for (const k of v.months) for (const e of v.by[k].entries) if (e.instPlan === id) own.push(e.id);
+  for (const mk of v.months) for (const e of v.by[mk].entries) if (e.instPlan === id) own.push(e.id);
   for (const eid of own) enqueue({ type: 'delete', id: eid });
   enqueue({ type: 'deleteInstallment', id });
 }
 
-// Early payoff: one final entry for the principal still owed (dated today) plus the early settlement fee entry
-// (settleFee % of it, sub "Fees & interest"), and the plan closes. Returns { principal, fee }.
-export function payoffInstallment(id, patch = {}) {   // patch: e.g. { settleFee } typed in the plan sheet
+export function payoffInstallment(id, patch = {}) {
   guard();
   const v = view();
   const p0 = v.plans.find((x) => x.id === id);
@@ -531,10 +926,8 @@ export function payoffInstallment(id, patch = {}) {   // patch: e.g. { settleFee
   return { principal: st.remaining, fee: st.settleFee };
 }
 
-// Makes sure every plan has the entries it owes up to this calendar month (deterministic ids, so it is safe to run on
-// every phone and every sync), with the right amounts; a plan edited after the fact updates its entries.
 export function generateInstallmentEntries() {
-  if (isViewer() || !S.cfg) return 0;
+  if (isReadOnly() || !S.cfg) return 0;
   const v = view();
   if (!v.installmentsSupported || !v.plans.length) return 0;
   const today = todayStr();
@@ -544,13 +937,11 @@ export function generateInstallmentEntries() {
     const cd = cardClosing(v, p.account);
     const nowKey = inst.cycleKeyOf(today, cd);
     const expected = inst.expectedEntries(p, cd, nowKey, today);
-    // a plan edited after the fact (start moved later, fewer months, fee removed...): the entries it no longer makes go.
-    // Only ids missing from the full expected list: an entry it still makes but dated next month is kept as it is.
     const own = [];
-    for (const k of v.months) for (const e of v.by[k].entries) if (e.instPlan === p.id) own.push(e);
+    for (const mk of v.months) for (const e of v.by[mk].entries) if (e.instPlan === p.id) own.push(e);
     for (const id of inst.staleEntryIds(p, cd, nowKey, today, own)) { enqueue({ type: 'delete', id }); n++; }
     for (const x of expected) {
-      if (monthKeyOf(x.date) > thisMonth) continue;   // a cycle that closes next month: its entry comes then (the statement already counts it)
+      if (monthKeyOf(x.date) > thisMonth) continue;
       const { id, ...data } = x;
       const have = findEntry(v, id);
       if (!have) { S.queue.push({ type: 'add', id, opId: uid(), ts: Date.now(), data: clean(data) }); n++; continue; }
@@ -569,7 +960,7 @@ export function view() {
   const map = new Map(S.snap.entries.map((e) => [e.id, e]));
   const pending = new Set();
   for (const o of S.queue) {
-    if (o.type === 'addCategory' || o.type === 'addSub' || o.type === 'addAccount' || o.type === 'updateAccount' || o.type === 'deleteAccount' || o.type === 'saveSubscription' || o.type === 'deleteSubscription' || o.type === 'setPref' || o.type === 'saveInstallment' || o.type === 'deleteInstallment') continue;
+    if (NON_ENTRY_OPS.has(o.type)) continue;
     pending.add(o.id);
     if (o.type === 'delete') map.delete(o.id);
     else map.set(o.id, { id: o.id, ...o.data, amount: Number(o.data.amount) });
@@ -580,41 +971,528 @@ export function view() {
   const convertedBy = new Map(plans.map((p) => [p.entryId, p.id]));
   const plansById = new Map(plans.map((p) => [String(p.id), p]));
   for (const [id, e0] of map) {
-    const e = { ...e0, account: resolveAccountName(accounts, e0.account) || defAcc };   // a copy: the flags below never reach the snapshot
+    const e = { ...e0, account: resolveAccountName(accounts, e0.account) || defAcc };
     const cv = e.type === 'Expense' && convertedBy.get(id);
-    if (cv) e.converted = cv;            // turned into an installment plan: still listed; out of the budget, in full in the running balance
+    if (cv) e.converted = cv;
     const pl = inst.planOfEntryId(id);
-    if (pl) e.instPlan = pl;             // generated by a plan
+    if (pl) e.instPlan = pl;
     map.set(id, e);
   }
   const by = {};
   const keys = new Set(S.snap.months);
   for (const e of map.values()) {
-    const k = monthKeyOf(e.date);
-    keys.add(k);
-    (by[k] = by[k] || { key: k, entries: [] }).entries.push(e);
+    const mk = monthKeyOf(e.date);
+    keys.add(mk);
+    (by[mk] = by[mk] || { key: mk, entries: [] }).entries.push(e);
   }
   const sorted = [...keys].sort();
   const serverFirst = [...S.snap.months].sort()[0];
   const months = {};
   let prev = null;
-  sorted.forEach((k) => {
-    const m = by[k] || { key: k, entries: [] };
+  sorted.forEach((mk) => {
+    const m = by[mk] || { key: mk, entries: [] };
     m.entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    // spent: the budget (converted originals out, billed installments in). outflow: what the running balance takes
-    // (converted originals in FULL in their month, plan entries only beyond their principal). See inst.monthTotals.
     const t = inst.monthTotals(m.entries, plansById);
     m.spent = t.spent;
     m.income = t.income;
     m.outflow = t.outflow;
-    m.start = prev === null ? (serverFirst && k >= serverFirst ? S.snap.firstStart : 0) : prev;
+    m.start = prev === null ? (serverFirst && mk >= serverFirst ? S.snap.firstStart : 0) : prev;
     m.available = round2(m.start - m.outflow + m.income);
     prev = m.available;
-    months[k] = m;
+    months[mk] = m;
   });
-  cache = { months: sorted, by: months, categories: mergedCategories(), accounts, pending, accountsSupported: S.snap.accounts.length > 0 || !S.lastSync, subs: mergedSubs(), subsSupported: Array.isArray(S.snap.subscriptions) || !S.lastSync,
-    plans, installmentsSupported: Array.isArray(S.snap.installments) || !S.lastSync };
+  cache = {
+    months: sorted,
+    by: months,
+    categories: mergedCategories(),
+    accounts,
+    pending,
+    accountsSupported: S.snap.accounts.length > 0 || !S.lastSync,
+    subs: mergedSubs(),
+    subsSupported: Array.isArray(S.snap.subscriptions) || !S.lastSync,
+    plans,
+    installmentsSupported: Array.isArray(S.snap.installments) || !S.lastSync,
+    schemaVersion: S.schemaVersion,
+    readOnlySchema: S.readOnlySchema,
+  };
   return cache;
+}
+
+// ---- billing inputs, summaries, management & migration -----------------------
+
+export function buildBillingInputs(cardIdOrObj, asOfDate = null) {
+  const b = activeBilling();
+  const cards = b.cards || [];
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const cardByAccName = new Map(cards.map((c) => [String(c.accountName || c.name || '').toLowerCase(), c]));
+  let card = null;
+  if (typeof cardIdOrObj === 'string') {
+    card = cardById.get(cardIdOrObj) || cardByAccName.get(cardIdOrObj.toLowerCase()) || null;
+  } else if (cardIdOrObj && typeof cardIdOrObj === 'object') {
+    card = cardById.get(cardIdOrObj.id) || cardByAccName.get(String(cardIdOrObj.accountName || cardIdOrObj.name || '').toLowerCase()) || null;
+  } else {
+    card = cards[0] || null;
+  }
+  if (!card) return null;
+
+  const v = view();
+  const today = billing.isValidIsoDate(asOfDate) ? asOfDate : billing.cairoTodayStr(asOfDate);
+  const installmentPlans = [];
+  for (const p of (v.plans || [])) {
+    const pCard = cardByAccName.get(String(p.account || '').toLowerCase());
+    if (!pCard || pCard.id !== card.id) continue;
+    const pm = inst.planMath(p);
+    const schedulePiasters = pm.ok
+      ? pm.schedule.map((s) => ({
+          n: s.n,
+          amount: billing.toPiasters(s.amount),
+          principal: billing.toPiasters(s.principal),
+          interest: billing.toPiasters(s.interest),
+          balance: billing.toPiasters(s.balance),
+        }))
+      : [];
+    installmentPlans.push({
+      ...p,
+      cardId: card.id,
+      principalPiasters: billing.toPiasters(p.principal),
+      monthlyPiasters: billing.toPiasters(p.monthly || 0),
+      schedulePiasters,
+    });
+  }
+
+  const transactions = [];
+  const liveIds = new Set();
+  for (const mk of v.months) {
+    for (const e of v.by[mk].entries) {
+      liveIds.add(e.id);
+      // RM1: resolve card from live e.account first; ignore stale meta.cardId if moved off-card.
+      const resolvedCard = cardByAccName.get(String(e.account || '').toLowerCase()) || null;
+      if (!resolvedCard || resolvedCard.id !== card.id) continue;
+      const meta = b.ledgerMeta[e.id] || null;
+      const movedCard = Boolean(meta && meta.cardId && meta.cardId !== resolvedCard.id);
+      const txDate = (meta && !movedCard && billing.isValidIsoDate(meta.transactionDate)) ? meta.transactionDate : e.date;
+      const txType = (meta && meta.txType) ? meta.txType : defaultTxTypeForEntry(e.id, e);
+      const statementKey = (meta && !movedCard && billing.isValidStatementKey(meta.statementKey))
+        ? meta.statementKey
+        : billing.statementFor(txDate, card, b.statements).key;
+      const amountPiasters = billing.toPiasters(e.amount);
+      transactions.push({
+        id: e.id,
+        entryId: e.id,
+        cardId: card.id,
+        txType,
+        status: (meta && meta.status) || 'confirmed',
+        statementKey,
+        transactionDate: txDate,
+        date: e.date,
+        postingDate: (meta && meta.postingDate) || '',
+        effectiveDate: (meta && meta.effectiveDate) || (txType === 'payment' ? txDate : ''),
+        feeType: (meta && meta.feeType) || '',
+        linkedTxId: (meta && meta.linkedTxId) || '',
+        needsReview: Boolean(meta && meta.needsReview),
+        manualStatementOverride: Boolean(meta && !movedCard && meta.manualStatementOverride),
+        notes: (meta && meta.notes) || '',
+        templateId: (meta && meta.templateId) || '',
+        description: e.description || '',
+        amount: e.amount,
+        amountPiasters,
+        type: e.type,
+        category: e.category,
+        sub: e.sub,
+        account: e.account,
+        converted: Boolean(e.converted),
+        convertedToPlanId: e.converted || '',
+      });
+    }
+  }
+
+  // Generate display-only predicted fees for the current open cycle (never mutates stored entries).
+  const openKey = billing.statementFor(today, card, b.statements).key;
+  const effectiveOpenKey = card.seedStatementKey && openKey <= card.seedStatementKey
+    ? billing.addMonthsKey(card.seedStatementKey, 1)
+    : openKey;
+  const templates = (b.feeTemplates || []).filter((t) => !t.cardId || t.cardId === card.id);
+  const predicted = billing.generatePredictedFees({
+    card,
+    templates,
+    statementKey: effectiveOpenKey,
+    existingEntries: transactions,
+  });
+  for (const pf of predicted) {
+    if (!liveIds.has(pf.id)) transactions.push(pf);
+  }
+
+  return {
+    card,
+    transactions,
+    installmentPlans,
+    statementMeta: b.statements,
+    asOfDate: today,
+  };
+}
+
+export function getBillingSummary(cardIdOrObj, asOfDate = null) {
+  const inputs = buildBillingInputs(cardIdOrObj, asOfDate);
+  if (!inputs) return null;
+  return billing.computeCardBilling(inputs);
+}
+
+export function getAllCardsBilling(asOfDate = null) {
+  const b = activeBilling();
+  return (b.cards || []).map((c) => getBillingSummary(c.id, asOfDate)).filter(Boolean);
+}
+
+export function saveBillingCard(cardInput) {
+  guard();
+  const existing = cardInput && cardInput.id
+    ? S.billing.cards.find((c) => c.id === cardInput.id)
+    : null;
+  const card = existing ? billing.updateCardConfig(existing, cardInput) : billing.createCardConfig(cardInput);
+  const idx = S.billing.cards.findIndex((c) => c.id === card.id);
+  if (idx >= 0) S.billing.cards[idx] = card;
+  else S.billing.cards.push(card);
+  enqueue({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(S.billing.cards, []) });
+  return card;
+}
+
+export function saveRecurringFeeTemplate(tpl) {
+  guard();
+  const id = (tpl && tpl.id) ? String(tpl.id) : uid();
+  const row = {
+    id,
+    cardId: String((tpl && tpl.cardId) || ''),
+    name: String((tpl && tpl.name) || '').trim(),
+    feeType: String((tpl && (tpl.feeType || tpl.type)) || 'other'),
+    type: String((tpl && (tpl.feeType || tpl.type)) || 'other'),
+    amountPiasters: tpl && tpl.amountPiasters !== undefined ? Math.round(Number(tpl.amountPiasters) || 0) : billing.toPiasters(tpl ? tpl.amount : 0),
+    dayOfMonth: Math.min(31, Math.max(1, Math.round(Number(tpl && tpl.dayOfMonth) || 8))),
+    enabled: tpl ? tpl.enabled !== false : true,
+    note: String((tpl && tpl.note) || ''),
+  };
+  const idx = S.billing.feeTemplates.findIndex((x) => x.id === id);
+  if (idx >= 0) S.billing.feeTemplates[idx] = row;
+  else S.billing.feeTemplates.push(row);
+  enqueue({ type: 'setPref', id: 'pref-recurringFeeTemplates', key: 'recurringFeeTemplates', value: safeClone(S.billing.feeTemplates, []) });
+  return row;
+}
+
+export function deleteRecurringFeeTemplate(id) {
+  guard();
+  S.billing.feeTemplates = S.billing.feeTemplates.filter((x) => x.id !== id);
+  enqueue({ type: 'setPref', id: 'pref-recurringFeeTemplates', key: 'recurringFeeTemplates', value: safeClone(S.billing.feeTemplates, []) });
+}
+
+export function saveStatementMeta(cardId, key, patch = {}) {
+  guard();
+  if (!cardId || !billing.isValidStatementKey(key)) throw new Error('Invalid cardId or statement key.');
+  const mapKey = `${cardId}:${key}`;
+  const prev = S.billing.statements[mapKey] || {
+    cardId,
+    key,
+    effectivePayByDate: '',
+    bankTotalDue: null,
+    locked: false,
+    needsReconciliation: false,
+    reconciledAt: '',
+    notes: '',
+  };
+  const next = {
+    ...prev,
+    ...patch,
+    cardId,
+    key,
+    bankTotalDue: patch.bankTotalDue === undefined
+      ? prev.bankTotalDue
+      : (patch.bankTotalDue === null || patch.bankTotalDue === '' ? null : Math.round(Number(patch.bankTotalDue))),
+  };
+  S.billing.statements[mapKey] = next;
+  enqueue({ type: 'saveBillingStatement', id: mapKey, cardId, key, data: next });
+  return next;
+}
+
+export function reconcileStatement(cardId, key, { bankTotalDue, effectivePayByDate, lock = true, notes = '' } = {}) {
+  return saveStatementMeta(cardId, key, {
+    bankTotalDue: bankTotalDue === '' || bankTotalDue === undefined ? null : bankTotalDue,
+    ...(effectivePayByDate !== undefined ? { effectivePayByDate } : {}),
+    locked: Boolean(lock),
+    needsReconciliation: false,
+    reconciledAt: billing.cairoTodayStr(),
+    ...(notes !== undefined ? { notes } : {}),
+  });
+}
+
+export function reopenStatement(cardId, key) {
+  return saveStatementMeta(cardId, key, { locked: false, needsReconciliation: true });
+}
+
+export function confirmReviewItem(entryId, resolution = {}) {
+  guard();
+  const v = view();
+  const e = findEntry(v, entryId);
+  if (!e) throw new Error(`Entry ${entryId} not found.`);
+  const oldMeta = S.billing.ledgerMeta[entryId] || null;
+  const card = (oldMeta && S.billing.cards.find((c) => c.id === oldMeta.cardId)) || findCardForAccount(e.account, S.billing);
+  if (!card) throw new Error('Entry does not belong to a billing card.');
+  const stmtKey = (resolution.statementKey && billing.isValidStatementKey(resolution.statementKey))
+    ? resolution.statementKey
+    : ((oldMeta && oldMeta.statementKey) || billing.statementFor(e.date, card, S.billing.statements).key);
+  assertStatementUnlocked(card.id, stmtKey);
+  if (oldMeta && oldMeta.statementKey && oldMeta.statementKey !== stmtKey) {
+    assertStatementUnlocked(card.id, oldMeta.statementKey);
+  }
+  const txType = resolution.txType || (oldMeta ? oldMeta.txType : 'refund');
+  return attachBillingMetaForEntry(entryId, e, {
+    ...(oldMeta || {}),
+    ...resolution,
+    cardId: card.id,
+    txType,
+    statementKey: stmtKey,
+    needsReview: false,
+    effectiveDate: resolution.effectiveDate || (txType === 'payment' ? e.date : ''),
+    skipLockCheck: true,
+  });
+}
+
+export function confirmPredictedFee(predFee, opts = {}) {
+  guard();
+  const card = (predFee.cardId && S.billing.cards.find((c) => c.id === predFee.cardId))
+    || findCardForAccount(opts.account, S.billing);
+  if (!card) throw new Error('Card not found for predicted fee.');
+  const account = card.accountName || card.name;
+  const stmtKey = predFee.statementKey || billing.statementFor(predFee.transactionDate || predFee.date, card, S.billing.statements).key;
+  assertStatementUnlocked(card.id, stmtKey);
+  const amount = billing.fromPiasters(predFee.amountPiasters !== undefined ? predFee.amountPiasters : billing.toPiasters(predFee.amount));
+  const v = view();
+  const category = opts.category || (v.categories.map.Bills ? 'Bills' : (v.categories.order[0] || ''));
+  const subList = v.categories.map[category] || [];
+  const sub = opts.sub || subList[0] || category;
+  return addEntry(
+    {
+      date: opts.date || predFee.transactionDate || predFee.date || billing.cairoTodayStr(),
+      description: opts.description || predFee.description || predFee.feeType || 'Bank fee',
+      amount,
+      type: 'Expense',
+      category,
+      sub,
+      account,
+    },
+    {
+      cardId: card.id,
+      txType: predFee.feeType === 'interest' ? 'interest' : 'fee',
+      feeType: predFee.feeType || 'other',
+      status: 'confirmed',
+      statementKey: stmtKey,
+      templateId: predFee.templateId || '',
+      manualStatementOverride: true,
+    }
+  );
+}
+
+// ---- two-stage migration & rollback ------------------------------------------
+
+export async function createPreMigrationBackup() {
+  const backup = {
+    schemaVersion: 1,
+    backedUpAt: new Date().toISOString(),
+    snap: safeClone(S.snap, EMPTY()),
+    queue: safeClone(S.queue, []),
+    settings: safeClone(S.settings, {}),
+  };
+  await db.set('preMigrationBackup_v1', backup);
+  return backup;
+}
+
+export async function exportPreMigrationBackup() {
+  const bkp = await db.get('preMigrationBackup_v1');
+  if (!bkp) return null;
+  return JSON.stringify(bkp, null, 2);
+}
+
+export async function runStageAMigration() {
+  guard();
+  if (S.cfg && !S.cfg.demo && !S.lastSync) {
+    const err = new Error('Sync once before migrating to schema v2.');
+    err.code = 'SYNC_REQUIRED';
+    throw err;
+  }
+  if (!(S.cfg && S.cfg.demo) && S.scriptVersion > 0 && S.scriptVersion < 20) {
+    const err = new Error('Update Google Sheet script to v20 first');
+    err.code = 'SCRIPT_UPDATE_REQUIRED';
+    throw err;
+  }
+
+  const existingBkp = await db.get('preMigrationBackup_v1');
+  if (!existingBkp) await createPreMigrationBackup();
+
+  // Fold pending v1 queue ops (incl. deleteAccount, saveInstallment, deleteInstallment) through view().
+  const v = view();
+  const cardAccounts = v.accounts.filter((a) => a.type !== 'cash');
+  const nextCards = S.billing.cards.slice();
+  const cardByAcc = new Map(nextCards.map((c) => [String(c.accountName || c.name || '').toLowerCase(), c]));
+
+  for (const a of cardAccounts) {
+    const key = String(a.name || '').toLowerCase();
+    if (!cardByAcc.has(key)) {
+      const created = billing.createCardConfig({
+        name: a.name,
+        accountName: a.name,
+        cutoffDay: a.closingDay >= 1 && a.closingDay <= 31 ? a.closingDay : billing.DEFAULT_CARD_CONFIG.cutoffDay,
+        creditLimit: Number(a.creditLimit) > 0 ? billing.toPiasters(a.creditLimit) : null,
+      });
+      nextCards.push(created);
+      cardByAcc.set(key, created);
+    }
+  }
+
+  const metaItems = [];
+  const nextMetaMap = { ...S.billing.ledgerMeta };
+  for (const mk of v.months) {
+    for (const e of v.by[mk].entries) {
+      const card = cardByAcc.get(String(e.account || '').toLowerCase());
+      if (!card) continue;
+      if (nextMetaMap[e.id] && nextMetaMap[e.id].cardId === card.id) continue;
+      const isNegativeExp = e.type === 'Expense' && Number(e.amount) < 0;
+      const isAmbiguousInc = e.type === 'Income' && !inst.isPayment(e);
+      const needsReview = isNegativeExp || isAmbiguousInc;
+      const txType = needsReview
+        ? 'refund'
+        : defaultTxTypeForEntry(e.id, e);
+      const statementKey = billing.statementFor(e.date, card, S.billing.statements).key;
+      const meta = normalizeMetaRow(e.id, {
+        entryId: e.id,
+        cardId: card.id,
+        txType,
+        status: 'confirmed',
+        statementKey,
+        transactionDate: e.date,
+        effectiveDate: txType === 'payment' ? e.date : '',
+        needsReview,
+        manualStatementOverride: false,
+      });
+      nextMetaMap[e.id] = meta;
+      metaItems.push(meta);
+    }
+  }
+
+  S.billing.cards = nextCards;
+  S.billing.ledgerMeta = nextMetaMap;
+  S.schemaVersion = APP_SCHEMA_VERSION;
+  S.rolledBackToV1 = false;
+  checkSchemaGuard();
+
+  enqueue({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(nextCards, []) });
+  for (let i = 0; i < metaItems.length; i += 200) {
+    enqueue({ type: 'saveBillingLedgerMetaBatch', id: `batch-stageA-${i}`, items: metaItems.slice(i, i + 200) });
+  }
+  enqueue({ type: 'setPref', id: 'pref-schemaVersion', key: 'schemaVersion', value: APP_SCHEMA_VERSION });
+  await persist();
+  return {
+    cardsMigrated: nextCards.length,
+    metaCreated: metaItems.length,
+    needsReviewCount: metaItems.filter((m) => m.needsReview).length,
+    schemaVersion: S.schemaVersion,
+  };
+}
+
+export function previewStageBSeedSetup({
+  cardId,
+  seedStatementKey,
+  seedDate,
+  seedDueDate,
+  seedEffectivePayByDate,
+  seedMinimumDue = null,
+  openingBalanceSeed,
+}) {
+  const card = S.billing.cards.find((c) => c.id === cardId);
+  if (!card) throw new Error(`Card ${cardId} not found.`);
+  const v = view();
+  const acc = v.accounts.find((a) => cardMatchesAccount(card, a.name));
+  const before = getBillingSummary(card.id, seedDate || undefined);
+  const patchedCard = billing.updateCardConfig(card, {
+    seedStatementKey,
+    seedDate: seedDate || null,
+    seedDueDate: seedDueDate || null,
+    seedEffectivePayByDate: seedEffectivePayByDate || null,
+    seedMinimumDue,
+    openingBalanceSeed,
+  });
+  const inputs = buildBillingInputs(card.id, seedDate || undefined);
+  const after = billing.computeCardBilling({
+    ...inputs,
+    card: patchedCard,
+    asOfDate: seedDate || inputs.asOfDate,
+  });
+  return {
+    cardId,
+    before,
+    after,
+    diff: {
+      openingBalanceSeedBefore: card.openingBalanceSeed,
+      openingBalanceSeedAfter: patchedCard.openingBalanceSeed,
+      balanceAnchorBefore: acc ? acc.balanceAnchor : null,
+      balanceAnchorDateBefore: acc ? acc.balanceAnchorDate : '',
+      balanceAnchorAfter: null,
+      seedStatementKey: patchedCard.seedStatementKey,
+      seedDate: patchedCard.seedDate,
+      excludedHistoricalCount: after.excludedHistoricalIds.length,
+    },
+  };
+}
+
+export function applyStageBSeedSetup({
+  cardId,
+  confirmed,
+  seedStatementKey,
+  seedDate,
+  seedDueDate,
+  seedEffectivePayByDate,
+  seedMinimumDue = null,
+  openingBalanceSeed,
+}) {
+  guard();
+  if (confirmed !== true) throw new Error('Explicit confirmation required to apply Stage B seed statement.');
+  const card = S.billing.cards.find((c) => c.id === cardId);
+  if (!card) throw new Error(`Card ${cardId} not found.`);
+  const updated = billing.updateCardConfig(card, {
+    seedStatementKey,
+    seedDate: seedDate || null,
+    seedDueDate: seedDueDate || null,
+    seedEffectivePayByDate: seedEffectivePayByDate || null,
+    seedMinimumDue,
+    openingBalanceSeed,
+  });
+  const idx = S.billing.cards.findIndex((c) => c.id === cardId);
+  S.billing.cards[idx] = updated;
+  enqueue({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(S.billing.cards, []) });
+  saveStatementMeta(cardId, updated.seedStatementKey, {
+    effectivePayByDate: updated.seedEffectivePayByDate || updated.seedDueDate || billing.statementPeriod(updated.seedStatementKey, updated).dueDate,
+    bankTotalDue: updated.openingBalanceSeed,
+    locked: true,
+    needsReconciliation: false,
+    reconciledAt: billing.cairoTodayStr(),
+  });
+  // Clear legacy balanceAnchor/balanceAnchorDate both locally and in the queued updateAccount op.
+  const accName = updated.accountName || updated.name;
+  const snapAcc = (S.snap.accounts || []).find((a) => String(a.name).toLowerCase() === accName.toLowerCase());
+  if (snapAcc) { snapAcc.balanceAnchor = null; snapAcc.balanceAnchorDate = ''; }
+  updateAccount(accName, { balanceAnchor: null, balanceAnchorDate: '' });
+  return updated;
+}
+
+export async function rollbackPreMigrationBackup() {
+  const bkp = await db.get('preMigrationBackup_v1');
+  if (!bkp) throw new Error('No pre-migration v1 backup found.');
+  S.snap = safeClone(bkp.snap, EMPTY());
+  S.queue = safeClone(bkp.queue, []);
+  S.settings = Object.assign({ currency: '', theme: 'system', glass: true, lock: { method: 'off', delay: 60 } }, safeClone(bkp.settings, {}));
+  S.billing = emptyBilling();
+  S.schemaVersion = 1;
+  S.rolledBackToV1 = true;
+  checkSchemaGuard();
+  await persist();
+  await db.set('settings', S.settings);
+  emit();
+  return { restored: true, schemaVersion: S.schemaVersion, readOnlySchema: S.readOnlySchema };
 }
 
 // ---- the Google Sheet's script updating itself ---------------------------------
@@ -627,7 +1505,6 @@ export async function selfUpdate() {
   return r;
 }
 
-// Bank SMS waiting in the sheet's inbox (sent there by the iPhone Shortcut).
 export async function smsList() {
   guard();
   if (!transport) throw new Error('Not connected');
@@ -639,7 +1516,6 @@ export async function smsDone(ids) {
   await transport.call('smsDone', { ids });
 }
 
-// ---- view-only links (owner only) ---------------------------------------------
 export async function shareCreate(name, note) {
   guard();
   if (!transport) throw new Error('Not connected');
@@ -658,13 +1534,11 @@ export async function shareRevoke(token) {
 
 // ---- sync -------------------------------------------------------------------
 export function scheduleSync(ms = 500) {
+  if (syncing) pendingTrailingSync = true;
   clearTimeout(timer);
   timer = setTimeout(() => sync(), ms);
 }
 
-// A request that has been out for a while is dropped so a fresh one can go. iOS freezes the app in the background, and a
-// request sent before that usually never answers; its own time limit only counts while the app is open, so it can sit
-// on "Syncing…" for ages. Called when the app comes back to the screen, and by sync() itself as a watchdog.
 export function unstick(ms = 15000) {
   if (!syncing || Date.now() - syncStarted < ms) return false;
   if (inflight) inflight.abort();
@@ -673,7 +1547,6 @@ export function unstick(ms = 15000) {
   return true;
 }
 
-// Reopening the app: show "Syncing…" right away instead of a stale "Synced" while the wake-up delay runs.
 let preCheck = null;
 export function markChecking() {
   if (!transport || syncing || S.status === 'syncing') return;
@@ -681,7 +1554,6 @@ export function markChecking() {
   S.status = 'syncing';
   emit();
 }
-// If no sync actually started, put the previous status back.
 export function endChecking() {
   if (preCheck !== null && !syncing && S.status === 'syncing') { S.status = preCheck; emit(); }
   preCheck = null;
@@ -689,12 +1561,20 @@ export function endChecking() {
 
 export async function sync() {
   unstick(150000);   // watchdog: never stay "Syncing…" forever
-  if (!transport || syncing) return;
+  if (!transport) return;
+  if (syncing) {
+    // Do NOT clear timer while a sync is already running; mark trailing sync so edits enqueued mid-flight still run.
+    pendingTrailingSync = true;
+    return;
+  }
   if (!navigator.onLine && !(S.cfg && S.cfg.demo)) {
     S.status = 'offline';
     emit();
     return;
   }
+  clearTimeout(timer);
+  timer = null;
+  pendingTrailingSync = false;
   preCheck = null;
   syncing = true;
   syncStarted = Date.now();
@@ -703,46 +1583,110 @@ export async function sync() {
   S.status = 'syncing';
   try {
     emit();
-    const ops = isViewer() ? [] : S.queue.slice(0, 20); // big batches go up in slices so each request stays quick
-    const r = isViewer() ? await transport.call('view', {}, { signal: ctl.signal }) : ops.length ? await transport.call('push', { ops }, { signal: ctl.signal }) : await transport.call('pull', {}, { signal: ctl.signal });
+    const holdV20 = !isViewer() && !(S.cfg && S.cfg.demo) && S.scriptVersion > 0 && S.scriptVersion < 20;
+    const canPush = !isViewer() && !S.readOnlySchema;
+    const eligible = canPush ? S.queue.filter((o) => !(holdV20 && isV20BillingOp(o))) : [];
+    const ops = eligible.slice(0, 20);
+    const pushedEntryOps = ops.filter((o) => o.type === 'add' || o.type === 'update');
+    const clientSchemaVersion = S.rolledBackToV1 ? (Number(S.schemaVersion) || 1) : APP_SCHEMA_VERSION;
+    const r = isViewer()
+      ? await transport.call('view', {}, { signal: ctl.signal })
+      : ops.length
+        ? await transport.call('push', { ops, clientSchemaVersion }, { signal: ctl.signal })
+        : await transport.call('pull', {}, { signal: ctl.signal });
     if (inflight !== ctl) return;   // dropped by unstick(): a newer sync owns the state now
     const done = new Set([...(r.applied || []), ...(r.rejected || []).map((x) => x.opId)]);
     if (r.rejected && r.rejected.length) S.rejected = r.rejected;
     S.queue = S.queue.filter((o) => !done.has(o.opId));
     S.scriptLoader = !!r.loader;
-    S.scriptVersion = Number(r.scriptVersion) || 0;   // 0 = an older script that cannot update itself yet
-    S.snap = { categories: r.categories, accounts: r.accounts || [], subscriptions: r.subscriptions, ...(Array.isArray(r.installments) ? { installments: r.installments } : {}), ...(r.prefs && typeof r.prefs === 'object' ? { prefs: r.prefs } : {}), firstStart: r.firstStart, months: r.months, entries: r.entries, ...(r.viewer ? { viewer: r.viewer } : {}) };
+    S.scriptVersion = Number(r.scriptVersion) || 0;
+    const remoteV = Number(r.schemaVersion) || Number(r.prefs && r.prefs.schemaVersion) || 1;
+    S.remoteSchemaVersion = remoteV;
+    S.snap = {
+      categories: r.categories,
+      accounts: r.accounts || [],
+      subscriptions: r.subscriptions,
+      ...(Array.isArray(r.installments) ? { installments: r.installments } : {}),
+      ...(r.prefs && typeof r.prefs === 'object' ? { prefs: r.prefs } : {}),
+      schemaVersion: remoteV,
+      ...(Array.isArray(r.billingStatements) ? { billingStatements: r.billingStatements } : {}),
+      ...(Array.isArray(r.billingLedgerMeta) ? { billingLedgerMeta: r.billingLedgerMeta } : {}),
+      firstStart: r.firstStart,
+      months: r.months,
+      entries: r.entries,
+      ...(r.viewer ? { viewer: r.viewer } : {}),
+    };
+    checkSchemaGuard();
+    if (isViewer()) {
+      S.vbilling = rebuildBillingFromSnapAndQueue(S.snap, []);
+    } else {
+      S.billing = rebuildBillingFromSnapAndQueue(S.snap, S.queue);
+      // RB1: auto-advance non-rolled-back v2 clients when remote schema advances to <= APP_SCHEMA_VERSION.
+      if (!S.rolledBackToV1 && remoteV > (Number(S.schemaVersion) || 1) && remoteV <= APP_SCHEMA_VERSION) {
+        S.schemaVersion = remoteV;
+        checkSchemaGuard();
+        const appliedSet = new Set(r.applied || []);
+        const backfillTargets = [
+          ...pushedEntryOps.filter((o) => appliedSet.has(o.opId)),
+          ...S.queue.filter((o) => o.type === 'add' || o.type === 'update'),
+        ];
+        const queuedMetaIds = new Set(
+          S.queue.filter((o) => o.type === 'saveBillingLedgerMeta').map((o) => String(o.id))
+        );
+        for (const eo of backfillTargets) {
+          if (!eo || !eo.id || !eo.data) continue;
+          if (S.billing.ledgerMeta[eo.id] || queuedMetaIds.has(String(eo.id))) continue;
+          const meta = attachBillingMetaForEntry(eo.id, eo.data, { skipLockCheck: true, skipEnqueue: true });
+          if (meta) {
+            queuedMetaIds.add(String(eo.id));
+            S.queue.push({ type: 'saveBillingLedgerMeta', id: eo.id, opId: uid(), ts: Date.now(), data: meta });
+          }
+        }
+      }
+    }
     S.lastSync = Date.now();
     retries = 0;
     S.status = 'synced';
     S.error = '';
     db.set(k('lastSync'), S.lastSync).catch(() => {});
-    try { migrateLocalPrefs(); } catch (e) { /* view only */ }
-    try { generateInstallmentEntries(); } catch (e) { /* view only / nothing to do */ }
+    if (!isReadOnly()) {
+      try { migrateLocalPrefs(); } catch (e) { /* ignore */ }
+      try { generateInstallmentEntries(); } catch (e) { /* ignore */ }
+    }
   } catch (e) {
     if (inflight !== ctl) return;
     const msg = (e && e.message) || String(e);
-    // "Load failed" / "Failed to fetch": the request never completed (phone radio asleep, tunnel, dropped signal...).
-    const network = !navigator.onLine || e instanceof TypeError || /load failed|failed to fetch|network|timed out|abort/i.test(msg);
-    if (network) {
-      S.status = navigator.onLine ? 'retrying' : 'offline';
-      S.error = "Couldn't reach the server. Trying again automatically…";
-      retries++;
-      if (navigator.onLine) scheduleSync(Math.min(60000, 2500 * Math.pow(2, retries - 1)));
-    } else {
+    if (/SCHEMA_VERSION_MISMATCH/i.test(msg)) {
+      const m = /sheet is v(\d+)/i.exec(msg);
+      if (m) S.remoteSchemaVersion = Number(m[1]);
+      checkSchemaGuard();
       S.status = 'error';
-      S.error = isViewer() && /unauthorized/i.test(msg) ? 'This view-only link was turned off by its owner.' : msg;
-      retries++;
-      scheduleSync(Math.min(120000, 15000 * retries));
+      S.error = msg;
+      // Do NOT retry-loop on schema mismatch.
+    } else {
+      const network = !navigator.onLine || e instanceof TypeError || /load failed|failed to fetch|network|timed out|abort/i.test(msg);
+      if (network) {
+        S.status = navigator.onLine ? 'retrying' : 'offline';
+        S.error = "Couldn't reach the server. Trying again automatically…";
+        retries++;
+        if (navigator.onLine && !S.readOnlySchema) scheduleSync(Math.min(60000, 2500 * Math.pow(2, retries - 1)));
+      } else {
+        S.status = 'error';
+        S.error = isViewer() && /unauthorized/i.test(msg) ? 'This view-only link was turned off by its owner.' : msg;
+        retries++;
+        if (!S.readOnlySchema) scheduleSync(Math.min(120000, 15000 * retries));
+      }
+      if (S.cfg && S.cfg.demo && localStorage.getItem('el_demo_offline') === '1') S.status = 'offline';
     }
-    if (S.cfg && S.cfg.demo && localStorage.getItem('el_demo_offline') === '1') S.status = 'offline';
   } finally {
     if (inflight !== ctl) return;   // eslint-disable-line no-unsafe-finally
     inflight = null;
     syncing = false;
     try { await persist(); } catch (e) { /* storage stuck: the data is still in memory and saves next time */ }
     emit();
-    if (S.queue.length && S.status === 'synced') scheduleSync(300);
+    const holdV20Now = !isViewer() && !(S.cfg && S.cfg.demo) && S.scriptVersion > 0 && S.scriptVersion < 20;
+    const hasEligible = !isViewer() && !S.readOnlySchema && S.queue.some((o) => !(holdV20Now && isV20BillingOp(o)));
+    if (S.status === 'synced' && (hasEligible || pendingTrailingSync)) scheduleSync(300);
   }
 }
 
@@ -754,9 +1698,9 @@ export function takeRejected() {
 
 export function exportCsv() {
   const v = view();
-  const withAcc = v.accounts.length > 1;   // one account: same columns as ever
-  const withLoc = v.months.some((k) => v.by[k].entries.some((e) => e.location));   // no locations: same columns as ever
+  const withAcc = v.accounts.length > 1;
+  const withLoc = v.months.some((mk) => v.by[mk].entries.some((e) => e.location));
   const rows = [['Date', 'Description', 'Amount', 'Type', 'Category', 'Sub-Category'].concat(withAcc ? ['Account'] : [], withLoc ? ['Location'] : [])];
-  v.months.slice().reverse().forEach((k) => v.by[k].entries.forEach((e) => rows.push([e.date, e.description, e.amount, e.type, e.category, e.sub].concat(withAcc ? [e.account] : [], withLoc ? [e.location || ''] : []))));
+  v.months.slice().reverse().forEach((mk) => v.by[mk].entries.forEach((e) => rows.push([e.date, e.description, e.amount, e.type, e.category, e.sub].concat(withAcc ? [e.account] : [], withLoc ? [e.location || ''] : []))));
   return rows;
 }

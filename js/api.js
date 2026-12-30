@@ -98,6 +98,9 @@ function demoTransport(cfg = {}) {
     subscriptions: s.subscriptions || [],
     installments: s.installments || [],
     prefs: s.prefs || {},
+    schemaVersion: Number(s.prefs && s.prefs.schemaVersion) || 1,
+    billingStatements: s.billingStatements || [],
+    billingLedgerMeta: s.billingLedgerMeta || [],
     // like the real server, a blank account means the default (first) account
     entries: s.entries.map((x) => ({ ...x, account: x.account || (s.accounts || [{ name: 'Credit Card' }])[0].name })),
     firstStart: s.firstStart,
@@ -105,6 +108,36 @@ function demoTransport(cfg = {}) {
     serverTime: Date.now(),
     scriptVersion: 1e9,   // the demo never needs a script update
   });
+  const normalizeBankDue = (v) => {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new Error('bankTotalDue must be a finite integer or null.');
+    return Math.round(n);
+  };
+  const upsertMeta = (s, item) => {
+    if (!item || !item.entryId) throw new Error('entryId is required.');
+    s.billingLedgerMeta = s.billingLedgerMeta || [];
+    const entryId = String(item.entryId).trim();
+    const row = {
+      entryId,
+      cardId: String(item.cardId || '').trim(),
+      txType: String(item.txType || 'purchase').trim(),
+      status: String(item.status || 'confirmed').trim(),
+      statementKey: String(item.statementKey || '').trim(),
+      transactionDate: String(item.transactionDate || '').trim(),
+      postingDate: String(item.postingDate || '').trim(),
+      effectiveDate: String(item.effectiveDate || '').trim(),
+      feeType: String(item.feeType || '').trim(),
+      linkedTxId: String(item.linkedTxId || '').trim(),
+      needsReview: Boolean(item.needsReview),
+      manualStatementOverride: Boolean(item.manualStatementOverride),
+      notes: String(item.notes || ''),
+      templateId: String(item.templateId || '').trim(),
+    };
+    const idx = s.billingLedgerMeta.findIndex((x) => String(x.entryId) === entryId);
+    if (idx >= 0) s.billingLedgerMeta[idx] = row;
+    else s.billingLedgerMeta.push(row);
+  };
   return {
     async call(action, body = {}) {
       await new Promise((r) => setTimeout(r, 350));
@@ -138,6 +171,12 @@ function demoTransport(cfg = {}) {
       }
       if (action === 'selfUpdate') return { ok: true, updated: false, version: 1e9 };
       if (action === 'push') {
+        const sheetSchemaVersion = Number(s.prefs && s.prefs.schemaVersion) || 1;
+        const rawClientVer = body.clientSchemaVersion;
+        const clientVer = rawClientVer === undefined || rawClientVer === null || rawClientVer === '' ? 1 : Number(rawClientVer);
+        if (!Number.isFinite(clientVer) || clientVer < sheetSchemaVersion) {
+          throw new Error(`SCHEMA_VERSION_MISMATCH: sheet is v${sheetSchemaVersion}, client is v${clientVer}`);
+        }
         if (!s.cats) s.cats = JSON.parse(JSON.stringify(CATS));
         for (const op of body.ops || []) {
           try {
@@ -225,9 +264,53 @@ function demoTransport(cfg = {}) {
               const i = s.subscriptions.findIndex((x) => x.id === op.id);
               if (i >= 0) s.subscriptions[i] = row; else s.subscriptions.push(row);
             } else if (op.type === 'setPref') {
-              if (!Array.isArray(op.value) || (op.key !== 'ignoredSuggestions' && op.key !== 'fuelVehicles')) throw new Error('Unknown preference.');
-              const list = [...new Set(op.value.map((x) => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean))];
-              s.prefs = { ...(s.prefs || {}), [op.key]: op.key === 'fuelVehicles' ? list.slice(0, 8) : list.slice(-200) };
+              if (op.key === 'schemaVersion') {
+                const sv = Math.round(Number(op.value));
+                if (!Number.isFinite(sv) || sv < 1) throw new Error('schemaVersion must be a positive integer.');
+                s.prefs = { ...(s.prefs || {}), schemaVersion: sv };
+              } else if (op.key === 'billingCards' || op.key === 'recurringFeeTemplates') {
+                if (!Array.isArray(op.value)) throw new Error(op.key + ' must be a list.');
+                const json = JSON.stringify(op.value);
+                if (json.length > 45000) throw new Error(op.key + ' exceeds safe cell size.');
+                s.prefs = { ...(s.prefs || {}), [op.key]: JSON.parse(json) };
+              } else if (op.key === 'ignoredSuggestions' || op.key === 'fuelVehicles') {
+                if (!Array.isArray(op.value)) throw new Error('Unknown preference.');
+                const list = [...new Set(op.value.map((x) => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean))];
+                s.prefs = { ...(s.prefs || {}), [op.key]: op.key === 'fuelVehicles' ? list.slice(0, 8) : list.slice(-200) };
+              } else {
+                throw new Error('Unknown preference.');
+              }
+            } else if (op.type === 'saveBillingStatement') {
+              const d = op.data || {};
+              const cardId = String(d.cardId || '').trim();
+              const key = String(d.key || '').trim();
+              if (!cardId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) throw new Error('Invalid billing statement cardId/key.');
+              const row = {
+                cardId,
+                key,
+                effectivePayByDate: String(d.effectivePayByDate || '').trim(),
+                bankTotalDue: normalizeBankDue(d.bankTotalDue),
+                locked: Boolean(d.locked),
+                needsReconciliation: Boolean(d.needsReconciliation),
+                reconciledAt: String(d.reconciledAt || '').trim(),
+                notes: String(d.notes || ''),
+              };
+              s.billingStatements = s.billingStatements || [];
+              const idx = s.billingStatements.findIndex((x) => x.cardId === cardId && x.key === key);
+              if (idx >= 0) s.billingStatements[idx] = row; else s.billingStatements.push(row);
+            } else if (op.type === 'deleteBillingStatement') {
+              const cardId = String(op.cardId || (op.data && op.data.cardId) || '').trim();
+              const key = String(op.key || (op.data && op.data.key) || '').trim();
+              s.billingStatements = (s.billingStatements || []).filter((x) => !(x.cardId === cardId && x.key === key));
+            } else if (op.type === 'saveBillingLedgerMeta') {
+              upsertMeta(s, { entryId: op.id, ...(op.data || {}) });
+            } else if (op.type === 'saveBillingLedgerMetaBatch') {
+              const items = Array.isArray(op.items) ? op.items : [];
+              if (items.length > 200) throw new Error('Batch exceeds 200 rows.');
+              for (const item of items) upsertMeta(s, item);
+            } else if (op.type === 'deleteBillingLedgerMeta') {
+              const entryId = String(op.entryId || op.id || '').trim();
+              s.billingLedgerMeta = (s.billingLedgerMeta || []).filter((x) => String(x.entryId) !== entryId);
             } else if (op.type === 'deleteSubscription') {
               s.subscriptions = (s.subscriptions || []).filter((x) => x.id !== op.id);
             } else if (op.type === 'delete') {

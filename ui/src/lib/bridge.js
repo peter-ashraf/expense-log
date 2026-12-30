@@ -10,10 +10,11 @@ import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMercha
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
 import * as inst from '../../../js/installments.js';
+import * as billing from '../../../js/billing.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
 export const APP_VERSION = '3.30.3';
-export const SCRIPT_LATEST = 19;
+export const SCRIPT_LATEST = 20;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
 
@@ -37,7 +38,7 @@ export function markSmsDone(ids) {
 /** Sync button: sync, then force an SMS inbox check. */
 export const syncNow = () => Promise.resolve(store.sync()).finally(() => checkSms(true));
 export const VLINK_KEY = 'el_vlink';
-export { parseInstallmentSms, accountForLast4, inst, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
+export { parseInstallmentSms, accountForLast4, inst, billing, store, util, vault, lk, hardReload, parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants, buildWorkbook, parseWorkbook, readCsvEntries, decodeText, brandOf, subStateOf, resolveLogo, subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub };
 
 const STYLE_BG = {
   obsidian: { light: '#F3F5FA', dark: '#06070C' },
@@ -389,7 +390,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
 
   const checkSmsInbox = async (force = false) => {
     const st = store.getState();
-    if (!st.cfg || st.cfg.demo || st.cfg.viewer || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
+    if (!st.cfg || st.cfg.demo || store.isReadOnly() || smsBusy || document.hidden || !(st.scriptVersion >= 7)) return;
     if (lk.isLocked()) {
       smsWaitUnlock = true; // not now, and the throttle stays unused: re-run right after unlock
       return;
@@ -403,7 +404,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
       if (!list.length) return;
       const v = store.view();
       const ctx = {
-        today: util.todayStr(),
+        today: util.cairoTodayStr(),
         categories: v.categories,
         accounts: v.accounts,
         history: v.months.flatMap((k) => v.by[k].entries),
@@ -427,9 +428,11 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
       });
       const instMsgs = [];
       for (const m of list) {
-        const info = parseInstallmentSms(m.text, ctx.today);
-        if (info) { instMsgs.push({ m, info }); continue; }   // converts a logged entry; handled after this batch is logged
-        const rows = parseMessages(m.text, ctx).filter((r) => r.source === 'sms');
+        const msgToday = util.cairoTodayStr(m.received);
+        const msgCtx = { ...ctx, today: msgToday };
+        const info = parseInstallmentSms(m.text, msgToday);
+        if (info) { instMsgs.push({ m, info, msgToday }); continue; }   // converts a logged entry; handled after this batch is logged
+        const rows = parseMessages(m.text, msgCtx).filter((r) => r.source === 'sms');
         if (m.location) rows.forEach((r) => { r.location = m.location; });
         if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) {
           review.push(m);
@@ -456,9 +459,8 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         // installment approvals: exactly one matching card expense converts at once (toast with Undo); several go to
         // the quick-add sheet to pick from; none stays in the inbox for 3 days (the purchase SMS may still be on its
         // way), then goes to the sheet too, where it can be logged and converted in one go
-        for (const { m, info } of instMsgs) {
-          const got = String(m.received || '').slice(0, 10);
-          const smsDate = /^\d{4}-\d{2}-\d{2}$/.test(got) ? got : ctx.today;
+        for (const { m, info, msgToday } of instMsgs) {
+          const smsDate = msgToday || ctx.today;
           const cands = installmentCandidates(info, smsDate);
           if (cands.length === 1) {
             try {
@@ -712,6 +714,7 @@ export function useExpenseStore() {
       isConnected: Boolean(st.cfg),
       isDemo: Boolean(st.cfg && st.cfg.demo),
       isViewer: store.isViewer(),
+      isReadOnly: store.isReadOnly(),
       isHydrated: storeHydrated,
       currency: (st.settings && st.settings.currency) || 'EGP',
     };

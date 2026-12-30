@@ -18,7 +18,7 @@
 var API_KEY = 'PASTE-YOUR-SECRET-KEY-HERE';   // only needed the first time: it is then kept in Script Properties
 
 // Bumped with every change to this file. The app compares it and asks the script to update itself (selfUpdate_).
-var SCRIPT_VERSION = 19;
+var SCRIPT_VERSION = 20;
 var UPDATE_URL = 'https://cc-expenses.pages.dev/apps-script/Api.gs';
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
@@ -27,7 +27,12 @@ var ACCOUNTS_SHEET = 'Accounts';
 var DEFAULT_ACCOUNT = 'Credit Card';
 var SUBS_SHEET = 'Subscriptions';
 var PREFS_SHEET = 'Prefs';   // hidden, Key | Value (JSON); synced app preferences such as ignoredSuggestions
-var PREF_KEYS = { ignoredSuggestions: true, fuelVehicles: true };   // fuelVehicles: up to 8 vehicle names (v15)
+var PREF_KEYS = { ignoredSuggestions: true, fuelVehicles: true, schemaVersion: true, billingCards: true, recurringFeeTemplates: true };
+var BILLING_STMTS_SHEET = 'BillingStatements';
+var BILLING_STMTS_HEADERS = ['CardID', 'Key', 'EffectivePayByDate', 'BankTotalDue', 'Locked', 'NeedsReconciliation', 'ReconciledAt', 'Notes'];
+var BILLING_META_SHEET = 'BillingLedgerMeta';
+var BILLING_META_HEADERS = ['EntryID', 'CardID', 'TxType', 'Status', 'StatementKey', 'TransactionDate', 'PostingDate', 'EffectiveDate', 'FeeType', 'LinkedTxID', 'NeedsReview', 'ManualOverride', 'Notes', 'TemplateID'];
+var BILLING_META_BATCH_MAX = 200;
 var SUBS_HEADERS = ['ID', 'Name', 'Amount', 'Day', 'Category', 'Sub-Category', 'Account', 'Logo', 'Color', 'Rating', 'Paused', 'Skipped', 'Ends', 'Cycle'];
 var INST_SHEET = 'Installments';
 var INST_HEADERS = ['ID', 'Entry ID', 'Label', 'Account', 'Principal', 'Months', 'Rate Type', 'Rate', 'Fee Type', 'Fee', 'Start', 'Monthly', 'Closed', 'Paid Off', 'Settle Fee %', 'Pay Day'];
@@ -59,7 +64,7 @@ function doPost(e) {
       return json_(out);
     }
     out = withLock_(function () {
-      if (req.action === 'push') return push_(req.ops || []);
+      if (req.action === 'push') return push_(req.ops || [], req.clientSchemaVersion);
       if (req.action === 'pull') return snapshot_();
       if (req.action === 'selfUpdate') return selfUpdate_(req.url);
       if (req.action === 'smsAdd') return smsAdd_(req.sms, req);
@@ -326,13 +331,17 @@ function snapshot_() {
     entries = entries.concat(readEntries_(m.sheet));
     if (i === 0) firstStart = Number(m.sheet.getRange('A2').getValue()) || 0;
   });
+  var prefs = readPrefs_();
   return {
     ok: true,
     categories: { order: cats.order, map: cats.map },
     accounts: readAccounts_(),
     subscriptions: readSubs_(),
     installments: readInstallments_(),
-    prefs: readPrefs_(),
+    prefs: prefs,
+    schemaVersion: Number(prefs.schemaVersion) || 1,
+    billingStatements: readBillingStatements_(),
+    billingLedgerMeta: readBillingLedgerMeta_(),
     firstStart: firstStart,
     months: sheets.map(function (m) { return m.key; }),
     entries: entries,
@@ -342,7 +351,12 @@ function snapshot_() {
   };
 }
 
-function push_(ops) {
+function push_(ops, clientSchemaVersion) {
+  var sheetSchemaVersion = Number(readPrefs_().schemaVersion) || 1;
+  var clientVer = (clientSchemaVersion === undefined || clientSchemaVersion === null || clientSchemaVersion === '') ? 1 : Number(clientSchemaVersion);
+  if (!isFinite(clientVer) || clientVer < sheetSchemaVersion) {
+    throw new Error('SCHEMA_VERSION_MISMATCH: sheet is v' + sheetSchemaVersion + ', client is v' + clientVer);
+  }
   var applied = [];
   var rejected = [];
   ops.forEach(function (op) {
@@ -361,7 +375,7 @@ function push_(ops) {
 }
 
 function applyOp_(op) {
-  if (!op || !op.id) throw new Error('Bad operation.');
+  if (!op || (!op.id && op.type !== 'saveBillingLedgerMetaBatch' && op.type !== 'deleteBillingStatement')) throw new Error('Bad operation.');
   if (op.type === 'addCategory') return addCategory_(op.name);
   if (op.type === 'addSub') return addSub_(op.category, op.name);
   if (op.type === 'addAccount') return addAccount_(op);
@@ -372,6 +386,11 @@ function applyOp_(op) {
   if (op.type === 'setPref') return setPref_(op);
   if (op.type === 'saveInstallment') return saveInstallment_(op);
   if (op.type === 'deleteInstallment') return deleteInstallment_(op);
+  if (op.type === 'saveBillingStatement') return saveBillingStatement_(op);
+  if (op.type === 'deleteBillingStatement') return deleteBillingStatement_(op);
+  if (op.type === 'saveBillingLedgerMeta') return saveBillingLedgerMeta_(op);
+  if (op.type === 'saveBillingLedgerMetaBatch') return saveBillingLedgerMetaBatch_(op);
+  if (op.type === 'deleteBillingLedgerMeta') return deleteBillingLedgerMeta_(op);
   var loc = findById_(op.id);
   if (op.type === 'delete') {
     if (loc) loc.sheet.deleteRow(loc.row);
@@ -1140,6 +1159,14 @@ function readPrefs_() {
   return out;
 }
 
+function writeTextRow_(sh, r, row) {
+  if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), r - sh.getMaxRows());
+  var textRow = row.map(function (v) { return v === null || v === undefined ? '' : String(v); });
+  var rng = sh.getRange(r, 1, 1, textRow.length);
+  rng.setNumberFormat('@');
+  rng.setValues([textRow]);
+}
+
 function setPref_(op) {
   var key = String(op.key || '').trim();
   if (!PREF_KEYS[key]) throw new Error('Unknown preference "' + key + '".');
@@ -1152,21 +1179,282 @@ function setPref_(op) {
     if (!Array.isArray(v)) throw new Error('fuelVehicles must be a list.');
     var seenV = {};
     v = v.map(function (x) { return String(x).replace(/\s+/g, ' ').trim().slice(0, 30); }).filter(function (x) { var l = x.toLowerCase(); if (!x || seenV[l]) return false; seenV[l] = true; return true; }).slice(0, 8);
+  } else if (key === 'schemaVersion') {
+    var sv = Math.round(Number(v));
+    if (!isFinite(sv) || sv < 1) throw new Error('schemaVersion must be a positive integer.');
+    v = sv;
+  } else if (key === 'billingCards' || key === 'recurringFeeTemplates') {
+    if (!Array.isArray(v)) throw new Error(key + ' must be a list.');
   }
   var json = JSON.stringify(v);
+  if ((key === 'billingCards' || key === 'recurringFeeTemplates') && json.length > 45000) {
+    throw new Error(key + ' exceeds safe cell size.');
+  }
   var ss = SpreadsheetApp.getActive();
   var sh = ss.getSheetByName(PREFS_SHEET);
   if (!sh) {
     sh = ss.insertSheet(PREFS_SHEET);
     sh.getRange(1, 1, 1, 2).setValues([['Key', 'Value']]).setFontWeight('bold');
     sh.setFrozenRows(1);
-    sh.getRange(1, 2, sh.getMaxRows(), 1).setNumberFormat('@');
+    sh.getRange(1, 1, sh.getMaxRows(), 2).setNumberFormat('@');
     sh.hideSheet();
   }
   var last = sh.getLastRow();
   if (last >= 2) {
     var keys = sh.getRange(2, 1, last - 1, 1).getValues();
-    for (var i = 0; i < keys.length; i++) if (String(keys[i][0]).trim() === key) { sh.getRange(i + 2, 2).setValue(json); return; }
+    for (var i = 0; i < keys.length; i++) if (String(keys[i][0]).trim() === key) { writeTextRow_(sh, i + 2, [key, json]); return; }
   }
-  sh.appendRow([key, json]);
+  writeTextRow_(sh, Math.max(2, last + 1), [key, json]);
+}
+
+// ------------------------------------------------------------------ billing statements & ledger meta (script v20)
+
+function fmtSheetMonth_(v, tz) {
+  if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM');
+  return String(v || '').trim();
+}
+
+function fmtSheetDay_(v, tz) {
+  if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  return String(v || '').trim();
+}
+
+function parseBoolText_(v) {
+  var s = String(v || '').trim().toLowerCase();
+  return s === 'true' || s === 'yes' || s === '1';
+}
+
+function parseOptionalIntText_(v) {
+  var s = String(v === null || v === undefined ? '' : v).trim();
+  if (s === '') return null;
+  var n = Number(s);
+  return isFinite(n) ? Math.round(n) : null;
+}
+
+function ensureBillingStatementsSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(BILLING_STMTS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(BILLING_STMTS_SHEET);
+    sh.getRange(1, 1, 1, BILLING_STMTS_HEADERS.length).setValues([BILLING_STMTS_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), BILLING_STMTS_HEADERS.length).setNumberFormat('@');
+    sh.hideSheet();
+  }
+  return sh;
+}
+
+function readBillingStatements_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(BILLING_STMTS_SHEET);
+  var out = [];
+  if (!sh || sh.getLastRow() < 2) return out;
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone() || 'UTC';
+  var nc = Math.min(BILLING_STMTS_HEADERS.length, sh.getMaxColumns());
+  sh.getRange(2, 1, sh.getLastRow() - 1, nc).getValues().forEach(function (r) {
+    var cardId = String(r[0] || '').trim();
+    var key = fmtSheetMonth_(r[1], tz);
+    if (!cardId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) return;
+    out.push({
+      cardId: cardId,
+      key: key,
+      effectivePayByDate: fmtSheetDay_(r[2], tz),
+      bankTotalDue: parseOptionalIntText_(r[3]),
+      locked: parseBoolText_(r[4]),
+      needsReconciliation: parseBoolText_(r[5]),
+      reconciledAt: String(r[6] || '').trim(),
+      notes: String(r[7] || '')
+    });
+  });
+  return out;
+}
+
+function saveBillingStatement_(op) {
+  var d = op.data || {};
+  var cardId = String(d.cardId || '').trim();
+  var key = String(d.key || '').trim();
+  if (!cardId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) throw new Error('Invalid billing statement cardId/key.');
+  var bankDue = '';
+  if (d.bankTotalDue !== null && d.bankTotalDue !== undefined && d.bankTotalDue !== '') {
+    var n = Number(d.bankTotalDue);
+    if (!isFinite(n)) throw new Error('bankTotalDue must be a finite integer or null.');
+    bankDue = String(Math.round(n));
+  }
+  var row = [
+    cardId,
+    key,
+    String(d.effectivePayByDate || '').trim(),
+    bankDue,
+    d.locked ? 'true' : 'false',
+    d.needsReconciliation ? 'true' : 'false',
+    String(d.reconciledAt || '').trim(),
+    String(d.notes || '')
+  ];
+  var sh = ensureBillingStatementsSheet_();
+  var last = sh.getLastRow();
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone() || 'UTC';
+  if (last >= 2) {
+    var vals = sh.getRange(2, 1, last - 1, 2).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][0] || '').trim() === cardId && fmtSheetMonth_(vals[i][1], tz) === key) {
+        writeTextRow_(sh, i + 2, row);
+        return;
+      }
+    }
+  }
+  writeTextRow_(sh, Math.max(2, last + 1), row);
+}
+
+function deleteBillingStatement_(op) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(BILLING_STMTS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return;
+  var cardId = String(op.cardId || (op.data && op.data.cardId) || '').trim();
+  var key = String(op.key || (op.data && op.data.key) || '').trim();
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone() || 'UTC';
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
+  for (var i = vals.length - 1; i >= 0; i--) {
+    if (String(vals[i][0] || '').trim() === cardId && fmtSheetMonth_(vals[i][1], tz) === key) {
+      sh.deleteRow(i + 2);
+    }
+  }
+}
+
+function ensureBillingMetaSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(BILLING_META_SHEET);
+  if (sh) {
+    if (sh.getMaxColumns() < BILLING_META_HEADERS.length) {
+      sh.insertColumnsAfter(sh.getMaxColumns(), BILLING_META_HEADERS.length - sh.getMaxColumns());
+    }
+    var head = sh.getRange(1, 1, 1, BILLING_META_HEADERS.length).getValues()[0];
+    for (var c = 13; c < BILLING_META_HEADERS.length; c++) {
+      if (!String(head[c] || '').trim()) {
+        sh.getRange(1, c + 1).setValue(BILLING_META_HEADERS[c]).setFontWeight('bold');
+        sh.getRange(1, c + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+      }
+    }
+    return sh;
+  }
+  sh = ss.insertSheet(BILLING_META_SHEET);
+  sh.getRange(1, 1, 1, BILLING_META_HEADERS.length).setValues([BILLING_META_HEADERS]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, sh.getMaxRows(), BILLING_META_HEADERS.length).setNumberFormat('@');
+  sh.hideSheet();
+  return sh;
+}
+
+function readBillingLedgerMeta_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(BILLING_META_SHEET);
+  var out = [];
+  if (!sh || sh.getLastRow() < 2) return out;
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone() || 'UTC';
+  var nc = Math.min(BILLING_META_HEADERS.length, sh.getMaxColumns());
+  sh.getRange(2, 1, sh.getLastRow() - 1, nc).getValues().forEach(function (r) {
+    var entryId = String(r[0] || '').trim();
+    if (!entryId) return;
+    out.push({
+      entryId: entryId,
+      cardId: String(r[1] || '').trim(),
+      txType: String(r[2] || 'purchase').trim(),
+      status: String(r[3] || 'confirmed').trim(),
+      statementKey: fmtSheetMonth_(r[4], tz),
+      transactionDate: fmtSheetDay_(r[5], tz),
+      postingDate: fmtSheetDay_(r[6], tz),
+      effectiveDate: fmtSheetDay_(r[7], tz),
+      feeType: String(r[8] || '').trim(),
+      linkedTxId: String(r[9] || '').trim(),
+      needsReview: parseBoolText_(r[10]),
+      manualStatementOverride: parseBoolText_(r[11]),
+      notes: String(r[12] || ''),
+      templateId: String(r[13] || '').trim()
+    });
+  });
+  return out;
+}
+
+function billingMetaRow_(entryId, d) {
+  return [
+    String(entryId || '').trim(),
+    String(d.cardId || '').trim(),
+    String(d.txType || 'purchase').trim(),
+    String(d.status || 'confirmed').trim(),
+    String(d.statementKey || '').trim(),
+    String(d.transactionDate || '').trim(),
+    String(d.postingDate || '').trim(),
+    String(d.effectiveDate || '').trim(),
+    String(d.feeType || '').trim(),
+    String(d.linkedTxId || '').trim(),
+    d.needsReview ? 'true' : 'false',
+    d.manualStatementOverride ? 'true' : 'false',
+    String(d.notes || ''),
+    String(d.templateId || '').trim()
+  ];
+}
+
+function saveBillingLedgerMeta_(op) {
+  var d = op.data || {};
+  var entryId = String(op.id || d.entryId || '').trim();
+  if (!entryId) throw new Error('entryId is required.');
+  var row = billingMetaRow_(entryId, d);
+  var sh = ensureBillingMetaSheet_();
+  var last = sh.getLastRow();
+  if (last >= 2) {
+    var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < ids.length; i++) {
+      if (String(ids[i][0] || '').trim() === entryId) {
+        writeTextRow_(sh, i + 2, row);
+        return;
+      }
+    }
+  }
+  writeTextRow_(sh, Math.max(2, last + 1), row);
+}
+
+function saveBillingLedgerMetaBatch_(op) {
+  var items = Array.isArray(op.items) ? op.items : [];
+  if (items.length > BILLING_META_BATCH_MAX) throw new Error('Batch exceeds ' + BILLING_META_BATCH_MAX + ' rows.');
+  if (!items.length) return;
+  var sh = ensureBillingMetaSheet_();
+  var last = sh.getLastRow();
+  var rowById = {};
+  if (last >= 2) {
+    var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < ids.length; i++) {
+      var idVal = String(ids[i][0] || '').trim();
+      if (idVal) rowById[idVal] = i + 2;
+    }
+  }
+  var newRows = [];
+  var newIndexById = {};
+  items.forEach(function (item) {
+    var entryId = String((item && item.entryId) || '').trim();
+    if (!entryId) throw new Error('entryId is required.');
+    var row = billingMetaRow_(entryId, item);
+    if (rowById[entryId]) {
+      writeTextRow_(sh, rowById[entryId], row);
+    } else if (newIndexById[entryId] !== undefined) {
+      newRows[newIndexById[entryId]] = row;
+    } else {
+      newIndexById[entryId] = newRows.length;
+      newRows.push(row);
+    }
+  });
+  if (newRows.length) {
+    var startRow = Math.max(2, last + 1);
+    var endRow = startRow + newRows.length - 1;
+    if (endRow > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), endRow - sh.getMaxRows());
+    var rng = sh.getRange(startRow, 1, newRows.length, BILLING_META_HEADERS.length);
+    rng.setNumberFormat('@');
+    rng.setValues(newRows);
+  }
+}
+
+function deleteBillingLedgerMeta_(op) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(BILLING_META_SHEET);
+  if (!sh || sh.getLastRow() < 2) return;
+  var entryId = String(op.entryId || op.id || '').trim();
+  if (!entryId) return;
+  var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0] || '').trim() === entryId) sh.deleteRow(i + 2);
+  }
 }
