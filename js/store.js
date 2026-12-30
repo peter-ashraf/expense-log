@@ -57,6 +57,7 @@ const S = {
   trash: [], // recently deleted entries, kept on this device so they can be restored
   schemaVersion: 1,
   remoteSchemaVersion: 1,
+  scriptVersion: 0,
   rolledBackToV1: false,
   readOnlySchema: false,
   billing: emptyBilling(),
@@ -98,6 +99,7 @@ function schemaMetaSnapshot() {
   return {
     schemaVersion: Number(S.schemaVersion) || 1,
     remoteSchemaVersion: Number(S.remoteSchemaVersion) || 1,
+    scriptVersion: Number(S.scriptVersion) || 0,
     rolledBackToV1: Boolean(S.rolledBackToV1),
   };
 }
@@ -130,6 +132,7 @@ export async function init() {
   const sm = (await db.get('schemaMeta')) || {};
   S.schemaVersion = Number(sm.schemaVersion) || Number(S.snap.schemaVersion) || 1;
   S.remoteSchemaVersion = Number(sm.remoteSchemaVersion) || Number(S.snap.schemaVersion) || 1;
+  S.scriptVersion = Number(sm.scriptVersion) || Number(S.snap.scriptVersion) || 0;
   S.rolledBackToV1 = Boolean(sm.rolledBackToV1);
   if (vcfg) {
     S.vbilling = (await db.get('vbilling')) || rebuildBillingFromSnapAndQueue(S.snap, []);
@@ -183,6 +186,7 @@ export async function connect(cfg) {
   S.billing = emptyBilling();
   S.schemaVersion = 1;
   S.remoteSchemaVersion = 1;
+  S.scriptVersion = 0;
   S.rolledBackToV1 = false;
   S.readOnlySchema = false;
   await db.set('cfg', cfg);
@@ -230,6 +234,7 @@ export async function disconnect() {
   S.vbilling = null;
   S.schemaVersion = 1;
   S.remoteSchemaVersion = 1;
+  S.scriptVersion = 0;
   S.rolledBackToV1 = false;
   S.readOnlySchema = false;
   transport = null;
@@ -244,14 +249,23 @@ export async function saveSettings(patch) {
 
 // ---- billing state rebuild & helpers ----------------------------------------
 
+function effectiveAccountName(accountName) {
+  const accounts = mergedAccounts();
+  if (accountName && String(accountName).trim()) {
+    return resolveAccountName(accounts, accountName) || String(accountName).trim();
+  }
+  return (accounts[0] && accounts[0].name) || '';
+}
+
 function cardMatchesAccount(card, accountName) {
   if (!card || !accountName) return false;
   return String(card.accountName || card.name || '').toLowerCase() === String(accountName).toLowerCase();
 }
 
 function findCardForAccount(accountName, b = activeBilling()) {
-  if (!accountName || !b || !Array.isArray(b.cards)) return null;
-  return b.cards.find((c) => cardMatchesAccount(c, accountName)) || null;
+  const resolved = effectiveAccountName(accountName);
+  if (!resolved || !b || !Array.isArray(b.cards)) return null;
+  return b.cards.find((c) => cardMatchesAccount(c, resolved)) || null;
 }
 
 function safeClone(val, fallback) {
@@ -342,13 +356,28 @@ function normalizeMetaRow(entryId, d) {
   };
 }
 
-function assertStatementUnlocked(cardId, statementKey) {
-  if (!cardId || !statementKey) return;
+function isStatementLocked(cardId, statementKey) {
+  if (!cardId || !statementKey) return false;
   const ov = S.billing.statements[`${cardId}:${statementKey}`] || S.billing.statements[statementKey];
   const card = S.billing.cards.find((c) => c.id === cardId);
-  if ((ov && ov.locked) || (card && card.seedStatementKey && statementKey <= card.seedStatementKey)) {
+  return Boolean((ov && ov.locked) || (card && card.seedStatementKey && statementKey <= card.seedStatementKey));
+}
+
+function assertStatementUnlocked(cardId, statementKey) {
+  if (isStatementLocked(cardId, statementKey)) {
     throw new Error(`Statement ${statementKey} is locked and cannot be modified.`);
   }
+}
+
+function resolveExistingEntryBilling(entry, meta) {
+  const liveCard = entry ? findCardForAccount(entry.account, S.billing) : null;
+  const card = liveCard || (!entry && meta ? S.billing.cards.find((c) => c.id === meta.cardId) : null) || null;
+  if (!card) return { card: null, statementKey: '' };
+  const staleMeta = Boolean(meta && meta.cardId && meta.cardId !== card.id);
+  const statementKey = (!staleMeta && meta && billing.isValidStatementKey(meta.statementKey))
+    ? meta.statementKey
+    : (entry ? billing.statementFor(entry.date, card, S.billing.statements).key : '');
+  return { card, statementKey };
 }
 
 function defaultTxTypeForEntry(entryId, data) {
@@ -422,18 +451,13 @@ export function updateEntry(id, data, billingOpts = {}) {
   const old = findEntry(v, id);
   const oldMeta = S.billing.ledgerMeta[id] || null;
   const cleaned = clean(data);
-  const oldCard = (oldMeta && S.billing.cards.find((c) => c.id === oldMeta.cardId))
-    || (old && findCardForAccount(old.account, S.billing))
-    || null;
-  if (oldCard) {
-    const oldKey = (oldMeta && oldMeta.statementKey) || (old && billing.statementFor(old.date, oldCard, S.billing.statements).key);
-    if (oldKey) assertStatementUnlocked(oldCard.id, oldKey);
-  }
+  const { card: oldCard, statementKey: oldKey } = resolveExistingEntryBilling(old, oldMeta);
+  if (oldCard && oldKey) assertStatementUnlocked(oldCard.id, oldKey);
   const newCard = findCardForAccount(cleaned.account, S.billing);
   let nextMeta = null;
   if (newCard) {
     const dateChanged = Boolean(old && old.date !== cleaned.date);
-    const accChanged = Boolean(old && String(old.account || '').toLowerCase() !== String(cleaned.account || '').toLowerCase());
+    const accChanged = Boolean(old && effectiveAccountName(old.account).toLowerCase() !== effectiveAccountName(cleaned.account).toLowerCase());
     const preserveManual = !dateChanged && !accChanged && Boolean(oldMeta && oldMeta.manualStatementOverride) && !billingOpts.statementKey;
     const mergedOpts = {
       ...(oldMeta ? {
@@ -491,13 +515,8 @@ export function deleteEntry(id) {
   const v = view();
   const e = findEntry(v, id);
   const meta = S.billing.ledgerMeta[id] || null;
-  const card = (meta && S.billing.cards.find((c) => c.id === meta.cardId))
-    || (e && findCardForAccount(e.account, S.billing))
-    || null;
-  if (card) {
-    const stmtKey = (meta && meta.statementKey) || (e && billing.statementFor(e.date, card, S.billing.statements).key);
-    if (stmtKey) assertStatementUnlocked(card.id, stmtKey);
-  }
+  const { card, statementKey: stmtKey } = resolveExistingEntryBilling(e, meta);
+  if (card && stmtKey) assertStatementUnlocked(card.id, stmtKey);
   let trashId = null;
   if (e) {
     trashId = uid();
@@ -524,12 +543,8 @@ export function restoreTrash(trashId) {
   const i = S.trash.findIndex((t) => t.trashId === trashId);
   if (i < 0) return null;
   const t = S.trash[i];
-  const card = (t.meta && S.billing.cards.find((c) => c.id === t.meta.cardId))
-    || findCardForAccount(t.data && t.data.account, S.billing);
-  if (card) {
-    const key = (t.meta && t.meta.statementKey) || billing.statementFor(t.data.date, card, S.billing.statements).key;
-    assertStatementUnlocked(card.id, key);
-  }
+  const { card, statementKey: key } = resolveExistingEntryBilling(t.data, t.meta);
+  if (card && key) assertStatementUnlocked(card.id, key);
   S.trash.splice(i, 1);
   db.set('trash', S.trash);
   return addEntry(t.data, t.meta || {});
@@ -749,23 +764,41 @@ export function deleteAccount(name, moveTo, dropIds = new Set()) {
   let moved = 0;
   const own = [];
   for (const mk of v.months) for (const e of v.by[mk].entries) if (String(e.account).toLowerCase() === key) own.push(e);
+
+  // Atomic lock pre-check across all source entries, target entries, and moved plans before mutating state/queue.
+  for (const e of own) {
+    if (delCard) {
+      const { statementKey: srcKey } = resolveExistingEntryBilling(e, S.billing.ledgerMeta[e.id] || null);
+      if (srcKey) assertStatementUnlocked(delCard.id, srcKey);
+    }
+    if (!dropIds.has(e.id) && destCard) {
+      const destKey = billing.statementFor(e.date, destCard, S.billing.statements).key;
+      assertStatementUnlocked(destCard.id, destKey);
+    }
+  }
+  if (destCard) {
+    for (const p of v.plans) {
+      if (String(p.account).toLowerCase() === key && p.start) {
+        assertStatementUnlocked(destCard.id, p.start);
+      }
+    }
+  }
+
   for (const e of own) {
     if (dropIds.has(e.id)) { deleteEntry(e.id); continue; }
     enqueue({ type: 'update', id: e.id, data: clean({ date: e.date, description: e.description, amount: e.amount, type: e.type, category: e.category, sub: e.sub, account: moveTo, seller: e.seller, location: e.location }) });
-    if (delCard) {
-      if (destCard) {
-        const prevMeta = S.billing.ledgerMeta[e.id] || {};
-        attachBillingMetaForEntry(e.id, { ...e, account: moveTo }, {
-          ...prevMeta,
-          cardId: destCard.id,
-          statementKey: undefined,
-          manualStatementOverride: false,
-          skipLockCheck: true,
-        });
-      } else if (S.billing.ledgerMeta[e.id]) {
-        delete S.billing.ledgerMeta[e.id];
-        enqueue({ type: 'deleteBillingLedgerMeta', id: e.id, entryId: e.id });
-      }
+    if (destCard) {
+      const prevMeta = S.billing.ledgerMeta[e.id] || {};
+      attachBillingMetaForEntry(e.id, { ...e, account: moveTo }, {
+        ...prevMeta,
+        cardId: destCard.id,
+        statementKey: undefined,
+        manualStatementOverride: false,
+        skipLockCheck: false,
+      });
+    } else if (delCard && S.billing.ledgerMeta[e.id]) {
+      delete S.billing.ledgerMeta[e.id];
+      enqueue({ type: 'deleteBillingLedgerMeta', id: e.id, entryId: e.id });
     }
     moved++;
   }
@@ -896,6 +929,51 @@ export function saveInstallment(plan, { generate = true } = {}) {
   };
   const m = inst.planMath(data);
   if (!m.ok) throw new Error(m.error);
+
+  // Atomic lock pre-check before creating categories, enqueuing saveInstallment, or mutating generated entries.
+  const v = view();
+  const prevPlan = plan.id ? v.plans.find((x) => x.id === plan.id) : null;
+  const newCard = findCardForAccount(data.account, S.billing);
+  if (data.entryId && (!prevPlan || prevPlan.entryId !== data.entryId)) {
+    const orig = findEntry(v, data.entryId);
+    if (orig) {
+      const { card: origCard, statementKey: origKey } = resolveExistingEntryBilling(orig, S.billing.ledgerMeta[orig.id] || null);
+      if (origCard && origKey) assertStatementUnlocked(origCard.id, origKey);
+    }
+  }
+  if (newCard && (!prevPlan || prevPlan.start !== data.start)) {
+    assertStatementUnlocked(newCard.id, data.start);
+  }
+  if (generate) {
+    const fullPlan = { id, ...data };
+    const cd = cardClosing(v, data.account);
+    const today = todayStr();
+    const thisMonth = monthKeyOf(today);
+    const nowKey = inst.cycleKeyOf(today, cd);
+    const expected = inst.expectedEntries(fullPlan, cd, nowKey, today);
+    const own = [];
+    for (const mk of v.months) for (const e of v.by[mk].entries) if (e.instPlan === id) own.push(e);
+    for (const sid of inst.staleEntryIds(fullPlan, cd, nowKey, today, own)) {
+      const se = own.find((e) => e.id === sid);
+      const { card: sc, statementKey: sk } = resolveExistingEntryBilling(se, S.billing.ledgerMeta[sid] || null);
+      if (sc && sk) assertStatementUnlocked(sc.id, sk);
+    }
+    for (const x of expected) {
+      if (monthKeyOf(x.date) > thisMonth) continue;
+      const have = findEntry(v, x.id);
+      const targetKey = newCard ? billing.statementFor(x.date, newCard, S.billing.statements).key : '';
+      if (!have) {
+        if (newCard && targetKey) assertStatementUnlocked(newCard.id, targetKey);
+        continue;
+      }
+      if (have.amount !== x.amount || have.date !== x.date || have.description !== x.description || effectiveAccountName(have.account).toLowerCase() !== effectiveAccountName(x.account).toLowerCase()) {
+        const { card: oc, statementKey: ok } = resolveExistingEntryBilling(have, S.billing.ledgerMeta[have.id] || null);
+        if (oc && ok) assertStatementUnlocked(oc.id, ok);
+        if (newCard && targetKey) assertStatementUnlocked(newCard.id, targetKey);
+      }
+    }
+  }
+
   const cats = mergedCategories();
   if (!cats.map[inst.INST_CATEGORY]) addCategory(inst.INST_CATEGORY);
   const subsNow = mergedCategories().map[inst.INST_CATEGORY] || [];
@@ -908,9 +986,30 @@ export function saveInstallment(plan, { generate = true } = {}) {
 export function deleteInstallment(id) {
   guard();
   const v = view();
+  const plan = v.plans.find((x) => x.id === id);
   const own = [];
-  for (const mk of v.months) for (const e of v.by[mk].entries) if (e.instPlan === id) own.push(e.id);
-  for (const eid of own) enqueue({ type: 'delete', id: eid });
+  for (const mk of v.months) for (const e of v.by[mk].entries) if (e.instPlan === id) own.push(e);
+
+  // Atomic lock pre-check on original purchase and all generated entries before deleting anything.
+  if (plan && plan.entryId) {
+    const orig = findEntry(v, plan.entryId);
+    if (orig) {
+      const { card: origCard, statementKey: origKey } = resolveExistingEntryBilling(orig, S.billing.ledgerMeta[orig.id] || null);
+      if (origCard && origKey) assertStatementUnlocked(origCard.id, origKey);
+    }
+  }
+  for (const e of own) {
+    const { card, statementKey } = resolveExistingEntryBilling(e, S.billing.ledgerMeta[e.id] || null);
+    if (card && statementKey) assertStatementUnlocked(card.id, statementKey);
+  }
+
+  for (const e of own) {
+    enqueue({ type: 'delete', id: e.id });
+    if (S.billing.ledgerMeta[e.id]) {
+      delete S.billing.ledgerMeta[e.id];
+      enqueue({ type: 'deleteBillingLedgerMeta', id: e.id, entryId: e.id });
+    }
+  }
   enqueue({ type: 'deleteInstallment', id });
 }
 
@@ -939,13 +1038,32 @@ export function generateInstallmentEntries() {
     const expected = inst.expectedEntries(p, cd, nowKey, today);
     const own = [];
     for (const mk of v.months) for (const e of v.by[mk].entries) if (e.instPlan === p.id) own.push(e);
-    for (const id of inst.staleEntryIds(p, cd, nowKey, today, own)) { enqueue({ type: 'delete', id }); n++; }
+    for (const id of inst.staleEntryIds(p, cd, nowKey, today, own)) {
+      const se = own.find((e) => e.id === id);
+      const { card, statementKey } = resolveExistingEntryBilling(se, S.billing.ledgerMeta[id] || null);
+      if (card && statementKey && isStatementLocked(card.id, statementKey)) continue;
+      enqueue({ type: 'delete', id });
+      if (S.billing.ledgerMeta[id]) {
+        delete S.billing.ledgerMeta[id];
+        enqueue({ type: 'deleteBillingLedgerMeta', id, entryId: id });
+      }
+      n++;
+    }
     for (const x of expected) {
       if (monthKeyOf(x.date) > thisMonth) continue;
       const { id, ...data } = x;
       const have = findEntry(v, id);
-      if (!have) { S.queue.push({ type: 'add', id, opId: uid(), ts: Date.now(), data: clean(data) }); n++; continue; }
-      if (have.amount !== data.amount || have.date !== data.date || have.description !== data.description || String(have.account).toLowerCase() !== String(data.account).toLowerCase()) {
+      const newCard = findCardForAccount(data.account, S.billing);
+      const newKey = newCard ? billing.statementFor(data.date, newCard, S.billing.statements).key : '';
+      if (!have) {
+        if (newCard && newKey && isStatementLocked(newCard.id, newKey)) continue;
+        S.queue.push({ type: 'add', id, opId: uid(), ts: Date.now(), data: clean(data) });
+        n++;
+        continue;
+      }
+      if (have.amount !== data.amount || have.date !== data.date || have.description !== data.description || effectiveAccountName(have.account).toLowerCase() !== effectiveAccountName(data.account).toLowerCase()) {
+        const { card: oc, statementKey: ok } = resolveExistingEntryBilling(have, S.billing.ledgerMeta[id] || null);
+        if ((oc && ok && isStatementLocked(oc.id, ok)) || (newCard && newKey && isStatementLocked(newCard.id, newKey))) continue;
         enqueue({ type: 'update', id, data: clean({ ...data, location: have.location, seller: have.seller }) });
       }
     }
@@ -1231,14 +1349,14 @@ export function confirmReviewItem(entryId, resolution = {}) {
   const e = findEntry(v, entryId);
   if (!e) throw new Error(`Entry ${entryId} not found.`);
   const oldMeta = S.billing.ledgerMeta[entryId] || null;
-  const card = (oldMeta && S.billing.cards.find((c) => c.id === oldMeta.cardId)) || findCardForAccount(e.account, S.billing);
+  const { card, statementKey: oldKey } = resolveExistingEntryBilling(e, oldMeta);
   if (!card) throw new Error('Entry does not belong to a billing card.');
   const stmtKey = (resolution.statementKey && billing.isValidStatementKey(resolution.statementKey))
     ? resolution.statementKey
-    : ((oldMeta && oldMeta.statementKey) || billing.statementFor(e.date, card, S.billing.statements).key);
+    : (oldKey || billing.statementFor(e.date, card, S.billing.statements).key);
   assertStatementUnlocked(card.id, stmtKey);
-  if (oldMeta && oldMeta.statementKey && oldMeta.statementKey !== stmtKey) {
-    assertStatementUnlocked(card.id, oldMeta.statementKey);
+  if (oldKey && oldKey !== stmtKey) {
+    assertStatementUnlocked(card.id, oldKey);
   }
   const txType = resolution.txType || (oldMeta ? oldMeta.txType : 'refund');
   return attachBillingMetaForEntry(entryId, e, {
@@ -1256,7 +1374,7 @@ export function confirmReviewItem(entryId, resolution = {}) {
 export function confirmPredictedFee(predFee, opts = {}) {
   guard();
   const card = (predFee.cardId && S.billing.cards.find((c) => c.id === predFee.cardId))
-    || findCardForAccount(opts.account, S.billing);
+    || (opts.account ? findCardForAccount(opts.account, S.billing) : null);
   if (!card) throw new Error('Card not found for predicted fee.');
   const account = card.accountName || card.name;
   const stmtKey = predFee.statementKey || billing.statementFor(predFee.transactionDate || predFee.date, card, S.billing.statements).key;
@@ -1315,7 +1433,7 @@ export async function runStageAMigration() {
     err.code = 'SYNC_REQUIRED';
     throw err;
   }
-  if (!(S.cfg && S.cfg.demo) && S.scriptVersion > 0 && S.scriptVersion < 20) {
+  if (!(S.cfg && S.cfg.demo) && !(Number(S.scriptVersion) >= 20)) {
     const err = new Error('Update Google Sheet script to v20 first');
     err.code = 'SCRIPT_UPDATE_REQUIRED';
     throw err;
@@ -1500,7 +1618,8 @@ export async function selfUpdate() {
   guard();
   if (!transport) throw new Error('Not connected');
   const r = await transport.call('selfUpdate', { url: S.cfg && S.cfg.url });
-  if (r.version) S.scriptVersion = r.version;
+  if (r.version) S.scriptVersion = Number(r.version) || S.scriptVersion;
+  await persist();
   emit();
   return r;
 }
@@ -1583,7 +1702,7 @@ export async function sync() {
   S.status = 'syncing';
   try {
     emit();
-    const holdV20 = !isViewer() && !(S.cfg && S.cfg.demo) && S.scriptVersion > 0 && S.scriptVersion < 20;
+    const holdV20 = !isViewer() && !(S.cfg && S.cfg.demo) && !(Number(S.scriptVersion) >= 20);
     const canPush = !isViewer() && !S.readOnlySchema;
     const eligible = canPush ? S.queue.filter((o) => !(holdV20 && isV20BillingOp(o))) : [];
     const ops = eligible.slice(0, 20);
@@ -1602,6 +1721,14 @@ export async function sync() {
     S.scriptVersion = Number(r.scriptVersion) || 0;
     const remoteV = Number(r.schemaVersion) || Number(r.prefs && r.prefs.schemaVersion) || 1;
     S.remoteSchemaVersion = remoteV;
+    checkSchemaGuard();
+    // AH1: keep restored v1 S.snap/S.billing untouched when rolled back against a remote v2+ sheet.
+    if (!isViewer() && S.rolledBackToV1 && remoteV > (Number(S.schemaVersion) || 1)) {
+      S.status = 'synced';
+      S.error = '';
+      retries = 0;
+      return;
+    }
     S.snap = {
       categories: r.categories,
       accounts: r.accounts || [],
@@ -1609,6 +1736,7 @@ export async function sync() {
       ...(Array.isArray(r.installments) ? { installments: r.installments } : {}),
       ...(r.prefs && typeof r.prefs === 'object' ? { prefs: r.prefs } : {}),
       schemaVersion: remoteV,
+      scriptVersion: S.scriptVersion,
       ...(Array.isArray(r.billingStatements) ? { billingStatements: r.billingStatements } : {}),
       ...(Array.isArray(r.billingLedgerMeta) ? { billingLedgerMeta: r.billingLedgerMeta } : {}),
       firstStart: r.firstStart,
@@ -1616,7 +1744,6 @@ export async function sync() {
       entries: r.entries,
       ...(r.viewer ? { viewer: r.viewer } : {}),
     };
-    checkSchemaGuard();
     if (isViewer()) {
       S.vbilling = rebuildBillingFromSnapAndQueue(S.snap, []);
     } else {
@@ -1684,7 +1811,7 @@ export async function sync() {
     syncing = false;
     try { await persist(); } catch (e) { /* storage stuck: the data is still in memory and saves next time */ }
     emit();
-    const holdV20Now = !isViewer() && !(S.cfg && S.cfg.demo) && S.scriptVersion > 0 && S.scriptVersion < 20;
+    const holdV20Now = !isViewer() && !(S.cfg && S.cfg.demo) && !(Number(S.scriptVersion) >= 20);
     const hasEligible = !isViewer() && !S.readOnlySchema && S.queue.some((o) => !(holdV20Now && isV20BillingOp(o)));
     if (S.status === 'synced' && (hasEligible || pendingTrailingSync)) scheduleSync(300);
   }
