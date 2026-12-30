@@ -57,7 +57,7 @@ const S = {
   trash: [], // recently deleted entries, kept on this device so they can be restored
   schemaVersion: 1,
   remoteSchemaVersion: 1,
-  scriptVersion: 0,
+  scriptVersion: undefined,
   rolledBackToV1: false,
   readOnlySchema: false,
   billing: emptyBilling(),
@@ -99,7 +99,7 @@ function schemaMetaSnapshot() {
   return {
     schemaVersion: Number(S.schemaVersion) || 1,
     remoteSchemaVersion: Number(S.remoteSchemaVersion) || 1,
-    scriptVersion: Number(S.scriptVersion) || 0,
+    scriptVersion: typeof S.scriptVersion === 'number' && Number.isFinite(S.scriptVersion) ? S.scriptVersion : null,
     rolledBackToV1: Boolean(S.rolledBackToV1),
   };
 }
@@ -132,7 +132,9 @@ export async function init() {
   const sm = (await db.get('schemaMeta')) || {};
   S.schemaVersion = Number(sm.schemaVersion) || Number(S.snap.schemaVersion) || 1;
   S.remoteSchemaVersion = Number(sm.remoteSchemaVersion) || Number(S.snap.schemaVersion) || 1;
-  S.scriptVersion = Number(sm.scriptVersion) || Number(S.snap.scriptVersion) || 0;
+  S.scriptVersion = typeof sm.scriptVersion === 'number' && Number.isFinite(sm.scriptVersion)
+    ? sm.scriptVersion
+    : (typeof S.snap.scriptVersion === 'number' && Number.isFinite(S.snap.scriptVersion) ? S.snap.scriptVersion : undefined);
   S.rolledBackToV1 = Boolean(sm.rolledBackToV1);
   if (vcfg) {
     S.vbilling = (await db.get('vbilling')) || rebuildBillingFromSnapAndQueue(S.snap, []);
@@ -186,7 +188,7 @@ export async function connect(cfg) {
   S.billing = emptyBilling();
   S.schemaVersion = 1;
   S.remoteSchemaVersion = 1;
-  S.scriptVersion = 0;
+  S.scriptVersion = undefined;
   S.rolledBackToV1 = false;
   S.readOnlySchema = false;
   await db.set('cfg', cfg);
@@ -234,7 +236,7 @@ export async function disconnect() {
   S.vbilling = null;
   S.schemaVersion = 1;
   S.remoteSchemaVersion = 1;
-  S.scriptVersion = 0;
+  S.scriptVersion = undefined;
   S.rolledBackToV1 = false;
   S.readOnlySchema = false;
   transport = null;
@@ -483,6 +485,25 @@ export function updateEntry(id, data, billingOpts = {}) {
     nextMeta = attachBillingMetaForEntry(id, cleaned, mergedOpts);
   }
 
+  // Atomic lock pre-check for any linked installment plan before mutating queue or ledgerMeta.
+  const plan = v.plans.find((p) => p.entryId === id);
+  let linkedPlanPatch = null;
+  if (plan && cleaned.type === 'Expense' && cleaned.amount > 0) {
+    const newPrincipal = round2(cleaned.amount);
+    const amountChanged = newPrincipal !== round2(plan.principal);
+    const nextAcc = cleaned.account || plan.account;
+    const accountChanged = String(nextAcc).toLowerCase() !== String(plan.account).toLowerCase();
+    if (amountChanged || accountChanged) {
+      linkedPlanPatch = {
+        ...plan,
+        principal: newPrincipal,
+        account: nextAcc,
+        monthly: amountChanged ? 0 : plan.monthly,
+      };
+      prepareInstallmentSave(linkedPlanPatch, { generate: true }, v);
+    }
+  }
+
   enqueue({ type: 'update', id, data: cleaned });
   if (oldMeta && !newCard) {
     delete S.billing.ledgerMeta[id];
@@ -493,21 +514,7 @@ export function updateEntry(id, data, billingOpts = {}) {
   }
 
   // Keep any linked installment plan's principal & account in sync with the edited original purchase.
-  const plan = view().plans.find((p) => p.entryId === id);
-  if (plan && cleaned.type === 'Expense' && cleaned.amount > 0) {
-    const newPrincipal = round2(cleaned.amount);
-    const amountChanged = newPrincipal !== round2(plan.principal);
-    const nextAcc = cleaned.account || plan.account;
-    const accountChanged = String(nextAcc).toLowerCase() !== String(plan.account).toLowerCase();
-    if (amountChanged || accountChanged) {
-      saveInstallment({
-        ...plan,
-        principal: newPrincipal,
-        account: nextAcc,
-        monthly: amountChanged ? 0 : plan.monthly,
-      });
-    }
-  }
+  if (linkedPlanPatch) saveInstallment(linkedPlanPatch);
 }
 
 export function deleteEntry(id) {
@@ -543,11 +550,19 @@ export function restoreTrash(trashId) {
   const i = S.trash.findIndex((t) => t.trashId === trashId);
   if (i < 0) return null;
   const t = S.trash[i];
-  const { card, statementKey: key } = resolveExistingEntryBilling(t.data, t.meta);
-  if (card && key) assertStatementUnlocked(card.id, key);
+  const restoreMeta = t.meta ? { ...t.meta } : {};
+  const card = findCardForAccount(effectiveAccountName(t.data && t.data.account), S.billing);
+  if (!card || restoreMeta.cardId !== card.id) {
+    delete restoreMeta.cardId;
+    delete restoreMeta.statementKey;
+    delete restoreMeta.manualStatementOverride;
+  }
+  const id = addEntry(t.data, restoreMeta);
   S.trash.splice(i, 1);
   db.set('trash', S.trash);
-  return addEntry(t.data, t.meta || {});
+  persist();
+  emit();
+  return id;
 }
 
 export function clearTrash() {
@@ -766,13 +781,20 @@ export function deleteAccount(name, moveTo, dropIds = new Set()) {
   for (const mk of v.months) for (const e of v.by[mk].entries) if (String(e.account).toLowerCase() === key) own.push(e);
 
   // Atomic lock pre-check across all source entries, target entries, and moved plans before mutating state/queue.
-  for (const e of own) {
+  const ownPlan = own.map((e) => {
+    const rawMeta = S.billing.ledgerMeta[e.id] || null;
+    const prevMeta = (delCard && rawMeta && rawMeta.cardId === delCard.id) ? rawMeta : null;
+    const rawTxDate = (prevMeta && billing.isValidIsoDate(prevMeta.transactionDate)) ? prevMeta.transactionDate : e.date;
+    const txDate = billing.isValidIsoDate(rawTxDate) ? rawTxDate : billing.cairoTodayStr(rawTxDate);
+    return { e, rawMeta, prevMeta, txDate };
+  });
+  for (const { e, rawMeta, txDate } of ownPlan) {
     if (delCard) {
-      const { statementKey: srcKey } = resolveExistingEntryBilling(e, S.billing.ledgerMeta[e.id] || null);
+      const { statementKey: srcKey } = resolveExistingEntryBilling(e, rawMeta);
       if (srcKey) assertStatementUnlocked(delCard.id, srcKey);
     }
     if (!dropIds.has(e.id) && destCard) {
-      const destKey = billing.statementFor(e.date, destCard, S.billing.statements).key;
+      const destKey = billing.statementFor(txDate, destCard, S.billing.statements).key;
       assertStatementUnlocked(destCard.id, destKey);
     }
   }
@@ -784,15 +806,20 @@ export function deleteAccount(name, moveTo, dropIds = new Set()) {
     }
   }
 
-  for (const e of own) {
+  for (const { e, prevMeta, txDate } of ownPlan) {
     if (dropIds.has(e.id)) { deleteEntry(e.id); continue; }
     enqueue({ type: 'update', id: e.id, data: clean({ date: e.date, description: e.description, amount: e.amount, type: e.type, category: e.category, sub: e.sub, account: moveTo, seller: e.seller, location: e.location }) });
     if (destCard) {
-      const prevMeta = S.billing.ledgerMeta[e.id] || {};
+      const nextOpts = prevMeta ? { ...prevMeta } : {};
+      if (!delCard || delCard.id !== destCard.id) {
+        delete nextOpts.cardId;
+        delete nextOpts.statementKey;
+        delete nextOpts.manualStatementOverride;
+      }
       attachBillingMetaForEntry(e.id, { ...e, account: moveTo }, {
-        ...prevMeta,
+        ...nextOpts,
         cardId: destCard.id,
-        statementKey: undefined,
+        transactionDate: txDate,
         manualStatementOverride: false,
         skipLockCheck: false,
       });
@@ -910,11 +937,14 @@ function mergedPlans() {
 }
 
 const findEntry = (v, id) => { for (const mk of v.months) { const e = v.by[mk].entries.find((x) => x.id === id); if (e) return e; } return null; };
-const cardClosing = (v, name) => { const a = v.accounts.find((x) => x.name.toLowerCase() === String(name || '').toLowerCase()); return a ? a.closingDay || 0 : 0; };
+const cardClosing = (v, name) => {
+  const resolved = effectiveAccountName(name);
+  const a = v.accounts.find((x) => x.name.toLowerCase() === resolved.toLowerCase());
+  return a ? a.closingDay || 0 : 0;
+};
 export const planNowKey = (plan, v = view()) => inst.cycleKeyOf(todayStr(), cardClosing(v, plan.account));
 
-export function saveInstallment(plan, { generate = true } = {}) {
-  guard();
+function prepareInstallmentSave(plan, { generate = true } = {}, v = view()) {
   const id = plan.id || uid();
   const data = {
     entryId: String(plan.entryId || ''), label: String(plan.label || '').replace(/\s+/g, ' ').trim().slice(0, 60),
@@ -931,7 +961,6 @@ export function saveInstallment(plan, { generate = true } = {}) {
   if (!m.ok) throw new Error(m.error);
 
   // Atomic lock pre-check before creating categories, enqueuing saveInstallment, or mutating generated entries.
-  const v = view();
   const prevPlan = plan.id ? v.plans.find((x) => x.id === plan.id) : null;
   const newCard = findCardForAccount(data.account, S.billing);
   if (data.entryId && (!prevPlan || prevPlan.entryId !== data.entryId)) {
@@ -941,7 +970,7 @@ export function saveInstallment(plan, { generate = true } = {}) {
       if (origCard && origKey) assertStatementUnlocked(origCard.id, origKey);
     }
   }
-  if (newCard && (!prevPlan || prevPlan.start !== data.start)) {
+  if (newCard && (!prevPlan || prevPlan.start !== data.start || effectiveAccountName(prevPlan.account).toLowerCase() !== effectiveAccountName(data.account).toLowerCase())) {
     assertStatementUnlocked(newCard.id, data.start);
   }
   if (generate) {
@@ -973,7 +1002,12 @@ export function saveInstallment(plan, { generate = true } = {}) {
       }
     }
   }
+  return { id, data };
+}
 
+export function saveInstallment(plan, { generate = true } = {}) {
+  guard();
+  const { id, data } = prepareInstallmentSave(plan, { generate });
   const cats = mergedCategories();
   if (!cats.map[inst.INST_CATEGORY]) addCategory(inst.INST_CATEGORY);
   const subsNow = mergedCategories().map[inst.INST_CATEGORY] || [];
@@ -1157,7 +1191,8 @@ export function buildBillingInputs(cardIdOrObj, asOfDate = null) {
   const today = billing.isValidIsoDate(asOfDate) ? asOfDate : billing.cairoTodayStr(asOfDate);
   const installmentPlans = [];
   for (const p of (v.plans || [])) {
-    const pCard = cardByAccName.get(String(p.account || '').toLowerCase());
+    const resolvedAcc = effectiveAccountName(p.account);
+    const pCard = cardByAccName.get(resolvedAcc.toLowerCase());
     if (!pCard || pCard.id !== card.id) continue;
     const pm = inst.planMath(p);
     const schedulePiasters = pm.ok
@@ -1171,6 +1206,7 @@ export function buildBillingInputs(cardIdOrObj, asOfDate = null) {
       : [];
     installmentPlans.push({
       ...p,
+      account: resolvedAcc,
       cardId: card.id,
       principalPiasters: billing.toPiasters(p.principal),
       monthlyPiasters: billing.toPiasters(p.monthly || 0),

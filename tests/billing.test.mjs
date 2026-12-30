@@ -1073,7 +1073,7 @@ await check('12. AB1: scriptVersion persistence & fail-closed holdV20 on reload 
     delete snapObj.scriptVersion;
     mem.set('el:snap', JSON.stringify(snapObj));
     await store.init();
-    assert.equal(store.getState().scriptVersion, 0);
+    assert.equal(store.getState().scriptVersion, undefined);
     await assert.rejects(() => store.runStageAMigration(), /Update Google Sheet script to v20 first/i);
     calls = [];
     await store.sync();
@@ -1420,6 +1420,294 @@ await check('12. AL1/AL2: toPiasters precision, extreme percent guard, and calen
   assert.equal(split.beforeCutoff.total, 5000);
   assert.equal(split.afterCutoff.total, 12000);
   assert.equal(split.afterCutoff.count, 1);
+});
+
+await check('13. RAM1: updateEntry() linked-installment lock pre-check is atomic across queue, ledgerMeta, and plan', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const origId = store.addEntry({
+      date: '2026-10-05',
+      description: 'Phone',
+      amount: 600,
+      type: 'Expense',
+      category: 'Shopping',
+      sub: 'Electronics',
+      account: 'CIB Platinum',
+    });
+    // Lock then reopen the original cycle so it is explicitly unlocked/reopened.
+    store.reconcileStatement('c1', '2026-10', { bankTotalDue: 60000, lock: true });
+    store.reopenStatement('c1', '2026-10');
+
+    const planId = store.saveInstallment({
+      id: 'plan-ram1',
+      entryId: origId,
+      label: 'Phone',
+      account: 'CIB Platinum',
+      principal: 600,
+      months: 6,
+      start: '2026-11',
+      monthly: 0,
+    });
+    const slice1 = store.view().months.flatMap((mk) => store.view().by[mk].entries).find((e) => e.id === `inst-${planId}-1`);
+    assert.ok(slice1, 'generated slice inst-plan-ram1-1 exists');
+    assert.equal(slice1.date, '2026-11-08');
+
+    // Lock the generated slice's cycle (2026-11) while original cycle (2026-10) stays reopened/unlocked.
+    store.reconcileStatement('c1', '2026-11', { bankTotalDue: 10000, lock: true });
+
+    const qBefore = JSON.parse(JSON.stringify(store.getState().queue));
+    const metaBefore = JSON.parse(JSON.stringify(store.getState().billing.ledgerMeta));
+    const origPayload = {
+      date: '2026-10-05',
+      description: 'Phone edited',
+      amount: 1200,
+      type: 'Expense',
+      category: 'Shopping',
+      sub: 'Electronics',
+      account: 'CIB Platinum',
+    };
+    assert.throws(() => store.updateEntry(origId, origPayload), /locked/i);
+    assert.deepEqual(store.getState().queue, qBefore, 'queue untouched after blocked linked-installment updateEntry');
+    assert.deepEqual(store.getState().billing.ledgerMeta, metaBefore, 'ledgerMeta untouched after blocked linked-installment updateEntry');
+    assert.equal(store.view().plans.find((p) => p.id === planId).principal, 600, 'plan principal unchanged');
+    assert.equal(store.view().by['2026-10'].entries.find((e) => e.id === origId).amount, 600, 'original entry unchanged');
+
+    // Reopening 2026-11 allows the update and updates original, plan, and slice atomically.
+    store.reopenStatement('c1', '2026-11');
+    store.updateEntry(origId, origPayload);
+    assert.equal(store.view().by['2026-10'].entries.find((e) => e.id === origId).amount, 1200);
+    assert.equal(store.view().plans.find((p) => p.id === planId).principal, 1200);
+    assert.equal(store.view().months.flatMap((mk) => store.view().by[mk].entries).find((e) => e.id === `inst-${planId}-1`).amount, 200);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('13. RAM2a: restoreTrash() strips stale cross-card meta without mutating trash and keeps item intact on lock error', async () => {
+  resetLocal();
+  const cardA = billing.createCardConfig({ id: 'card-a', name: 'Card A', accountName: 'Card A', cutoffDay: 8, dueDay: 5 });
+  const cardB = billing.createCardConfig({ id: 'card-b', name: 'Card B', accountName: 'Card B', cutoffDay: 20, dueDay: 15 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Card A', type: 'card', limit: 0, archived: false, closingDay: 8 },
+      { name: 'Card B', type: 'card', limit: 0, archived: false, closingDay: 20 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'b-stale', date: '2026-11-15', description: 'Card B entry', amount: 150, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card B' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [cardA, cardB] },
+    billingStatements: [
+      { cardId: 'card-a', key: '2026-11', locked: true, bankTotalDue: 50000, effectivePayByDate: '2026-12-05' },
+    ],
+    billingLedgerMeta: [
+      { entryId: 'b-stale', cardId: 'card-a', txType: 'purchase', statementKey: '2026-11', transactionDate: '2026-11-15', manualStatementOverride: true },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    // Part 1: stale card-a meta on unlocked Card B entry must not block restore or leak into restored meta / mutate t.meta.
+    const trashId = store.deleteEntry('b-stale');
+    const trashItemRef = store.getState().trash.find((t) => t.trashId === trashId);
+    assert.ok(trashItemRef && trashItemRef.meta && trashItemRef.meta.cardId === 'card-a');
+    const newId = store.restoreTrash(trashId);
+    assert.ok(newId, 'restored cleanly onto unlocked Card B');
+    const restoredMeta = store.getState().billing.ledgerMeta[newId];
+    assert.equal(restoredMeta.cardId, 'card-b');
+    assert.equal(restoredMeta.statementKey, '2026-11');
+    assert.equal(restoredMeta.manualStatementOverride, false);
+    assert.equal(trashItemRef.meta.cardId, 'card-a', 'original trash meta object was not mutated in place');
+
+    // Part 2: restoring into a genuinely locked Card B cycle throws while leaving S.trash and S.queue intact.
+    const lockId = store.addEntry({ date: '2026-12-10', description: 'Will lock', amount: 90, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card B' });
+    const lockedTrashId = store.deleteEntry(lockId);
+    store.reconcileStatement('card-b', '2026-12', { bankTotalDue: 9000, lock: true });
+    const trashBefore = JSON.parse(JSON.stringify(store.getState().trash));
+    const qBefore = JSON.parse(JSON.stringify(store.getState().queue));
+    assert.throws(() => store.restoreTrash(lockedTrashId), /locked/i);
+    assert.deepEqual(JSON.parse(JSON.stringify(store.getState().trash)), trashBefore, 'locked trash item stays in S.trash');
+    assert.deepEqual(JSON.parse(JSON.stringify(store.getState().queue)), qBefore, 'queue unchanged on locked restoreTrash');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('13. RAM2b: deleteAccount() uses canonical transactionDate atomically and ignores foreign stale meta', async () => {
+  resetLocal();
+  const cardA = billing.createCardConfig({ id: 'card-a', name: 'Card A', accountName: 'Card A', cutoffDay: 20, dueDay: 15 });
+  const cardB = billing.createCardConfig({ id: 'card-b', name: 'Card B', accountName: 'Card B', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Card A', type: 'card', limit: 0, archived: false, closingDay: 20 },
+      { name: 'Card B', type: 'card', limit: 0, archived: false, closingDay: 8 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'e-first', date: '2026-12-20', description: 'First in desc sort', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card A' },
+      { id: 'e-cross', date: '2026-12-10', description: 'TxDate crosses cutoff', amount: 200, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Card A' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [cardA, cardB] },
+    billingStatements: [
+      { cardId: 'card-b', key: '2026-12', locked: true, bankTotalDue: 10000, effectivePayByDate: '2027-01-05' },
+    ],
+    billingLedgerMeta: [
+      { entryId: 'e-first', cardId: 'card-a', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-20' },
+      // e.date (2026-12-10) lands in unlocked 2027-01 on Card B (cutoff 8), while transactionDate (2026-12-07) crosses into locked 2026-12.
+      { entryId: 'e-cross', cardId: 'card-a', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-07' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const qBefore = JSON.parse(JSON.stringify(store.getState().queue));
+    const metaBefore = JSON.parse(JSON.stringify(store.getState().billing.ledgerMeta));
+    assert.throws(() => store.deleteAccount('Card A', 'Card B'), /locked/i);
+    assert.deepEqual(store.getState().queue, qBefore, 'no earlier entry enqueued when later entry txDate hits locked cycle');
+    assert.deepEqual(store.getState().billing.ledgerMeta, metaBefore, 'ledgerMeta untouched after aborted deleteAccount');
+    assert.ok(store.getState().billing.cards.some((c) => c.id === 'card-a'), 'Card A still exists');
+
+    // Foreign stale meta (cardId !== delCard.id) is ignored; uses e.date (2026-12-10 -> 2027-01 unlocked on Card B).
+    store.getState().billing.ledgerMeta['e-cross'].cardId = 'other-card';
+    store.getState().billing.ledgerMeta['e-cross'].manualStatementOverride = true;
+    const moved = store.deleteAccount('Card A', 'Card B');
+    assert.equal(moved, 2);
+    const movedMeta = store.getState().billing.ledgerMeta['e-cross'];
+    assert.equal(movedMeta.cardId, 'card-b');
+    assert.equal(movedMeta.statementKey, '2027-01');
+    assert.equal(movedMeta.manualStatementOverride, false);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('13. RAL1: unknown scriptVersion stays undefined, persists as null, fails closed, and resets on disconnect', async () => {
+  resetLocal();
+  const realFetch = globalThis.fetch;
+  let remoteScriptVer = 19;
+  let calls = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        categories: { order: ['Food'], map: { Food: ['Groceries'] } },
+        accounts: [{ name: 'CIB Platinum', type: 'card', limit: 0, archived: false }],
+        subscriptions: [],
+        installments: [],
+        prefs: {},
+        schemaVersion: 1,
+        firstStart: 0,
+        months: ['2026-12'],
+        entries: [],
+        scriptVersion: remoteScriptVer,
+        applied: (body.ops || []).map((o) => o.opId),
+        rejected: [],
+      }),
+    };
+  };
+  try {
+    // Fresh init with nothing stored -> undefined
+    await store.init();
+    assert.equal(store.getState().scriptVersion, undefined);
+
+    // Non-demo cfg + v20 op writes null in el:schemaMeta and stays undefined across reload
+    mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+    mem.set('el:lastSync', String(Date.now()));
+    await store.init();
+    assert.equal(store.getState().scriptVersion, undefined);
+    store.saveBillingCard({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8 });
+    await new Promise((r) => setTimeout(r, 10));
+    const storedMeta = JSON.parse(mem.get('el:schemaMeta'));
+    assert.equal(storedMeta.scriptVersion, null, 'unknown scriptVersion serialized as null in el:schemaMeta');
+
+    await store.init();
+    assert.equal(store.getState().scriptVersion, undefined, 'null in el:schemaMeta restores as undefined, not 0');
+    await assert.rejects(() => store.runStageAMigration(), /Update Google Sheet script to v20 first/i);
+
+    calls = [];
+    await store.sync();
+    assert.equal(calls[0].action, 'pull', 'unknown scriptVersion pulls first and holds v20 op');
+    assert.equal(store.getState().scriptVersion, 19);
+    assert.ok(store.getState().queue.some((o) => store.isV20BillingOp(o)));
+
+    remoteScriptVer = 20;
+    calls = [];
+    await store.sync();
+    assert.equal(store.getState().scriptVersion, 20);
+    await store.sync();
+    assert.ok(calls.some((c) => c.action === 'push' && c.ops.some((o) => store.isV20BillingOp(o))));
+    assert.equal(store.getState().queue.length, 0);
+    await store.runStageAMigration();
+
+    await store.disconnect();
+    assert.equal(store.getState().scriptVersion, undefined, 'disconnect resets scriptVersion to undefined');
+  } finally {
+    globalThis.fetch = realFetch;
+    await store.disconnect();
+  }
+});
+
+await check('13. RAL2: offline saveInstallment with blank account binds to primary card immediately', async () => {
+  resetLocal({ online: false });
+  const card = billing.createCardConfig({ id: 'c1', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+  mem.set('el:snap', JSON.stringify({
+    categories: { order: ['Shopping', 'Installments'], map: { Shopping: ['Electronics'], Installments: ['Installment', 'Fees & interest'] } },
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    subscriptions: [],
+    installments: [],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    firstStart: 0,
+    months: ['2026-11', '2026-12'],
+    entries: [
+      { id: 'orig-off', date: '2026-11-15', description: 'Offline Laptop', amount: 600, type: 'Expense', category: 'Shopping', sub: 'Electronics', account: 'CIB Platinum' },
+    ],
+  }));
+  mem.set('el:schemaMeta', JSON.stringify({ schemaVersion: 2, remoteSchemaVersion: 2, scriptVersion: 20, rolledBackToV1: false }));
+  await store.init();
+  try {
+    const pid = store.saveInstallment({
+      entryId: 'orig-off',
+      label: 'Offline Laptop',
+      account: '',
+      principal: 600,
+      months: 6,
+      start: '2026-12',
+      monthly: 0,
+    });
+    const inputs = store.buildBillingInputs('c1', '2026-12-20');
+    const planInInputs = inputs.installmentPlans.find((p) => p.id === pid);
+    assert.ok(planInInputs, 'blank-account plan matched primary card in buildBillingInputs() without sync');
+    assert.equal(planInInputs.cardId, 'c1');
+    assert.equal(planInInputs.account, 'CIB Platinum');
+
+    const slice1 = store.view().months.flatMap((mk) => store.view().by[mk].entries).find((e) => e.id === `inst-${pid}-1`);
+    assert.ok(slice1, 'first slice generated offline');
+    assert.equal(slice1.date, '2026-12-08', 'cardClosing resolved blank account to CIB Platinum closingDay 8');
+
+    const summary = store.getBillingSummary('c1', '2026-12-20');
+    assert.ok(summary.convertedSourceIds.includes('orig-off'));
+    assert.equal(summary.statements.find((s) => s.key === '2026-12').installments, 10000);
+    assert.ok(summary.remainingEppBalance > 0);
+  } finally {
+    await store.disconnect();
+  }
 });
 
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
