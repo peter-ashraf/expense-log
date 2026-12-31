@@ -538,7 +538,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             <CreditCard size={11} /> {due > 0 ? 'Settle this statement' : 'Card balance to pay'}
           </div>
           <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {util.dateLong(s.from)} – {util.dateLong(s.to)}{account.closingDay ? ` · closes on the ${ordinal(account.closingDay)}` : ' · calendar month'}
+            {util.dateLong(s.from)} – {util.dateLong(s.to)}{(bSum?.card?.cutoffDay || account.closingDay) ? ` · closes on the ${ordinal(bSum?.card?.cutoffDay || account.closingDay)}` : ' · calendar month'}
           </div>
           {due > 0 && toPay > due && (
             <div className="text-[10px] mt-0.5 font-semibold" style={{ color: overdue ? 'var(--negative)' : 'var(--accent)' }}>
@@ -581,7 +581,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
             </span>
           </div>
           <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Credit limit <Priv on={privacyBlur}>{formatAmt(account.creditLimit)}</Priv>
+            Credit limit <Priv on={privacyBlur}>{formatAmt(bSum?.card?.creditLimit ? billing.fromPiasters(bSum.card.creditLimit) : account.creditLimit)}</Priv>
             {balance < 0
               ? <> + credit <Priv on={privacyBlur}>{formatAmt(-balance)}</Priv></>
               : <> − balance <Priv on={privacyBlur}>{formatAmt(balance)}</Priv></>}

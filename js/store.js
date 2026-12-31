@@ -953,6 +953,8 @@ function mergedPlans() {
 const findEntry = (v, id) => { for (const mk of v.months) { const e = v.by[mk].entries.find((x) => x.id === id); if (e) return e; } return null; };
 const cardClosing = (v, name) => {
   const resolved = effectiveAccountName(name);
+  const bCard = findCardForAccount(resolved, activeBilling());
+  if (bCard && bCard.cutoffDay >= 1 && bCard.cutoffDay <= 31) return bCard.cutoffDay;
   const a = v.accounts.find((x) => x.name.toLowerCase() === resolved.toLowerCase());
   return a ? a.closingDay || 0 : 0;
 };
@@ -1388,6 +1390,247 @@ export function saveBillingCard(cardInput) {
   return card;
 }
 
+function primaryDueDateOf(sum) {
+  if (!sum) return '';
+  const closed = sum.closedStatements || [];
+  const firstUnpaid = closed.find((s) => Math.max(0, s.totalDue - s.paidAmount) > 0);
+  if (firstUnpaid) return firstUnpaid.effectivePayByDate || firstUnpaid.dueDate || '';
+  const lastClosed = closed[closed.length - 1];
+  if (lastClosed) return lastClosed.effectivePayByDate || lastClosed.dueDate || '';
+  const cur = sum.currentStatement;
+  return (cur && (cur.effectivePayByDate || cur.dueDate)) || '';
+}
+
+export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null) {
+  const b = activeBilling();
+  const cards = b.cards || [];
+  const card = cards.find((c) => c.id === cardId);
+  if (!card) throw new Error(`Card ${cardId} not found.`);
+  const patchedCard = nextRules ? billing.updateCardConfig(card, nextRules) : billing.normalizeCardConfig(card);
+  const today = billing.isValidIsoDate(asOfDate) ? asOfDate : billing.cairoTodayStr(asOfDate);
+  const dueDayChanged = patchedCard.dueDay !== card.dueDay || patchedCard.dueMonthOffset !== card.dueMonthOffset;
+  const cutoffChanged = patchedCard.cutoffDay !== card.cutoffDay;
+
+  const isKeyLockedOrSeeded = (key) => {
+    if (!key) return false;
+    const ov = b.statements[`${card.id}:${key}`] || b.statements[key];
+    return Boolean((ov && ov.locked) || (card.seedStatementKey && key <= card.seedStatementKey));
+  };
+
+  const beforeInputs = buildBillingInputs(card.id, today);
+  const before = billing.computeCardBilling(beforeInputs);
+  const cardByAccName = new Map(cards.map((c) => [String(c.accountName || c.name || '').toLowerCase(), c]));
+  const v = view();
+
+  const moves = [];
+  let skippedManual = 0;
+  let skippedLocked = 0;
+
+  for (const mk of v.months) {
+    for (const e of v.by[mk].entries) {
+      const resolvedCard = cardByAccName.get(String(e.account || '').toLowerCase()) || null;
+      if (!resolvedCard || resolvedCard.id !== card.id) continue;
+      const meta = b.ledgerMeta[e.id];
+      if (!meta || (meta.cardId && meta.cardId !== card.id)) continue;
+      const txType = meta.txType || defaultTxTypeForEntry(e.id, e);
+      if (txType === 'payment' && !meta.needsReview) continue;
+
+      const rawTx = billing.isValidIsoDate(meta.transactionDate) ? meta.transactionDate : e.date;
+      const txDate = billing.isValidIsoDate(rawTx) ? rawTx : billing.cairoTodayStr(rawTx);
+      const oldKey = billing.isValidStatementKey(meta.statementKey)
+        ? meta.statementKey
+        : billing.statementFor(txDate, card, b.statements).key;
+      const newKey = billing.statementFor(txDate, patchedCard, b.statements).key;
+      if (newKey === oldKey) continue;
+
+      if (meta.manualStatementOverride === true) {
+        skippedManual++;
+        continue;
+      }
+      if (
+        isKeyLockedOrSeeded(oldKey) ||
+        isKeyLockedOrSeeded(newKey) ||
+        Boolean(card.seedDate && txDate <= card.seedDate)
+      ) {
+        skippedLocked++;
+        continue;
+      }
+
+      moves.push({
+        entryId: e.id,
+        oldKey,
+        newKey,
+        txDate,
+        description: e.description || '',
+        txType,
+        amountPiasters: billing.toPiasters(e.amount),
+        nextMeta: normalizeMetaRow(e.id, {
+          ...meta,
+          cardId: card.id,
+          statementKey: newKey,
+          transactionDate: txDate,
+        }),
+      });
+    }
+  }
+
+  const groupMap = new Map();
+  for (const m of moves) {
+    const gKey = `${m.oldKey}->${m.newKey}`;
+    if (!groupMap.has(gKey)) {
+      groupMap.set(gKey, {
+        fromKey: m.oldKey,
+        toKey: m.newKey,
+        count: 0,
+        amountPiasters: 0,
+        entries: [],
+      });
+    }
+    const g = groupMap.get(gKey);
+    g.count++;
+    g.amountPiasters += m.amountPiasters;
+    g.entries.push(m);
+  }
+  const groupedMoves = [...groupMap.values()].sort((a, b2) => {
+    if (b2.fromKey !== a.fromKey) return b2.fromKey.localeCompare(a.fromKey);
+    return b2.toKey.localeCompare(a.toKey);
+  });
+
+  const afterStatements = { ...b.statements };
+  const statementUpdates = [];
+  if (dueDayChanged) {
+    for (const st of Object.values(b.statements)) {
+      if (!st || st.cardId !== card.id || !st.key || st.key === card.seedStatementKey) continue;
+      if (!billing.isValidIsoDate(st.effectivePayByDate)) continue;
+      const oldNom = billing.statementPeriod(st.key, card).dueDate;
+      const newNom = billing.statementPeriod(st.key, patchedCard).dueDate;
+      if (st.effectivePayByDate === oldNom && newNom !== oldNom) {
+        const nextStmt = { ...st, effectivePayByDate: newNom };
+        afterStatements[`${card.id}:${st.key}`] = nextStmt;
+        statementUpdates.push({
+          cardId: card.id,
+          key: st.key,
+          oldEffectivePayByDate: st.effectivePayByDate,
+          newEffectivePayByDate: newNom,
+          nextStmt,
+        });
+      }
+    }
+  }
+
+  const movedMetaById = new Map(moves.map((m) => [m.entryId, m.nextMeta]));
+  const liveIds = new Set();
+  const afterTransactions = beforeInputs.transactions
+    .filter((t) => !(t.txType === 'fee' && t.status === 'predicted'))
+    .map((t) => {
+      liveIds.add(t.id);
+      if (movedMetaById.has(t.id)) {
+        return { ...t, statementKey: movedMetaById.get(t.id).statementKey };
+      }
+      const meta = b.ledgerMeta[t.id];
+      if (!meta || (meta.cardId && meta.cardId !== card.id)) {
+        return { ...t, statementKey: billing.statementFor(t.transactionDate || t.date, patchedCard, afterStatements).key };
+      }
+      return t;
+    });
+
+  const openKeyAfter = billing.statementFor(today, patchedCard, afterStatements).key;
+  const effectiveOpenKeyAfter = patchedCard.seedStatementKey && openKeyAfter <= patchedCard.seedStatementKey
+    ? billing.addMonthsKey(patchedCard.seedStatementKey, 1)
+    : openKeyAfter;
+  const templates = (b.feeTemplates || []).filter((t) => !t.cardId || t.cardId === patchedCard.id);
+  const predictedAfter = billing.generatePredictedFees({
+    card: patchedCard,
+    templates,
+    statementKey: effectiveOpenKeyAfter,
+    existingEntries: afterTransactions,
+  });
+  for (const pf of predictedAfter) {
+    if (!liveIds.has(pf.id)) afterTransactions.push(pf);
+  }
+
+  const after = billing.computeCardBilling({
+    card: patchedCard,
+    transactions: afterTransactions,
+    installmentPlans: beforeInputs.installmentPlans,
+    statementMeta: afterStatements,
+    asOfDate: today,
+  });
+
+  return {
+    cardId: card.id,
+    movedCount: moves.length,
+    skippedManual,
+    skippedLocked,
+    groupedMoves,
+    moves,
+    statementUpdates,
+    oldDueNext: before.closedUnpaidTotal,
+    newDueNext: after.closedUnpaidTotal,
+    oldCurrentCycle: before.currentCycleNet,
+    newCurrentCycle: after.currentCycleNet,
+    oldTotalOwed: before.totalOwed,
+    newTotalOwed: after.totalOwed,
+    oldDueDate: primaryDueDateOf(before),
+    newDueDate: primaryDueDateOf(after),
+    dueDayChanged,
+    cutoffChanged,
+    before,
+    after,
+    hasImpact:
+      moves.length > 0 ||
+      dueDayChanged ||
+      before.closedUnpaidTotal !== after.closedUnpaidTotal ||
+      before.currentCycleNet !== after.currentCycleNet ||
+      before.totalOwed !== after.totalOwed,
+  };
+}
+
+export function detectCardCutoffMismatches(cardId, asOfDate = null) {
+  return previewCardRulesChange(cardId, null, asOfDate);
+}
+
+export function applyCardRulesChange(cardId, nextRules = null, { reassignStatements = true, asOfDate = null } = {}) {
+  guard();
+  if (!(S.cfg && S.cfg.demo) && !(Number(S.scriptVersion) >= 20)) {
+    const err = new Error('Update Google Sheet script to v20 first');
+    err.code = 'SCRIPT_UPDATE_REQUIRED';
+    throw err;
+  }
+  const idx = S.billing.cards.findIndex((c) => c.id === cardId);
+  if (idx < 0) throw new Error(`Card ${cardId} not found.`);
+  const preview = previewCardRulesChange(cardId, nextRules, asOfDate);
+  const existing = S.billing.cards[idx];
+  const updatedCard = nextRules ? billing.updateCardConfig(existing, nextRules) : billing.normalizeCardConfig(existing);
+
+  S.billing.cards[idx] = updatedCard;
+  enqueue({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(S.billing.cards, []) });
+
+  for (const su of preview.statementUpdates) {
+    const mapKey = `${su.cardId}:${su.key}`;
+    S.billing.statements[mapKey] = su.nextStmt;
+    enqueue({ type: 'saveBillingStatement', id: mapKey, cardId: su.cardId, key: su.key, data: su.nextStmt });
+  }
+
+  let reassignedCount = 0;
+  if (reassignStatements && preview.moves.length) {
+    const batchRows = preview.moves.map((m) => m.nextMeta);
+    for (const row of batchRows) {
+      S.billing.ledgerMeta[row.entryId] = row;
+    }
+    for (let i = 0; i < batchRows.length; i += 200) {
+      enqueue({
+        type: 'saveBillingLedgerMetaBatch',
+        id: `batch-rules-${cardId}-${i}-${uid()}`,
+        items: batchRows.slice(i, i + 200),
+      });
+    }
+    reassignedCount = batchRows.length;
+  }
+
+  return { card: updatedCard, preview, reassignedCount };
+}
+
 export function saveRecurringFeeTemplate(tpl) {
   guard();
   const id = (tpl && tpl.id) ? String(tpl.id) : uid();
@@ -1565,7 +1808,43 @@ export function exportFullJsonSnapshot() {
   }, null, 2);
 }
 
-export async function runStageAMigration() {
+export function previewStageAMigration() {
+  const v = view();
+  const cardAccounts = v.accounts.filter((a) => a.type !== 'cash');
+  const existingByAcc = new Map(S.billing.cards.map((c) => [String(c.accountName || c.name || '').toLowerCase(), c]));
+  const cards = cardAccounts.map((a) => {
+    const key = String(a.name || '').toLowerCase();
+    const existing = existingByAcc.get(key) || null;
+    const legacyClosingDay = a.closingDay >= 1 && a.closingDay <= 31 ? a.closingDay : null;
+    const legacyDueDays = a.dueDays >= 1 && a.dueDays <= 60 ? a.dueDays : null;
+    let entryCount = 0;
+    for (const mk of v.months) {
+      for (const e of v.by[mk].entries) {
+        if (String(e.account || '').toLowerCase() === key) entryCount++;
+      }
+    }
+    return {
+      accountName: a.name,
+      existingCardId: existing ? existing.id : null,
+      legacyClosingDay,
+      legacyDueDays,
+      cutoffDay: existing ? existing.cutoffDay : (legacyClosingDay || billing.DEFAULT_CARD_CONFIG.cutoffDay),
+      dueDay: existing ? existing.dueDay : billing.DEFAULT_CARD_CONFIG.dueDay,
+      dueMonthOffset: existing ? existing.dueMonthOffset : billing.DEFAULT_CARD_CONFIG.dueMonthOffset,
+      creditLimit: existing && existing.creditLimit != null
+        ? existing.creditLimit
+        : (Number(a.creditLimit) > 0 ? billing.toPiasters(a.creditLimit) : null),
+      entryCount,
+    };
+  });
+  return {
+    cards,
+    hasLegacyCycleFields: cards.some((c) => c.legacyClosingDay !== null || c.legacyDueDays !== null),
+    totalEntriesToStamp: cards.reduce((s, c) => s + c.entryCount, 0),
+  };
+}
+
+export async function runStageAMigration(opts = {}) {
   guard();
   if (isPreviewIsolatedEnv() && !(S.cfg && (S.cfg.demo || S.cfg.previewTestSheet))) {
     const err = new Error('Preview mode — Demo / Isolated data only. Migration is blocked for non-demo sheets in preview builds.');
@@ -1588,21 +1867,39 @@ export async function runStageAMigration() {
 
   // Fold pending v1 queue ops (incl. deleteAccount, saveInstallment, deleteInstallment) through view().
   const v = view();
+  const cardOverrides = (opts && opts.cardOverrides && typeof opts.cardOverrides === 'object') ? opts.cardOverrides : {};
   const cardAccounts = v.accounts.filter((a) => a.type !== 'cash');
   const nextCards = S.billing.cards.slice();
   const cardByAcc = new Map(nextCards.map((c) => [String(c.accountName || c.name || '').toLowerCase(), c]));
+  const closingSyncs = [];
 
   for (const a of cardAccounts) {
     const key = String(a.name || '').toLowerCase();
     if (!cardByAcc.has(key)) {
+      const ov = cardOverrides[key] || cardOverrides[a.name] || null;
+      const defaultCutoff = a.closingDay >= 1 && a.closingDay <= 31 ? a.closingDay : billing.DEFAULT_CARD_CONFIG.cutoffDay;
+      const cutoffDay = ov && Number.isInteger(Number(ov.cutoffDay)) && Number(ov.cutoffDay) >= 1 && Number(ov.cutoffDay) <= 31
+        ? Number(ov.cutoffDay)
+        : defaultCutoff;
+      const dueDay = ov && Number.isInteger(Number(ov.dueDay)) && Number(ov.dueDay) >= 1 && Number(ov.dueDay) <= 31
+        ? Number(ov.dueDay)
+        : billing.DEFAULT_CARD_CONFIG.dueDay;
+      const dueMonthOffset = ov && Number.isInteger(Number(ov.dueMonthOffset)) && Number(ov.dueMonthOffset) >= 0 && Number(ov.dueMonthOffset) <= 3
+        ? Number(ov.dueMonthOffset)
+        : billing.DEFAULT_CARD_CONFIG.dueMonthOffset;
       const created = billing.createCardConfig({
         name: a.name,
         accountName: a.name,
-        cutoffDay: a.closingDay >= 1 && a.closingDay <= 31 ? a.closingDay : billing.DEFAULT_CARD_CONFIG.cutoffDay,
+        cutoffDay,
+        dueDay,
+        dueMonthOffset,
         creditLimit: Number(a.creditLimit) > 0 ? billing.toPiasters(a.creditLimit) : null,
       });
       nextCards.push(created);
       cardByAcc.set(key, created);
+      if (ov && cutoffDay !== (a.closingDay || 0)) {
+        closingSyncs.push({ name: a.name, closingDay: cutoffDay });
+      }
     }
   }
 
@@ -1647,6 +1944,9 @@ export async function runStageAMigration() {
     enqueue({ type: 'saveBillingLedgerMetaBatch', id: `batch-stageA-${i}`, items: metaItems.slice(i, i + 200) });
   }
   enqueue({ type: 'setPref', id: 'pref-schemaVersion', key: 'schemaVersion', value: APP_SCHEMA_VERSION });
+  for (const syncItem of closingSyncs) {
+    updateAccount(syncItem.name, { closingDay: syncItem.closingDay });
+  }
   await persist();
   return {
     cardsMigrated: nextCards.length,
@@ -1710,6 +2010,7 @@ export function applyStageBSeedSetup({
   seedEffectivePayByDate,
   seedMinimumDue = null,
   openingBalanceSeed,
+  needsReconciliation = false,
 }) {
   guard();
   if (confirmed !== true) throw new Error('Explicit confirmation required to apply Stage B seed statement.');
@@ -1730,7 +2031,7 @@ export function applyStageBSeedSetup({
     effectivePayByDate: updated.seedEffectivePayByDate || updated.seedDueDate || billing.statementPeriod(updated.seedStatementKey, updated).dueDate,
     bankTotalDue: null,
     locked: true,
-    needsReconciliation: false,
+    needsReconciliation: Boolean(needsReconciliation),
     reconciledAt: billing.cairoTodayStr(),
   });
   // Clear legacy balanceAnchor/balanceAnchorDate both locally and in the queued updateAccount op.

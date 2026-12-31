@@ -1857,5 +1857,243 @@ await check('15. P2 polish: demo scriptVersion 1e9 sentinel clears on disconnect
   await store.disconnect();
 });
 
+await check('16. v3.31.1: cutoff 5->8 reassigns cycles, preserves manual/locked/seed boundaries & payments, chunks batches, enforces guards', async () => {
+  resetLocal();
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Test Card', type: 'card', limit: 0, archived: false, closingDay: 5, creditLimit: 50000, dueDays: 25 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'e-oct-2', date: '2026-10-02', description: 'Oct locked base', amount: 100, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-oct-7', date: '2026-10-07', description: 'Oct target locked', amount: 90, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-nov-7', date: '2026-11-07', description: 'Nov shift', amount: 310, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-dec-2', date: '2026-12-02', description: 'Dec base', amount: 500, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-dec-6-man', date: '2026-12-06', description: 'Dec manual', amount: 150, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-dec-7', date: '2026-12-07', description: 'Dec shift', amount: 420, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-dec-15', date: '2026-12-15', description: 'Dec open', amount: 600, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { id: 'e-pay', date: '2026-12-20', description: 'Card payment', amount: 200, type: 'Income', category: 'Income', sub: 'Income', account: 'Test Card' },
+    ],
+    prefs: { schemaVersion: 1 },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    await store.runStageAMigration(); // inherits legacy closingDay=5
+    const card = store.getState().billing.cards[0];
+    assert.equal(card.cutoffDay, 5);
+    assert.equal(store.getState().billing.ledgerMeta['e-dec-7'].statementKey, '2027-01');
+    assert.equal(store.getState().billing.ledgerMeta['e-nov-7'].statementKey, '2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['e-oct-7'].statementKey, '2026-11');
+
+    // Mark e-dec-6-man as manualStatementOverride: true in 2027-01
+    store.getState().billing.ledgerMeta['e-dec-6-man'].manualStatementOverride = true;
+    // Lock 2026-10 so e-oct-7 (2026-11 -> 2026-10) hits locked target boundary
+    store.reconcileStatement(card.id, '2026-10', { bankTotalDue: 10000, lock: true });
+    // Flush Stage A queue so we inspect strictly what preview/apply queues
+    await store.sync();
+    const qLenBefore = store.getState().queue.length;
+    const dec7Before = store.getState().billing.ledgerMeta['e-dec-7'].statementKey;
+
+    const preview = store.previewCardRulesChange(card.id, { cutoffDay: 8 }, '2026-12-30');
+    assert.equal(store.getState().queue.length, qLenBefore, 'preview must not mutate queue');
+    assert.equal(store.getState().billing.ledgerMeta['e-dec-7'].statementKey, dec7Before, 'preview must not mutate ledgerMeta');
+    assert.equal(preview.movedCount, 2, 'only e-dec-7 and e-nov-7 move');
+    assert.equal(preview.skippedManual, 1, 'manual override on 2026-12-06 counted & skipped');
+    assert.equal(preview.skippedLocked, 1, 'locked target on e-oct-7 counted & skipped');
+    assert.ok(preview.moves.some((m) => m.entryId === 'e-dec-7' && m.oldKey === '2027-01' && m.newKey === '2026-12'));
+    assert.ok(preview.moves.some((m) => m.entryId === 'e-nov-7' && m.oldKey === '2026-12' && m.newKey === '2026-11'));
+    assert.ok(!preview.moves.some((m) => m.entryId === 'e-pay'), 'payment is never reassigned');
+
+    // Before: closed = oct(100) + nov(90) + dec(310+500) = 1000, paid 200 -> 800 Due Next; open = 150+420+600 = 1170
+    assert.equal(preview.oldDueNext, 80000);
+    assert.equal(preview.oldCurrentCycle, 117000);
+    // After: closed = oct(100) + nov(90+310) + dec(500+420) = 1420, paid 200 -> 1220 Due Next; open = 150+600 = 750
+    assert.equal(preview.newDueNext, 122000);
+    assert.equal(preview.newCurrentCycle, 75000);
+    assert.equal(preview.oldTotalOwed, preview.newTotalOwed, 'Total Owed conserved across cutoff shift');
+
+    const res = store.applyCardRulesChange(card.id, { cutoffDay: 8 }, { asOfDate: '2026-12-30' });
+    assert.equal(res.reassignedCount, 2);
+    assert.equal(store.getState().billing.ledgerMeta['e-dec-7'].statementKey, '2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['e-nov-7'].statementKey, '2026-11');
+    assert.equal(store.getState().billing.ledgerMeta['e-dec-6-man'].statementKey, '2027-01', 'manual override preserved');
+    assert.equal(store.getState().billing.ledgerMeta['e-oct-7'].statementKey, '2026-11', 'locked-target row preserved');
+    assert.equal(store.getState().billing.ledgerMeta['e-pay'].effectiveDate, '2026-12-20', 'payment effectiveDate preserved');
+
+    const batchOps = store.getState().queue.filter((o) => o.type === 'saveBillingLedgerMetaBatch');
+    assert.equal(batchOps.length, 1, 'uses saveBillingLedgerMetaBatch');
+    assert.equal(store.isV20BillingOp(batchOps[0]), true, 'batch op marked as v20 billing op');
+    assert.equal(batchOps[0].items.length, 2);
+
+    await store.sync();
+    const afterSum = store.getBillingSummary(card.id, '2026-12-30');
+    assert.equal(afterSum.closedUnpaidTotal, 122000);
+    assert.equal(afterSum.currentCycleNet, 75000);
+
+    // Sub-check: locked source & custom seedDate skip cleanly
+    store.getState().billing.cards[0].cutoffDay = 5;
+    store.getState().billing.cards[0].seedStatementKey = '2026-08';
+    store.getState().billing.cards[0].seedDate = '2026-09-10';
+    store.addEntry(
+      { date: '2026-09-07', description: 'Pre-seedDate', amount: 45, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { statementKey: '2026-10', manualStatementOverride: false, skipLockCheck: true }
+    );
+    const seedCheckEntry = store.view().by['2026-09'].entries.find((x) => x.description === 'Pre-seedDate');
+    store.getState().billing.ledgerMeta[seedCheckEntry.id].manualStatementOverride = false;
+    // Locked source: stamp e-lock-src as statementKey='2026-10' (locked) while date='2026-11-07' -> newKey='2026-11'
+    store.addEntry(
+      { date: '2026-11-07', description: 'Locked source', amount: 55, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+      { statementKey: '2026-11', manualStatementOverride: false }
+    );
+    const lockSrc = store.view().by['2026-11'].entries.find((x) => x.description === 'Locked source');
+    store.getState().billing.ledgerMeta[lockSrc.id].statementKey = '2026-10';
+    store.getState().billing.ledgerMeta[lockSrc.id].manualStatementOverride = false;
+    const boundaryPrev = store.previewCardRulesChange(card.id, { cutoffDay: 8 }, '2026-12-30');
+    assert.ok(!boundaryPrev.moves.some((m) => m.entryId === seedCheckEntry.id), 'txDate <= seedDate skipped');
+    assert.ok(!boundaryPrev.moves.some((m) => m.entryId === lockSrc.id), 'locked source skipped');
+    assert.ok(boundaryPrev.skippedLocked >= 2);
+  } finally {
+    await store.disconnect();
+  }
+
+  // Chunking (>200 moved rows -> multiple <=200 saveBillingLedgerMetaBatch ops)
+  resetLocal();
+  const manyEntries = [];
+  const manyMeta = [];
+  const bigCard = billing.createCardConfig({ id: 'big-c1', name: 'Big Card', accountName: 'Big Card', cutoffDay: 5, dueDay: 5 });
+  for (let i = 0; i < 205; i++) {
+    const id = `bulk-${i}`;
+    manyEntries.push({ id, date: '2026-12-07', description: `Row ${i}`, amount: 10, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Big Card' });
+    manyMeta.push({ entryId: id, cardId: 'big-c1', txType: 'purchase', status: 'confirmed', statementKey: '2027-01', transactionDate: '2026-12-07', manualStatementOverride: false });
+  }
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'Big Card', type: 'card', limit: 0, archived: false, closingDay: 5 }],
+    entries: manyEntries,
+    prefs: { schemaVersion: 2, billingCards: [bigCard] },
+    billingLedgerMeta: manyMeta,
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const bulkRes = store.applyCardRulesChange('big-c1', { cutoffDay: 8 }, { asOfDate: '2026-12-30' });
+    assert.equal(bulkRes.reassignedCount, 205);
+    const bulkOps = store.getState().queue.filter((o) => o.type === 'saveBillingLedgerMetaBatch');
+    assert.equal(bulkOps.length, 2, '205 moved rows chunked into 2 batch ops');
+    assert.equal(bulkOps[0].items.length, 200);
+    assert.equal(bulkOps[1].items.length, 5);
+  } finally {
+    await store.disconnect();
+  }
+
+  // Fail-closed guard: non-demo scriptVersion < 20 or undefined blocks applyCardRulesChange
+  resetLocal();
+  mem.set('el:cfg', JSON.stringify({ url: 'https://script.example/exec', key: 'k' }));
+  mem.set('el:schemaMeta', JSON.stringify({ schemaVersion: 2, remoteSchemaVersion: 2, scriptVersion: 19, rolledBackToV1: false }));
+  mem.set('el:billing', JSON.stringify({ cards: [bigCard], feeTemplates: [], statements: {}, ledgerMeta: {} }));
+  await store.init();
+  assert.throws(() => store.applyCardRulesChange('big-c1', { cutoffDay: 8 }), /Update Google Sheet script to v20 first/i);
+  await store.disconnect();
+});
+
+await check('17. v3.31.1: already-on-8 mismatch detector finds rows stamped under 5 and repairs without changing cutoffDay', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-fix', name: 'CIB Card', accountName: 'CIB Card', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'CIB Card', type: 'card', limit: 0, archived: false, closingDay: 8 }],
+    entries: [
+      { id: 'm-dec-7', date: '2026-12-07', description: 'Stale Dec 7', amount: 275, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Card' },
+      { id: 'm-nov-7', date: '2026-11-07', description: 'Stale Nov 7', amount: 180, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Card' },
+      { id: 'm-ok', date: '2026-12-12', description: 'Correct open', amount: 90, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Card' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'm-dec-7', cardId: 'c-fix', txType: 'purchase', statementKey: '2027-01', transactionDate: '2026-12-07' },
+      { entryId: 'm-nov-7', cardId: 'c-fix', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-11-07' },
+      { entryId: 'm-ok', cardId: 'c-fix', txType: 'purchase', statementKey: '2027-01', transactionDate: '2026-12-12' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const det = store.detectCardCutoffMismatches('c-fix', '2026-12-30');
+    assert.equal(det.movedCount, 2, 'detects exact 2 mismatched rows while card is already on cutoffDay 8');
+    assert.equal(det.oldDueNext, 18000);
+    assert.equal(det.newDueNext, 45500);
+    assert.equal(det.oldCurrentCycle, 36500);
+    assert.equal(det.newCurrentCycle, 9000);
+
+    const repaired = store.applyCardRulesChange('c-fix', null, { reassignStatements: true, asOfDate: '2026-12-30' });
+    assert.equal(repaired.card.cutoffDay, 8);
+    assert.equal(repaired.reassignedCount, 2);
+    assert.equal(store.getState().billing.ledgerMeta['m-dec-7'].statementKey, '2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['m-nov-7'].statementKey, '2026-11');
+    assert.equal(store.detectCardCutoffMismatches('c-fix', '2026-12-30').movedCount, 0, 'mismatch cleared after repair');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('18. v3.31.1: dueDay/dueMonthOffset change preserves custom effectivePayByDate overrides and updates defaults', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-due', name: 'Due Card', accountName: 'Due Card', cutoffDay: 8, dueDay: 5, dueMonthOffset: 1 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'Due Card', type: 'card', limit: 0, archived: false, closingDay: 8 }],
+    entries: [{ id: 'd-1', date: '2026-11-15', description: 'Test', amount: 250, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Due Card' }],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingStatements: [
+      { cardId: 'c-due', key: '2026-11', effectivePayByDate: '2026-12-05', bankTotalDue: null, locked: false },
+      { cardId: 'c-due', key: '2026-12', effectivePayByDate: '2027-01-03', bankTotalDue: null, locked: false },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const prev = store.previewCardRulesChange('c-due', { dueDay: 10, dueMonthOffset: 1 }, '2026-12-30');
+    assert.equal(prev.dueDayChanged, true);
+    assert.equal(prev.statementUpdates.length, 1, 'only default 2026-11 updates');
+    assert.equal(prev.statementUpdates[0].key, '2026-11');
+    assert.equal(prev.statementUpdates[0].newEffectivePayByDate, '2026-12-10');
+
+    store.applyCardRulesChange('c-due', { dueDay: 10, dueMonthOffset: 1 }, { asOfDate: '2026-12-30' });
+    assert.equal(store.getState().billing.statements['c-due:2026-11'].effectivePayByDate, '2026-12-10', 'default follows new dueDay');
+    assert.equal(store.getState().billing.statements['c-due:2026-12'].effectivePayByDate, '2027-01-03', 'custom holiday override preserved');
+    assert.equal(billing.statementPeriod('2027-01', store.getState().billing.cards[0]).dueDate, '2027-02-10', 'statements without override follow nominal 10th');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('19. v3.31.1: previewStageAMigration surfaces legacy closingDay/dueDays and Stage A honors explicit cardOverrides', async () => {
+  resetLocal();
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Test Card', type: 'card', limit: 0, archived: false, closingDay: 5, dueDays: 25 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'sa-1', date: '2026-12-07', description: 'Dec 7 buy', amount: 120, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'Test Card' },
+    ],
+    prefs: { schemaVersion: 1 },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const pv = store.previewStageAMigration();
+    assert.equal(pv.hasLegacyCycleFields, true);
+    assert.equal(pv.cards.length, 1);
+    assert.equal(pv.cards[0].legacyClosingDay, 5);
+    assert.equal(pv.cards[0].legacyDueDays, 25);
+
+    await store.runStageAMigration({
+      cardOverrides: { 'test card': { cutoffDay: 8, dueDay: 5, dueMonthOffset: 1 } },
+    });
+    assert.equal(store.getState().billing.cards[0].cutoffDay, 8);
+    assert.equal(store.getState().billing.ledgerMeta['sa-1'].statementKey, '2026-12', 'stamped directly into 2026-12 under confirmed cutoff 8');
+  } finally {
+    await store.disconnect();
+  }
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

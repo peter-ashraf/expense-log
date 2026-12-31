@@ -1,12 +1,11 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Archive, Trash2, Lock } from 'lucide-react';
+import { Archive, Trash2, Lock, X } from 'lucide-react';
 import { Section, FieldRow, Segmented, Row } from './SettingsKit';
-import { ordinal } from './Installments';
 
-// Bottom sheet to add or edit one wallet/card. Nothing is saved until Save is pressed.
-export default function AccountSheet({ sheet, setSheet, installmentsOn, currency, isMain, archived, onSave, onArchive, onDelete }) {
+// Bottom sheet to add or edit a Cash wallet (or v1-only card fallback without duplicate billing cycle fields).
+export default function AccountSheet({ sheet, setSheet, installmentsOn, currency, isMain, archived, onSave, onArchive, onDelete, onSwitchToAddCard }) {
   const open = Boolean(sheet);
   const set = (patch) => setSheet((s) => ({ ...s, ...patch }));
   const isAdd = sheet?.mode === 'add';
@@ -18,9 +17,6 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, setSheet]);
-
-  const closingN = Math.round(Number(sheet?.closing));
-  const closingHint = sheet?.closing ? (closingN >= 1 && closingN <= 31 ? `Cycle ends on the ${ordinal(closingN)}` : 'Use a day from 1 to 31') : 'Empty = calendar month';
 
   const modal = (
     <AnimatePresence>
@@ -37,36 +33,38 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
           <motion.form
             role="dialog"
             aria-modal="true"
-            aria-label={isAdd ? 'Add account' : `Edit ${sheet.origName}`}
+            aria-label={isAdd ? (isCash ? 'Add cash wallet' : 'Add account') : `Edit ${sheet.origName}`}
             data-testid="account-sheet"
             onSubmit={(e) => {
               e.preventDefault();
               onSave();
             }}
-            className="tt-modal-sheet set-sheet relative w-full max-w-[440px] rounded-t-[26px] max-h-[90%] overflow-y-auto overflow-x-hidden no-scrollbar scroll-fade-y scroll-fade-compact"
+            className="tt-modal-sheet set-sheet bl-fixed-sheet relative w-full max-w-[440px] rounded-t-[26px] shadow-2xl"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', stiffness: 420, damping: 40 }}
-            style={{ paddingBottom: 'calc(20px + var(--safe-b))' }}
           >
-            <div className="tt-modal-header sticky top-0 z-10 pt-2 pb-2 px-4 border-b" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
+            <div className="tt-modal-header bl-fixed-sheet-head pt-2 pb-2.5 px-4 border-b" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
               <div className="tt-modal-grabber mx-auto w-9 h-[5px] rounded-full mb-2" style={{ backgroundColor: 'var(--border-strong)' }} />
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center">
-                <button type="button" onClick={() => setSheet(null)} className="justify-self-start h-9 text-[15px] font-medium" style={{ color: 'var(--accent)' }}>
-                  Cancel
-                </button>
-                <h3 className="text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {isAdd ? 'New account' : isCash ? 'Edit cash' : 'Edit card'}
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-[16px] font-semibold truncate whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
+                  {isAdd ? (isCash ? 'New cash wallet' : 'New account') : isCash ? 'Edit cash' : 'Edit card'}
                 </h3>
-                <button type="submit" className="tt-modal-primary-btn justify-self-end h-9 px-4 rounded-full text-[14px] font-semibold" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
-                  Save
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setSheet(null)}
+                  className="shrink-0 w-8 h-8 rounded-full inline-flex items-center justify-center"
+                  style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
+                >
+                  <X size={15} />
                 </button>
               </div>
             </div>
 
-            <div className="tt-modal-body px-4 pt-3 space-y-5">
-              {isAdd && (
+            <div className="tt-modal-body bl-fixed-sheet-body px-4 py-3 space-y-5 scroll-fade-y scroll-fade-compact">
+              {isAdd && !onSwitchToAddCard && (
                 <Segmented
                   value={sheet.type}
                   onChange={(t) => set({ type: t })}
@@ -75,6 +73,17 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                     { id: 'cash', label: 'Cash' },
                   ]}
                 />
+              )}
+
+              {isAdd && onSwitchToAddCard && (
+                <button
+                  type="button"
+                  onClick={onSwitchToAddCard}
+                  className="text-[12px] font-semibold underline-offset-2 hover:underline px-1"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Add a credit card instead
+                </button>
               )}
 
               <Section>
@@ -129,67 +138,39 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                     </FieldRow>
                   </Section>
                   {installmentsOn && (
-                    <Section title="From the bank" footer="The credit limit only feeds Available credit; it is not your budget.">
-                      <FieldRow label="Credit limit" sub="Optional" htmlFor="acc-credit">
-                        <input id="acc-credit" type="number" inputMode="decimal" placeholder="None" value={sheet.credit} onChange={(e) => set({ credit: e.target.value })} className="set-input" />
-                        <span className="set-unit">{currency}</span>
-                      </FieldRow>
-                      <FieldRow label="Statement closes" sub={closingHint} htmlFor="acc-closing">
-                        <input
-                          id="acc-closing"
-                          type="number"
-                          inputMode="numeric"
-                          min="1"
-                          max="31"
-                          placeholder="1–31"
-                          value={sheet.closing}
-                          onChange={(e) => set({ closing: e.target.value })}
-                          className="set-input"
-                          style={{ width: 80 }}
-                        />
-                        <span className="set-unit">day</span>
-                      </FieldRow>
-                      <FieldRow label="Payment due (days after closing)" sub="Empty = 25" htmlFor="acc-due">
-                        <input
-                          id="acc-due"
-                          type="number"
-                          inputMode="numeric"
-                          min="1"
-                          max="60"
-                          placeholder="25"
-                          value={sheet.due || ''}
-                          onChange={(e) => set({ due: e.target.value })}
-                          className="set-input"
-                          style={{ width: 80 }}
-                        />
-                        <span className="set-unit">days</span>
-                      </FieldRow>
+                    <Section title="Pre-v2 bank balance (optional)" footer="Billing cycle cutoff, due date, and credit limit are managed in Cards & billing cycles after upgrading to v2.">
                       <details open={!!sheet.anchor}>
                         <summary className="px-4 py-2 text-[12px] cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                          Advanced: match the bank's outstanding (optional)
+                          Match bank&apos;s outstanding (v1)
                         </summary>
-                      <FieldRow label="Bank outstanding" sub="From your bank app; negative = in credit" htmlFor="acc-anchor">
-                        <input
-                          id="acc-anchor"
-                          type="text"
-                          inputMode="decimal"
-                          placeholder="e.g. -980.01"
-                          value={sheet.anchor || ''}
-                          onChange={(e) => set({ anchor: e.target.value, anchorDate: sheet.anchorDate || new Date().toLocaleDateString('en-CA') })}
-                          className="set-input"
-                          style={{ width: 110 }}
-                        />
-                      </FieldRow>
-                      <FieldRow label="as of" sub="Entries after this date are added to it" htmlFor="acc-anchor-date">
-                        <input
-                          id="acc-anchor-date"
-                          type="date"
-                          value={sheet.anchorDate || ''}
-                          onChange={(e) => set({ anchorDate: e.target.value })}
-                          className="set-input"
-                          style={{ width: 150 }}
-                        />
-                      </FieldRow>
+                        <div className="px-4 pb-3 pt-1 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                          <div className="min-w-0">
+                            <label htmlFor="acc-anchor" className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                              Bank outstanding
+                            </label>
+                            <input
+                              id="acc-anchor"
+                              type="text"
+                              inputMode="decimal"
+                              placeholder="e.g. -980.01"
+                              value={sheet.anchor || ''}
+                              onChange={(e) => set({ anchor: e.target.value, anchorDate: sheet.anchorDate || new Date().toLocaleDateString('en-CA') })}
+                              className="bl-input bl-num"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <label htmlFor="acc-anchor-date" className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                              As of
+                            </label>
+                            <input
+                              id="acc-anchor-date"
+                              type="date"
+                              value={sheet.anchorDate || ''}
+                              onChange={(e) => set({ anchorDate: e.target.value })}
+                              className="bl-input"
+                            />
+                          </div>
+                        </div>
                       </details>
                     </Section>
                   )}
@@ -200,7 +181,7 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                 (isMain ? (
                   <p className="px-4 text-[12px] leading-snug inline-flex items-start gap-1.5" style={{ color: 'var(--text-muted)' }}>
                     <Lock size={12} className="mt-0.5 shrink-0" />
-                    This is the main account, so it can't be archived or deleted.
+                    This is the main account, so it can&apos;t be archived or deleted.
                   </p>
                 ) : (
                   <Section footer="Delete lets you move this account's entries to another account first.">
@@ -208,6 +189,24 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
                     <Row icon={Trash2} color="#F43F5E" label="Delete account…" danger onClick={onDelete} chevron={false} />
                   </Section>
                 ))}
+            </div>
+
+            <div className="tt-modal-footer bl-fixed-sheet-foot px-4 pt-2.5 border-t flex gap-2" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => setSheet(null)}
+                className="flex-1 h-11 rounded-xl text-[14px] font-semibold border"
+                style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="tt-modal-primary-btn flex-1 h-11 rounded-xl text-[14px] font-bold"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                Save
+              </button>
             </div>
           </motion.form>
         </motion.div>
@@ -217,3 +216,4 @@ export default function AccountSheet({ sheet, setSheet, installmentsOn, currency
 
   return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }
+
