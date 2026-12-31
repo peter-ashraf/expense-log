@@ -452,6 +452,39 @@ export function useBilling({
     [bv.feeTemplates, view?.subs]
   );
 
+  const needsReviewItems = useMemo(() => {
+    if (!billingActive) return [];
+    return enrichedEntries
+      .filter((tx) => tx.isCardEntry && tx.needsReview && tx.billingCard)
+      .map((tx) => {
+        const amtP = billing.toPiasters(tx.origAmount ?? tx.amount);
+        const curKey = tx.statementKey || billing.statementFor(tx.txDate || tx.date, tx.billingCard, bv.statements).key;
+        return {
+          ...tx,
+          cardId: tx.billingCard.id,
+          cardName: tx.billingCard.name || tx.billingCard.accountName,
+          amountPiasters: amtP,
+          prevStatementKey: billing.addMonthsKey(curKey, -1),
+          sourceLabel: tx.seller || tx.subCategory || tx.category || (tx.rawType === 'Income' ? 'Credit / Income' : 'Charge'),
+        };
+      })
+      .sort((a, b2) => {
+        const da = a.txDate || a.date || '';
+        const db = b2.txDate || b2.date || '';
+        if (db !== da) return db.localeCompare(da);
+        return b2.amountPiasters - a.amountPiasters;
+      });
+  }, [billingActive, enrichedEntries, bv.statements]);
+
+  const sameDayDuplicates = useMemo(() => {
+    if (!billingActive) return [];
+    try {
+      return store.detectSameDayDuplicateCharges(null);
+    } catch {
+      return [];
+    }
+  }, [billingActive, view, bv.cards, bv.ledgerMeta, bv.statements]);
+
   // Explicit locked-statement guard with user-confirmed reopen-and-retry.
   const runWithLockGuard = useCallback((fn, label = 'save this change') => {
     try {
@@ -527,6 +560,9 @@ export function useBilling({
     homeModel,
     dueNextDiagnostics,
     logDueNextDiagnostic,
+    needsReviewItems,
+    needsReviewCount: needsReviewItems.length,
+    sameDayDuplicates,
     enrichEntry,
     enrichedEntries,
     statementGroups,

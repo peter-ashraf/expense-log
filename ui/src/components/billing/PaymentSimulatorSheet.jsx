@@ -409,11 +409,15 @@ export default function PaymentSimulatorSheet({
   const modal = (
     <AnimatePresence>
       {open && (
-        <div className="tt-modal-overlay fixed inset-0 z-[65] flex flex-col justify-end items-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+        <motion.div
+          key="payment-sim-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="tt-modal-overlay fixed inset-0 z-[65] flex flex-col justify-end items-center"
+        >
+          <div
             className="absolute inset-0 bg-black/55 backdrop-blur-sm"
             onClick={onClose}
           />
@@ -457,7 +461,7 @@ export default function PaymentSimulatorSheet({
               />
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );

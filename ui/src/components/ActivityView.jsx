@@ -35,6 +35,7 @@ export default function ActivityView(props) {
           onDeleteTx={props.onDeleteTx}
           onInstallmentsTx={props.onInstallmentsTx}
           onOpenFeeEntry={props.onOpenFeeEntry}
+          onOpenReview={props.onOpenReview}
           renderChronological={() => inner}
         />
       </div>

@@ -32,6 +32,7 @@ import {
   Repeat,
   Pencil,
   CalendarDays,
+  AlertTriangle,
 } from 'lucide-react';
 import { formatAmt, formatEGP } from '../lib/helpers';
 import {
@@ -124,6 +125,7 @@ export default function SettingsView({
   setInstThreshold,
   onOpenPlan,
   billingCtx = null,
+  onOpenReview,
 }) {
   const [vehicleDraft, setVehicleDraft] = useState('');
   const [focusedSubId, setFocusedSubId] = useState(null);
@@ -829,6 +831,37 @@ export default function SettingsView({
             <div className="space-y-5" data-testid="settings-home">
               {syncRow}
 
+              {billingCtx?.billingActive && (billingCtx.needsReviewCount || 0) > 0 && !isReadOnly && onOpenReview && (
+                <button
+                  type="button"
+                  data-testid="settings-needs-review-banner"
+                  onClick={() => onOpenReview('review')}
+                  className="w-full rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+                  style={{
+                    backgroundColor: 'var(--bl-warn-soft)',
+                    borderColor: 'color-mix(in srgb, var(--bl-warn) 42%, var(--bl-border))',
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle size={15} className="shrink-0" style={{ color: 'var(--bl-warn)' }} />
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-extrabold truncate" style={{ color: 'var(--bl-text)' }}>
+                        {billingCtx.needsReviewCount} {billingCtx.needsReviewCount === 1 ? 'entry needs' : 'entries need'} review
+                      </div>
+                      <div className="text-[10.5px] truncate" style={{ color: 'var(--bl-text-2)' }}>
+                        Confirm refunds, reclassify payments, or edit dates with Due Next preview
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className="px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0"
+                    style={{ backgroundColor: 'var(--bl-warn)', color: '#111827' }}
+                  >
+                    Review
+                  </span>
+                </button>
+              )}
+
               {isViewer ? (
                 <>
                   <Section title="App">
@@ -882,6 +915,21 @@ export default function SettingsView({
                               onClick={() => setSettingsPage('billing-cards')}
                               testId="row-billing-cards"
                             />
+                            {onOpenReview && (
+                              <Row
+                                icon={AlertTriangle}
+                                color="#F59E0B"
+                                label="Review & missing-entry check"
+                                sub={
+                                  (billingCtx?.needsReviewCount || 0) > 0
+                                    ? `${billingCtx.needsReviewCount} ${billingCtx.needsReviewCount === 1 ? 'entry needs' : 'entries need'} review · same-day charge check`
+                                    : `${billingCtx?.sameDayDuplicates?.length || 0} same-day charge pair${(billingCtx?.sameDayDuplicates?.length || 0) === 1 ? '' : 's'} · no auto-dedup`
+                                }
+                                value={(billingCtx?.needsReviewCount || 0) > 0 ? String(billingCtx.needsReviewCount) : null}
+                                onClick={() => onOpenReview((billingCtx?.needsReviewCount || 0) > 0 ? 'review' : 'missing')}
+                                testId="row-billing-review"
+                              />
+                            )}
                             <Row
                               icon={CalendarDays}
                               color="#0D9488"

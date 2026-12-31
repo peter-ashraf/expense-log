@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { icon, catHue } from './icons.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from './insights.js';
-import { suggestNote, FUEL_BIG_FILL, parseMessages, suggestVehicles } from './quick.js';
+import { suggestNote, FUEL_BIG_FILL, parseMessages, shouldRouteSmsToReview, suggestVehicles } from './quick.js';
 import { esc, num as rawNum, num0 as rawNum0, money as rawMoney, keyLabel, keyShort, todayStr, cairoTodayStr, dayLabel, dateLong, dateShort, shiftDate, weekStart, monthKeyOf, haptic, csvEscape, saveFile, parseLoc, fmtLoc, mapUrl, currentLoc, resetGeoDenied } from './util.js';
 import { buildWorkbook, parseWorkbook } from './xlsx.js';
 import { readCsvEntries, decodeText } from './csv.js';
@@ -1416,8 +1416,8 @@ async function checkSmsInbox(force = false) {
       const msgCtx = { ...ctx, today: cairoTodayStr(m.received) };
       const rows = parseMessages(m.text, msgCtx).filter((r) => r.source === 'sms');
       if (m.location) rows.forEach((r) => { r.location = m.location; });
-      // a suggested note is never logged silently: the message waits in the review sheet (next time the app is open, if it can't show now)
-      if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) { review.push(m); continue; }
+      // a suggested note or duplicate-looking charge is never silently dropped: wait in the review sheet
+      if (shouldRouteSmsToReview(rows)) { review.push(m); continue; }
       const fresh = rows.filter((r) => !r.dup);
       if (fresh.length) { logged.push(...fresh); ctx.history = ctx.history.concat(fresh.map(quickData)); }
       done.push(m.id);
