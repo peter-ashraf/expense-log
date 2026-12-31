@@ -413,10 +413,11 @@ export function attachBillingMetaForEntry(entryId, data, opts = {}) {
   const rawDate = opts.transactionDate || (data && data.date);
   const txDate = billing.isValidIsoDate(rawDate) ? rawDate : billing.cairoTodayStr(rawDate);
   const txType = opts.txType || defaultTxTypeForEntry(entryId, data);
-  const explicitOverride = Boolean(
-    opts.manualStatementOverride || (opts.statementKey && billing.isValidStatementKey(opts.statementKey))
-  );
-  const statementKey = explicitOverride && billing.isValidStatementKey(opts.statementKey)
+  const hasExplicitKey = Boolean(opts.statementKey && billing.isValidStatementKey(opts.statementKey));
+  const explicitOverride = opts.manualStatementOverride === false
+    ? false
+    : Boolean(opts.manualStatementOverride || hasExplicitKey);
+  const statementKey = hasExplicitKey
     ? opts.statementKey
     : billing.statementFor(txDate, card, S.billing.statements).key;
 
@@ -1112,9 +1113,20 @@ export function generateInstallmentEntries() {
         continue;
       }
       if (have.amount !== data.amount || have.date !== data.date || have.description !== data.description || effectiveAccountName(have.account).toLowerCase() !== effectiveAccountName(data.account).toLowerCase()) {
-        const { card: oc, statementKey: ok } = resolveExistingEntryBilling(have, S.billing.ledgerMeta[id] || null);
+        const prevMeta = S.billing.ledgerMeta[id] || null;
+        const { card: oc, statementKey: ok } = resolveExistingEntryBilling(have, prevMeta);
         if ((oc && ok && isStatementLocked(oc.id, ok)) || (newCard && newKey && isStatementLocked(newCard.id, newKey))) continue;
         enqueue({ type: 'update', id, data: clean({ ...data, location: have.location, seller: have.seller }) });
+        if (newCard && prevMeta && !prevMeta.manualStatementOverride && (prevMeta.transactionDate !== data.date || prevMeta.statementKey !== newKey || prevMeta.cardId !== newCard.id)) {
+          attachBillingMetaForEntry(id, data, {
+            ...prevMeta,
+            cardId: newCard.id,
+            transactionDate: data.date,
+            statementKey: newKey,
+            manualStatementOverride: false,
+            skipLockCheck: true,
+          });
+        }
       }
     }
   }
@@ -1292,12 +1304,23 @@ export function buildBillingInputs(cardIdOrObj, asOfDate = null) {
     if (!liveIds.has(pf.id)) transactions.push(pf);
   }
 
+  const linkedAcc = (v.accounts || []).find((a) => cardMatchesAccount(card, a.name)) || null;
+  const legacyAnchor = !card.seedStatementKey
+    && linkedAcc
+    && linkedAcc.balanceAnchor !== null
+    && linkedAcc.balanceAnchor !== undefined
+    && linkedAcc.balanceAnchor !== ''
+    && billing.isValidIsoDate(linkedAcc.balanceAnchorDate)
+    ? { amountPiasters: billing.toPiasters(linkedAcc.balanceAnchor), date: linkedAcc.balanceAnchorDate }
+    : null;
+
   return {
     card,
     transactions,
     installmentPlans,
     statementMeta: b.statements,
     asOfDate: today,
+    legacyAnchor,
   };
 }
 
@@ -1555,6 +1578,7 @@ export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null
     installmentPlans: beforeInputs.installmentPlans,
     statementMeta: afterStatements,
     asOfDate: today,
+    legacyAnchor: beforeInputs.legacyAnchor || null,
   });
 
   return {
@@ -1714,20 +1738,28 @@ export function confirmReviewItem(entryId, resolution = {}) {
   const oldMeta = S.billing.ledgerMeta[entryId] || null;
   const { card, statementKey: oldKey } = resolveExistingEntryBilling(e, oldMeta);
   if (!card) throw new Error('Entry does not belong to a billing card.');
-  const stmtKey = (resolution.statementKey && billing.isValidStatementKey(resolution.statementKey))
+  const computedKey = billing.statementFor(e.date, card, S.billing.statements).key;
+  const explicitKey = (resolution.statementKey && billing.isValidStatementKey(resolution.statementKey))
     ? resolution.statementKey
-    : (oldKey || billing.statementFor(e.date, card, S.billing.statements).key);
+    : '';
+  const stmtKey = explicitKey || oldKey || computedKey;
   assertStatementUnlocked(card.id, stmtKey);
   if (oldKey && oldKey !== stmtKey) {
     assertStatementUnlocked(card.id, oldKey);
   }
   const txType = resolution.txType || (oldMeta ? oldMeta.txType : 'refund');
+  const keepManual = Boolean(
+    resolution.manualStatementOverride === true ||
+    (explicitKey && explicitKey !== computedKey) ||
+    (oldMeta && oldMeta.manualStatementOverride === true)
+  );
   return attachBillingMetaForEntry(entryId, e, {
     ...(oldMeta || {}),
     ...resolution,
     cardId: card.id,
     txType,
     statementKey: stmtKey,
+    manualStatementOverride: keepManual,
     needsReview: false,
     effectiveDate: resolution.effectiveDate || (txType === 'payment' ? e.date : ''),
     skipLockCheck: true,
@@ -1983,6 +2015,7 @@ export function previewStageBSeedSetup({
     ...inputs,
     card: patchedCard,
     asOfDate: seedDate || inputs.asOfDate,
+    legacyAnchor: null,
   });
   return {
     cardId,

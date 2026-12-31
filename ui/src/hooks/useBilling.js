@@ -120,9 +120,24 @@ export function useBilling({
       const cur = activeSummary.currentStatement || null;
       const nominalDue = primaryClosed?.dueDate || '';
       const effDue = primaryClosed?.effectivePayByDate || nominalDue;
-      const datesDiffer = Boolean(nominalDue && effDue && effDue !== nominalDue);
-      const remaining = primaryClosed ? Math.max(0, primaryClosed.totalDue - primaryClosed.paidAmount) : 0;
-      const remainingMin = primaryClosed ? Math.max(0, Math.min(remaining, primaryClosed.minimumDue - primaryClosed.paidAmount)) : 0;
+      const datesDiffer = closedUnpaidList.length > 1
+        ? closedUnpaidList.some((s) => s.dueDate && s.effectivePayByDate && s.effectivePayByDate !== s.dueDate)
+        : Boolean(nominalDue && effDue && effDue !== nominalDue);
+      const totalDue = closedUnpaidList.length > 0
+        ? closedUnpaidList.reduce((acc, s) => acc + Math.max(0, s.totalDue), 0)
+        : (primaryClosed ? Math.max(0, primaryClosed.totalDue) : 0);
+      const paid = closedUnpaidList.length > 0
+        ? closedUnpaidList.reduce((acc, s) => acc + Math.max(0, s.paidAmount), 0)
+        : (primaryClosed ? Math.max(0, primaryClosed.paidAmount) : 0);
+      const remaining = closedUnpaidList.length > 0
+        ? activeSummary.closedUnpaidTotal
+        : (primaryClosed ? Math.max(0, primaryClosed.totalDue - primaryClosed.paidAmount) : 0);
+      const minimumDue = closedUnpaidList.length > 0
+        ? closedUnpaidList.reduce((acc, s) => acc + Math.max(0, s.minimumDue), 0)
+        : (primaryClosed ? Math.max(0, primaryClosed.minimumDue) : 0);
+      const remainingMin = closedUnpaidList.length > 0
+        ? closedUnpaidList.reduce((acc, s) => acc + Math.max(0, Math.min(s.unpaid, s.minimumDue - s.paidAmount)), 0)
+        : (primaryClosed ? Math.max(0, Math.min(remaining, primaryClosed.minimumDue - primaryClosed.paidAmount)) : 0);
       const daysLeft = effDue ? daysUntilIso(today, effDue) : null;
       const isOverdue = remaining > 0 && daysLeft !== null && daysLeft < 0;
       const daysUntilClose = cur?.periodEnd ? daysUntilIso(today, cur.periodEnd) : null;
@@ -132,25 +147,27 @@ export function useBilling({
         card: selectedCard,
         dueNext: {
           statementKey: primaryClosed?.key || '',
-          totalDue: primaryClosed ? Math.max(0, primaryClosed.totalDue) : 0,
-          paid: primaryClosed ? Math.max(0, primaryClosed.paidAmount) : 0,
+          totalDue,
+          paid,
           remaining,
-          minimumDue: primaryClosed ? Math.max(0, primaryClosed.minimumDue) : 0,
+          minimumDue,
           remainingMin,
-          minimumMet: Boolean(primaryClosed && primaryClosed.minimumDue > 0 && primaryClosed.paidAmount >= primaryClosed.minimumDue),
+          minimumMet: Boolean(minimumDue > 0 && remainingMin === 0),
           nominalDueDate: nominalDue,
           effectivePayByDate: effDue,
           datesDiffer,
           daysLeft,
           isOverdue,
-          isSeed: Boolean(primaryClosed?.isSeed),
+          isSeed: Boolean(primaryClosed?.isSeed || primaryClosed?.isSeedStatement),
+          isAnchor: Boolean(primaryClosed?.isAnchorStatement),
           hasActiveCashAdvance: Boolean(activeSummary.hasActiveCashAdvance),
           estimatedCashAdvanceInterestPiasters: activeSummary.estimatedCashAdvanceInterestPiasters || 0,
           closedCount: closedUnpaidList.length,
+          mismatchCount: (activeSummary.cutoffMismatches || []).filter((m) => !m.manualStatementOverride).length,
           isAllCards: false,
           paidRatio:
-            primaryClosed && primaryClosed.totalDue > 0
-              ? Math.min(1, Math.max(0, primaryClosed.paidAmount / primaryClosed.totalDue))
+            totalDue > 0
+              ? Math.min(1, Math.max(0, paid / totalDue))
               : primaryClosed
                 ? 1
                 : 0,
@@ -190,8 +207,10 @@ export function useBilling({
     let anyDatesDiffer = false;
     let earliestClose = '';
     let earliestProjDue = '';
+    let mismatchCount = 0;
 
     for (const sum of bv.summaries) {
+      mismatchCount += (sum.cutoffMismatches || []).filter((m) => !m.manualStatementOverride).length;
       const closedUnpaidList = (sum.closedStatements || [])
         .map((s) => ({ ...s, unpaid: Math.max(0, s.totalDue - s.paidAmount) }))
         .filter((s) => s.unpaid > 0);
@@ -201,7 +220,7 @@ export function useBilling({
         totalClosedPaid += Math.max(0, cs.paidAmount);
         totalMinDue += Math.max(0, cs.minimumDue);
         totalMinRem += Math.max(0, Math.min(cs.unpaid, cs.minimumDue - cs.paidAmount));
-        if (cs.isSeed) anySeed = true;
+        if (cs.isSeed || cs.isSeedStatement) anySeed = true;
         if (cs.dueDate && cs.effectivePayByDate && cs.effectivePayByDate !== cs.dueDate) anyDatesDiffer = true;
         if (!earliestEffDue || (cs.effectivePayByDate && cs.effectivePayByDate < earliestEffDue)) {
           earliestEffDue = cs.effectivePayByDate || cs.dueDate || '';
@@ -237,9 +256,11 @@ export function useBilling({
         daysLeft,
         isOverdue: remaining > 0 && daysLeft !== null && daysLeft < 0,
         isSeed: anySeed,
+        isAnchor: false,
         hasActiveCashAdvance: Boolean(bv.combined.hasActiveCashAdvance),
         estimatedCashAdvanceInterestPiasters: bv.combined.estimatedCashAdvanceInterestPiasters || 0,
         closedCount,
+        mismatchCount,
         isAllCards: true,
         paidRatio: totalClosedDue > 0 ? Math.min(1, Math.max(0, totalClosedPaid / totalClosedDue)) : 1,
       },
@@ -281,9 +302,14 @@ export function useBilling({
           : tx.instPlan
             ? 'installment'
             : 'purchase';
-    const statementKey = (meta && !movedCard && billing.isValidStatementKey(meta.statementKey))
-      ? meta.statementKey
-      : billing.statementFor(txDate, card, bv.statements).key;
+    const needsReview = Boolean(meta && meta.needsReview);
+    const isPayment = txType === 'payment' && !needsReview;
+    const effDate = (meta && !movedCard && billing.isValidIsoDate(meta.effectiveDate)) ? meta.effectiveDate : txDate;
+    const statementKey = isPayment
+      ? billing.statementFor(effDate, card, bv.statements).key
+      : (meta && !movedCard && billing.isValidStatementKey(meta.statementKey))
+        ? meta.statementKey
+        : billing.statementFor(txDate, card, bv.statements).key;
     const sum = bv.byCardId[card.id];
     const stmt = sum?.statements?.find((s) => s.key === statementKey) || null;
     const period = stmt || billing.statementPeriod(statementKey, card);
@@ -291,9 +317,7 @@ export function useBilling({
     const dueMonth = effectiveDue ? effectiveDue.slice(0, 7) : '';
     const txMonth = txDate ? txDate.slice(0, 7) : '';
     const dueChip = dueMonth && txMonth && dueMonth !== txMonth ? fmtDueLabel(effectiveDue) : '';
-    const needsReview = Boolean(meta && meta.needsReview);
     const isRefund = txType === 'refund' || (txType === 'payment' && needsReview);
-    const isPayment = txType === 'payment' && !needsReview;
     const isCashAdvance = txType === 'cashAdvance';
     const isFeeOrInterest = txType === 'fee' || txType === 'interest';
 
@@ -460,6 +484,27 @@ export function useBilling({
 
   const dismissLockPrompt = useCallback(() => setLockPrompt(null), []);
 
+  const dueNextDiagnostics = useMemo(() => {
+    if (!billingActive) return [];
+    const targetSums = selectedCard && activeSummary ? [activeSummary] : bv.summaries;
+    return targetSums
+      .map((s) => s?.dueNextDiagnostic || billing.buildDueNextDiagnostic(s))
+      .filter(Boolean);
+  }, [billingActive, selectedCard, activeSummary, bv.summaries]);
+
+  const logDueNextDiagnostic = useCallback((cardId = null) => {
+    const list = cardId
+      ? dueNextDiagnostics.filter((d) => d.cardId === cardId)
+      : dueNextDiagnostics;
+    const text = list.map((d) => billing.formatDueNextDiagnosticLog(d, currency)).join('\n\n');
+    if (typeof console !== 'undefined' && text) {
+      console.groupCollapsed(`[Billing Audit] Due Next Proof (${list.length} card${list.length === 1 ? '' : 's'})`);
+      console.log(text);
+      console.groupEnd();
+    }
+    return text;
+  }, [dueNextDiagnostics, currency]);
+
   return {
     billingActive,
     schemaVersion: bv.schemaVersion,
@@ -480,6 +525,8 @@ export function useBilling({
     today,
     currency,
     homeModel,
+    dueNextDiagnostics,
+    logDueNextDiagnostic,
     enrichEntry,
     enrichedEntries,
     statementGroups,

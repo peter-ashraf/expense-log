@@ -1111,11 +1111,27 @@ html[data-concept="editorial"] {
 }
 
 .bl-home-wrap {
-  max-width: 760px;
+  max-width: 960px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  container-type: inline-size;
+}
+
+.bl-dash-bento {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@container (min-width: 680px) {
+  .bl-dash-bento {
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
 }
 
 @media (min-width: 769px) {

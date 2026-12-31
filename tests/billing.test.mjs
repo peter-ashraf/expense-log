@@ -59,7 +59,7 @@ function makeBaseServer(overrides = {}) {
     months: ['2026-10', '2026-11', '2026-12'],
     entries: [],
     accounts: [
-      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, dueDays: 28, balanceAnchor: 12345, balanceAnchorDate: '2026-11-08' },
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, dueDays: 28, balanceAnchor: null, balanceAnchorDate: '' },
       { name: 'Cash', type: 'cash', limit: 0, archived: false },
     ],
     subscriptions: [],
@@ -2090,6 +2090,259 @@ await check('19. v3.31.1: previewStageAMigration surfaces legacy closingDay/dueD
     });
     assert.equal(store.getState().billing.cards[0].cutoffDay, 8);
     assert.equal(store.getState().billing.ledgerMeta['sa-1'].statementKey, '2026-12', 'stamped directly into 2026-12 under confirmed cutoff 8');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('20. Dec-26 statement audit: opening 16,800.95 + net 16,764.88 - payments (3,895 + 24,000) = 5,670.83 closing, paid 2,000 -> 3,670.83 remaining + diagnostic proof', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-dec26', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5, dueMonthOffset: 1, creditLimit: 10000000 });
+  // No manual Stage B seed: opening 16,800.95 carried automatically via legacy balanceAnchor at Nov 8 cutoff.
+  const entries = [
+    // Pre-anchor historical noise (must be ignored because balanceAnchorDate = 2026-11-08 already captures closing balance)
+    { id: 'pre-hist', date: '2026-10-20', description: 'Old Oct spend', amount: 16021.52, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+    // Payments during Dec-26 cycle (Nov 9..Dec 8)
+    { id: 'pay-nov12', date: '2026-11-12', description: 'Card payment', amount: 3895.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    { id: 'pay-dec01', date: '2026-12-01', description: 'Card payment', amount: 24000.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    // Earlier Dec-26 purchases (Nov 9..Dec 5)
+    { id: 'buy-nov15', date: '2026-11-15', description: 'Supermarket & travel', amount: 10000.00, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+    { id: 'buy-nov28', date: '2026-11-28', description: 'Retail purchases', amount: 7077.52, type: 'Expense', category: 'Shopping', sub: 'Clothes', account: 'CIB Platinum' },
+    // Fees totaling 52.86 (45.67 + 7.19)
+    { id: 'fee-nov20', date: '2026-11-20', description: 'FX / SMS fees', amount: 45.67, type: 'Expense', category: 'Bills', sub: 'Fees', account: 'CIB Platinum' },
+    // Credits / refunds in Dec-26 cycle: 1,519.99 + 2,999.99 + 141.30 = 4,661.28
+    { id: 'ref-1519', date: '2026-11-18', description: 'Amazon refund', amount: 1519.99, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    { id: 'ref-2999', date: '2026-11-26', description: 'Merchant refund', amount: 2999.99, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    { id: 'ref-141', date: '2026-12-02', description: 'Credit adjustment', amount: 141.30, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    // 6-8 Dec items (cutoff 8 -> must ALL land in 2026-12, NOT 2027-01)
+    { id: 'dec6-960', date: '2026-12-06', description: 'Dec 6 item A', amount: 960.00, type: 'Expense', category: 'Shopping', sub: 'Clothes', account: 'CIB Platinum' },
+    { id: 'dec6-275', date: '2026-12-06', description: 'Dec 6 item B', amount: 275.00, type: 'Expense', category: 'Food', sub: 'Dining Out', account: 'CIB Platinum' },
+    { id: 'dec7-213', date: '2026-12-07', description: 'Dec 7 item A', amount: 213.79, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+    { id: 'dec7-951', date: '2026-12-07', description: 'Dec 7 item B', amount: 951.00, type: 'Expense', category: 'Shopping', sub: 'Electronics', account: 'CIB Platinum' },
+    { id: 'dec8-156', date: '2026-12-08', description: 'Dec 8 item A', amount: 156.00, type: 'Expense', category: 'Food', sub: 'Dining Out', account: 'CIB Platinum' },
+    { id: 'dec8-239', date: '2026-12-08', description: 'Dec 8 item B', amount: 239.99, type: 'Expense', category: 'Bills', sub: 'Mobile', account: 'CIB Platinum' },
+    { id: 'dec8-fee7', date: '2026-12-08', description: 'FX markup fee', amount: 7.19, type: 'Expense', category: 'Bills', sub: 'Fees', account: 'CIB Platinum' },
+    // EPP installment slice billed on Dec 8 cutoff
+    { id: 'inst-epp1-1', date: '2026-12-08', description: 'EPP Slice 1/6', amount: 1500.00, type: 'Expense', category: 'Installments', sub: 'Installment', account: 'CIB Platinum', instPlan: 'epp1', instIdx: 1 },
+    // Post-cutoff payment (applied to Dec-26 closed Due Next)
+    { id: 'pay-dec15', date: '2026-12-15', description: 'Partial payment', amount: 2000.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    // Post-cutoff refund (MUST land in 2027-01 open cycle, NOT reduce Dec-26 Due Next)
+    { id: 'ref-post', date: '2026-12-12', description: 'Post-cutoff refund', amount: 500.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+  ];
+  const meta = [
+    { entryId: 'pre-hist', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-11', transactionDate: '2026-10-20' },
+    { entryId: 'pay-nov12', cardId: 'c-dec26', txType: 'payment', statementKey: '2026-12', transactionDate: '2026-11-12', effectiveDate: '2026-11-12' },
+    { entryId: 'pay-dec01', cardId: 'c-dec26', txType: 'payment', statementKey: '2026-12', transactionDate: '2026-12-01', effectiveDate: '2026-12-01' },
+    { entryId: 'buy-nov15', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-11-15' },
+    { entryId: 'buy-nov28', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-11-28' },
+    { entryId: 'fee-nov20', cardId: 'c-dec26', txType: 'fee', statementKey: '2026-12', transactionDate: '2026-11-20' },
+    { entryId: 'ref-1519', cardId: 'c-dec26', txType: 'refund', statementKey: '2026-12', transactionDate: '2026-11-18' },
+    { entryId: 'ref-2999', cardId: 'c-dec26', txType: 'refund', statementKey: '2026-12', transactionDate: '2026-11-26' },
+    { entryId: 'ref-141', cardId: 'c-dec26', txType: 'refund', statementKey: '2026-12', transactionDate: '2026-12-02' },
+    { entryId: 'dec6-960', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-06' },
+    { entryId: 'dec6-275', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-06' },
+    { entryId: 'dec7-213', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-07' },
+    { entryId: 'dec7-951', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-07' },
+    { entryId: 'dec8-156', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-08' },
+    { entryId: 'dec8-239', cardId: 'c-dec26', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-08' },
+    { entryId: 'dec8-fee7', cardId: 'c-dec26', txType: 'fee', statementKey: '2026-12', transactionDate: '2026-12-08' },
+    { entryId: 'inst-epp1-1', cardId: 'c-dec26', txType: 'installment', statementKey: '2026-12', transactionDate: '2026-12-08' },
+    { entryId: 'pay-dec15', cardId: 'c-dec26', txType: 'payment', statementKey: '2027-01', transactionDate: '2026-12-15', effectiveDate: '2026-12-15' },
+    { entryId: 'ref-post', cardId: 'c-dec26', txType: 'refund', statementKey: '2027-01', transactionDate: '2026-12-12' },
+  ];
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, dueDays: 28, balanceAnchor: 16800.95, balanceAnchorDate: '2026-11-08' },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries,
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: meta,
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const sum = store.getBillingSummary('c-dec26', '2026-12-30');
+    const dec = sum.statements.find((s) => s.key === '2026-12');
+    const jan = sum.statements.find((s) => s.key === '2027-01');
+    assert.ok(dec && jan, 'both 2026-12 closed and 2027-01 open statements exist');
+    assert.equal(dec.isOpen, false);
+    assert.equal(jan.isOpen, true);
+    assert.equal(dec.dueDate, '2027-01-05');
+    assert.equal(dec.netTransactions, 1676488, 'net transactions = 16,764.88');
+    assert.equal(dec.fees, 5286, 'fees = 52.86');
+    assert.equal(dec.refunds, 466128, 'refunds = 4,661.28');
+    assert.equal(dec.installments, 150000, 'EPP slice = 1,500.00');
+    assert.equal(dec.cyclePaymentsTotal, 2789500, 'cycle payments = 3,895 + 24,000 = 27,895.00');
+    assert.equal(dec.prepaymentsApplied, 1109405, 'prepayment over opening = 27,895 - 16,800.95 = 11,094.05');
+    assert.equal(dec.totalDue, 567083, 'Dec-26 closing statement total = 5,670.83');
+    assert.equal(dec.paidAmount, 200000, 'post-cutoff payment applied = 2,000.00');
+    assert.equal(dec.totalDue - dec.paidAmount, 367083, 'Dec-26 remaining Due Next = 3,670.83');
+    assert.equal(sum.closedUnpaidTotal, 367083);
+    assert.equal(jan.refunds, 50000, 'post-cutoff refund stays in 2027-01 open cycle');
+    assert.equal(sum.totalOwed, sum.ledgerIdentityTotal, 'ledger identity holds with legacy balanceAnchor');
+    assert.equal(sum.totalOwed, 317083, 'totalOwed = 3,670.83 Due Next - 500.00 open refund = 3,170.83');
+
+    // Verify Due Next Diagnostic view/log & sum proof
+    const diag = sum.dueNextDiagnostic;
+    assert.ok(diag, 'dueNextDiagnostic attached to summary');
+    assert.equal(diag.anchorSource, 'legacyBalanceAnchor');
+    assert.equal(diag.totalDueNextStatementsDue, 567083);
+    assert.equal(diag.totalDueNextPaid, 200000);
+    assert.equal(diag.totalDueNextRemaining, 367083);
+    assert.equal(diag.dueNextMatchesClosedUnpaid, true);
+    const stDiag = diag.statements.find((s) => s.key === '2026-12');
+    assert.ok(stDiag, '2026-12 statement in diagnostic');
+    assert.equal(stDiag.remainingDue, 367083);
+    assert.equal(stDiag.sumProof.entriesMatchNetTransactions, true);
+    assert.equal(stDiag.sumProof.formulaMatchesCalculatedTotalDue, true);
+    assert.equal(stDiag.sumProof.bankStyleMatchesClosing, true);
+    assert.equal(stDiag.sumProof.remainingFormulaMatches, true);
+    assert.equal(diag.ledgerIdentity.matches, true);
+    assert.equal(diag.openCycleSummary.postCutoffRefunds.length, 1);
+    assert.equal(diag.openCycleSummary.postCutoffRefunds[0].amountPiasters, 50000);
+    assert.equal(diag.entries.length, 14, 'all 14 Dec-26 non-payment entries listed (incl. 6-8 Dec, fees, refunds, EPP)');
+    assert.equal(diag.excludedEntries.some((e) => e.id === 'pre-hist'), true, 'pre-anchor entry listed in excludedEntries');
+    const logText = billing.formatDueNextDiagnosticLog(diag, 'EGP');
+    assert.match(logText, /\[OK\]/);
+    assert.match(logText, /2026-12-08.*FX markup fee/);
+    assert.match(logText, /5,670\.83/);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('21. Legacy mid-cycle balanceAnchor works automatically without Stage B seed, and Stage B overrides it cleanly', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-mid', name: 'CIB Mid', accountName: 'CIB Mid', cutoffDay: 8, dueDay: 5, dueMonthOffset: 1 });
+  // Mid-cycle anchor on 2026-12-01 = 10,000.00 (balance after Nov 12 & Dec 1 payments + Nov 9..Dec 1 activity)
+  // Post-anchor activity in Dec-26 (Dec 2..Dec 8): +2,000 purchase, -500 refund -> Dec-26 closing must be 11,500.00
+  // Pre-anchor activity (Nov 15 +5,000, Nov 20 -3,000) is already baked into the Dec 1 anchor and must NOT double-count!
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Mid', type: 'card', limit: 0, archived: false, closingDay: 8, balanceAnchor: 10000, balanceAnchorDate: '2026-12-01' },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'pre-1', date: '2026-11-15', description: 'Before anchor', amount: 5000, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Mid' },
+      { id: 'pre-pay', date: '2026-11-20', description: 'Before anchor pay', amount: 3000, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Mid' },
+      { id: 'post-buy', date: '2026-12-06', description: 'After anchor buy', amount: 2000, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Mid' },
+      { id: 'post-ref', date: '2026-12-07', description: 'After anchor ref', amount: 500, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Mid' },
+      { id: 'jan-buy', date: '2026-12-15', description: 'Open cycle buy', amount: 1200, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Mid' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'pre-1', cardId: 'c-mid', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-11-15' },
+      { entryId: 'pre-pay', cardId: 'c-mid', txType: 'payment', statementKey: '2026-12', transactionDate: '2026-11-20', effectiveDate: '2026-11-20' },
+      { entryId: 'post-buy', cardId: 'c-mid', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-12-06' },
+      { entryId: 'post-ref', cardId: 'c-mid', txType: 'refund', statementKey: '2026-12', transactionDate: '2026-12-07' },
+      { entryId: 'jan-buy', cardId: 'c-mid', txType: 'purchase', statementKey: '2027-01', transactionDate: '2026-12-15' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const sum = store.getBillingSummary('c-mid', '2026-12-30');
+    const dec = sum.statements.find((s) => s.key === '2026-12');
+    assert.equal(dec.totalDue, 1150000, 'mid-cycle anchor 10,000 + 2,000 - 500 = 11,500.00');
+    assert.equal(sum.totalOwed, 1270000, '11,500 + 1,200 open = 12,700.00');
+    assert.equal(sum.totalOwed, sum.ledgerIdentityTotal, 'ledger identity holds for mid-cycle legacy anchor');
+    assert.equal(sum.dueNextDiagnostic.anchorSource, 'legacyBalanceAnchorMidCycle');
+    assert.equal(sum.dueNextDiagnostic.statements[0].isAnchorStatement, true);
+    assert.equal(sum.dueNextDiagnostic.statements[0].sumProof.formulaMatchesCalculatedTotalDue, true);
+    assert.equal(sum.dueNextDiagnostic.statements[0].sumProof.bankStyleMatchesClosing, true);
+
+    // Applying explicit Stage B seed supersedes legacy balanceAnchor cleanly
+    store.applyStageBSeedSetup({ cardId: 'c-mid', confirmed: true, seedStatementKey: '2026-11', seedDate: '2026-11-08', openingBalanceSeed: 400000 });
+    const afterSeed = store.getBillingSummary('c-mid', '2026-12-30');
+    const decAfter = afterSeed.statements.find((s) => s.key === '2026-12');
+    // Stage B: 4,000 opening - 3,000 payment (leaves 1,000 unpaid Nov) + (5,000 + 2,000 - 500) = 6,500 Dec cycle + 1,000 Nov unpaid = 7,500 closed total
+    assert.equal(afterSeed.dueNextDiagnostic.anchorSource, 'stageBSeed');
+    assert.equal(decAfter.totalDue, 650000);
+    assert.equal(afterSeed.closedUnpaidTotal, 750000);
+    assert.equal(afterSeed.totalOwed, afterSeed.ledgerIdentityTotal);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('22. confirmReviewItem does NOT lock manualStatementOverride, so cutoff 5->8 reassigns confirmed credits into 2026-12', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-rev', name: 'CIB Rev', accountName: 'CIB Rev', cutoffDay: 5, dueDay: 5, dueMonthOffset: 1 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'CIB Rev', type: 'card', limit: 0, archived: false, closingDay: 5 }],
+    entries: [
+      { id: 'cr-dec7', date: '2026-12-07', description: 'Refund on Dec 7', amount: 141.30, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Rev' },
+      { id: 'buy-dec7', date: '2026-12-07', description: 'Buy on Dec 7', amount: 951.00, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Rev' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'cr-dec7', cardId: 'c-rev', txType: 'refund', needsReview: true, statementKey: '2027-01', transactionDate: '2026-12-07' },
+      { entryId: 'buy-dec7', cardId: 'c-rev', txType: 'purchase', statementKey: '2027-01', transactionDate: '2026-12-07' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    // Confirm review item as refund (without explicit statementKey override)
+    store.confirmReviewItem('cr-dec7', { txType: 'refund' });
+    const metaAfterConfirm = store.getState().billing.ledgerMeta['cr-dec7'];
+    assert.equal(metaAfterConfirm.needsReview, false);
+    assert.equal(metaAfterConfirm.manualStatementOverride, false, 'confirmReviewItem must NOT falsely lock manualStatementOverride');
+
+    // Now change cutoff from 5 -> 8 with reassignStatements: true
+    const res = store.applyCardRulesChange('c-rev', { cutoffDay: 8 }, { reassignStatements: true, asOfDate: '2026-12-30' });
+    assert.equal(res.reassignedCount, 2, 'both buy-dec7 AND confirmed cr-dec7 move into 2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['cr-dec7'].statementKey, '2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['buy-dec7'].statementKey, '2026-12');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('23. generateInstallmentEntries syncs ledgerMeta on cutoff change and statement isOpen/isSeed flags stay accurate', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-epp', name: 'CIB EPP', accountName: 'CIB EPP', cutoffDay: 5, dueDay: 5, dueMonthOffset: 1 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [{ name: 'CIB EPP', type: 'card', limit: 0, archived: false, closingDay: 5 }],
+    entries: [],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const planId = store.saveInstallment({
+      id: 'plan-sync',
+      entryId: '',
+      label: 'Laptop EPP',
+      account: 'CIB EPP',
+      principal: 3000,
+      months: 3,
+      start: '2026-12',
+      monthly: 1000,
+    });
+    const sliceId = `inst-${planId}-1`;
+    const sliceBefore = store.view().months.flatMap((mk) => store.view().by[mk].entries).find((e) => e.id === sliceId);
+    assert.equal(sliceBefore.date, '2026-12-05');
+    // Attach ledgerMeta for the generated slice (as Stage A / normal sync does)
+    store.attachBillingMetaForEntry(sliceId, sliceBefore, { txType: 'installment' });
+    assert.equal(store.getState().billing.ledgerMeta[sliceId].transactionDate, '2026-12-05');
+
+    // Change cutoff from 5 -> 8 and regenerate installments
+    store.applyCardRulesChange('c-epp', { cutoffDay: 8 }, { reassignStatements: true, asOfDate: '2026-12-30' });
+    store.generateInstallmentEntries();
+    const sliceAfter = store.view().months.flatMap((mk) => store.view().by[mk].entries).find((e) => e.id === sliceId);
+    assert.equal(sliceAfter.date, '2026-12-08');
+    assert.equal(store.getState().billing.ledgerMeta[sliceId].transactionDate, '2026-12-08', 'ledgerMeta.transactionDate synced with regenerated installment date');
+    assert.equal(store.getState().billing.ledgerMeta[sliceId].statementKey, '2026-12');
+
+    // Verify isOpen & isSeed flags on computed summary
+    const sum = store.getBillingSummary('c-epp', '2026-12-30');
+    const dec = sum.statements.find((s) => s.key === '2026-12');
+    const jan = sum.statements.find((s) => s.key === '2027-01');
+    assert.equal(dec.isOpen, false);
+    assert.equal(jan.isOpen, true);
+    assert.equal(dec.isSeed, false);
   } finally {
     await store.disconnect();
   }
