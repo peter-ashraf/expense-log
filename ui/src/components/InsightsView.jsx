@@ -29,6 +29,7 @@ export default function InsightsView(props) {
           currency={props.currency}
           privacyBlur={props.privacyBlur}
           isReadOnly={props.isReadOnly}
+          onOpenAudit={props.onOpenAudit}
           renderCalendarInsights={() => inner}
         />
       </div>

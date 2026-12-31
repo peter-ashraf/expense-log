@@ -10,6 +10,7 @@ export default function BillingInsightsSection({
   currency = 'EGP',
   privacyBlur = false,
   isReadOnly = false,
+  onOpenAudit,
   renderCalendarInsights,
 }) {
   const [mode, setMode] = useState('cycle'); // 'cycle' | 'calendar'
@@ -239,6 +240,10 @@ export default function BillingInsightsSection({
         privacyBlur={privacyBlur}
         isReadOnly={isReadOnly}
         view={viewData}
+        onOpenAudit={onOpenAudit ? (cid) => {
+          setDetailStmtKey(null);
+          onOpenAudit(cid || insightsCard?.id);
+        } : undefined}
         onClose={() => setDetailStmtKey(null)}
       />
     </div>

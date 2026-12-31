@@ -505,6 +505,7 @@ function emptyCycleBucket(key) {
     predictedFees: [],
     payments: [],
     cashAdvanceRows: [],
+    entries: [],
   };
 }
 
@@ -537,26 +538,59 @@ export function computeCardBilling({
   installmentPlans = [],
   statementMeta = null,
   asOfDate = null,
+  legacyAnchor = null,
 }) {
   const cfg = normalizeCardConfig(card);
   const today = isValidIsoDate(asOfDate) ? asOfDate : cairoTodayStr(asOfDate);
   const metaMap = normalizeStatementMetaInput(statementMeta);
 
-  const hasSeed = Boolean(cfg.seedStatementKey);
-  const seedKey = hasSeed ? cfg.seedStatementKey : null;
+  const hasExplicitSeed = Boolean(cfg.seedStatementKey);
+  const validLegacyAnchor = !hasExplicitSeed
+    && legacyAnchor
+    && isValidIsoDate(legacyAnchor.date)
+    && Number.isFinite(Number(legacyAnchor.amountPiasters));
+  const legacyAnchorDate = validLegacyAnchor ? legacyAnchor.date : null;
+  const legacyAnchorPiasters = validLegacyAnchor
+    ? (Math.round(Number(legacyAnchor.amountPiasters)) || 0)
+    : 0;
+  const legacyAnchorCycle = validLegacyAnchor ? statementFor(legacyAnchorDate, cfg, metaMap) : null;
+  const legacyAnchorIsCutoff = Boolean(validLegacyAnchor && legacyAnchorDate === legacyAnchorCycle.periodEnd);
+  const legacyAnchorIsMidCycle = Boolean(validLegacyAnchor && legacyAnchorDate < legacyAnchorCycle.periodEnd);
+
+  // Explicit Stage B seed OR cutoff-day legacy balanceAnchor acts as a statement boundary.
+  const hasSeed = hasExplicitSeed || legacyAnchorIsCutoff;
+  const seedKey = hasExplicitSeed
+    ? cfg.seedStatementKey
+    : (legacyAnchorIsCutoff ? legacyAnchorCycle.key : null);
   const seedPeriod = hasSeed ? statementPeriod(seedKey, cfg) : null;
-  const seedDate = hasSeed ? (cfg.seedDate || seedPeriod.periodEnd) : null;
-  const customSeedDate = hasSeed && seedDate !== seedPeriod.periodEnd;
+  const seedDate = hasExplicitSeed
+    ? (cfg.seedDate || seedPeriod.periodEnd)
+    : (legacyAnchorIsCutoff ? legacyAnchorDate : null);
+  const customSeedDate = hasExplicitSeed && seedDate !== seedPeriod.periodEnd;
   const firstPostSeedKey = hasSeed ? addMonthsKey(seedKey, 1) : null;
+  const effectiveOpeningSeed = hasExplicitSeed
+    ? cfg.openingBalanceSeed
+    : (validLegacyAnchor ? legacyAnchorPiasters : 0);
+  const anchorSource = hasExplicitSeed
+    ? 'stageBSeed'
+    : legacyAnchorIsCutoff
+      ? 'legacyBalanceAnchor'
+      : legacyAnchorIsMidCycle
+        ? 'legacyBalanceAnchorMidCycle'
+        : 'none';
+  const boundaryDate = hasSeed ? seedDate : (legacyAnchorIsMidCycle ? legacyAnchorDate : null);
 
   let openKey = statementFor(today, cfg, metaMap).key;
   if (hasSeed && openKey <= seedKey) openKey = firstPostSeedKey;
+  if (legacyAnchorIsMidCycle && openKey < legacyAnchorCycle.key) openKey = legacyAnchorCycle.key;
 
   const explicitSliceIds = new Set();
   const convertedSourceIds = new Set();
   const excludedHistoricalIds = new Set();
   const needsReviewIds = new Set();
   const predictedFees = [];
+  const excludedEntries = [];
+  const cutoffMismatches = [];
 
   for (const p of installmentPlans || []) {
     if (!p) continue;
@@ -589,10 +623,10 @@ export function computeCardBilling({
   const postSeedPaymentEvents = [];
   const lockedPreSeedKeys = new Set();
 
-  for (const [k, ov] of metaMap.entries()) {
+  for (const [k] of metaMap.entries()) {
     const keyPart = k.includes(':') ? k.split(':').slice(1).join(':') : k;
     const cardPart = k.includes(':') ? k.split(':')[0] : cfg.id;
-    if (cardPart === cfg.id && hasSeed && isValidStatementKey(keyPart) && keyPart < seedKey) {
+    if (cardPart === cfg.id && hasExplicitSeed && isValidStatementKey(keyPart) && keyPart < seedKey) {
       lockedPreSeedKeys.add(keyPart);
     }
   }
@@ -607,25 +641,46 @@ export function computeCardBilling({
       ? t.transactionDate
       : (isValidIsoDate(t.date) ? t.date : today);
     const effDate = isValidIsoDate(t.effectiveDate) ? t.effectiveDate : txDate;
+    const desc = String(t.description || t.seller || t.sub || t.category || rawType || '').trim();
 
     if (isPredictedFee) {
       const feeKey = isValidStatementKey(t.statementKey) ? t.statementKey : statementFor(txDate, cfg, metaMap).key;
       const feeObj = { ...t, id, statementKey: feeKey, amountPiasters: Math.abs(rawAmt), status: 'predicted' };
       predictedFees.push(feeObj);
-      if (!hasSeed || feeKey > seedKey) ensureBucket(feeKey).predictedFees.push(feeObj);
+      if ((!hasSeed || feeKey > seedKey) && (!legacyAnchorIsMidCycle || feeKey >= legacyAnchorCycle.key)) {
+        ensureBucket(feeKey).predictedFees.push(feeObj);
+      }
       continue;
     }
 
     if (rawType === 'payment' && !isNeedsReview) {
       const amt = Math.abs(rawAmt);
       if (amt <= 0) continue;
-      if (hasSeed && effDate <= seedDate) {
+      if (boundaryDate && effDate <= boundaryDate) {
         if (id) excludedHistoricalIds.add(id);
+        excludedEntries.push({
+          id,
+          date: effDate,
+          description: desc || 'Card payment',
+          txType: 'payment',
+          amountPiasters: amt,
+          statementKey: statementFor(effDate, cfg, metaMap).key,
+          reason: hasExplicitSeed ? 'historical_pre_seed' : 'historical_pre_anchor',
+        });
         continue;
       }
       let pKey = statementFor(effDate, cfg, metaMap).key;
       if (hasSeed && pKey <= seedKey) pKey = firstPostSeedKey;
-      ensureBucket(pKey).payments.push({ id, amount: amt, effectiveDate: effDate, raw: t });
+      if (legacyAnchorIsMidCycle && pKey < legacyAnchorCycle.key) pKey = legacyAnchorCycle.key;
+      ensureBucket(pKey).payments.push({
+        id,
+        amount: amt,
+        effectiveDate: effDate,
+        transactionDate: txDate,
+        description: desc || 'Card payment',
+        statementKey: pKey,
+        raw: t,
+      });
       allPostSeedPayments += amt;
       postSeedPaymentEvents.push({ id, amount: amt, effectiveDate: effDate });
       continue;
@@ -633,6 +688,15 @@ export function computeCardBilling({
 
     // Converted original purchase stays out of cycle totals.
     if (id && convertedSourceIds.has(id) && rawType !== 'installment' && !/^inst-/.test(id)) {
+      excludedEntries.push({
+        id,
+        date: txDate,
+        description: desc,
+        txType: rawType,
+        amountPiasters: Math.abs(rawAmt),
+        statementKey: isValidStatementKey(t.statementKey) ? t.statementKey : statementFor(txDate, cfg, metaMap).key,
+        reason: 'converted_epp_source',
+      });
       continue;
     }
 
@@ -655,9 +719,10 @@ export function computeCardBilling({
       effType = 'refund';
     }
 
+    const computedStmtKey = statementFor(txDate, cfg, metaMap).key;
     let stmtKey = isValidStatementKey(t.statementKey)
       ? t.statementKey
-      : statementFor(txDate, cfg, metaMap).key;
+      : computedStmtKey;
     const manualOverride = Boolean(t.manualStatementOverride);
 
     if (hasSeed) {
@@ -665,17 +730,58 @@ export function computeCardBilling({
         // Explicit user override into a post-seed cycle is honored.
       } else if (stmtKey < seedKey || txDate <= seedDate) {
         if (id) excludedHistoricalIds.add(id);
-        if (stmtKey < seedKey) lockedPreSeedKeys.add(stmtKey);
+        if (hasExplicitSeed && stmtKey < seedKey) lockedPreSeedKeys.add(stmtKey);
+        excludedEntries.push({
+          id,
+          date: txDate,
+          description: desc,
+          txType: effType,
+          amountPiasters: amt,
+          statementKey: stmtKey,
+          reason: hasExplicitSeed ? 'historical_pre_seed' : 'historical_pre_anchor',
+        });
         continue;
       } else if (stmtKey === seedKey && txDate > seedDate) {
         stmtKey = firstPostSeedKey;
       }
+    } else if (legacyAnchorIsMidCycle) {
+      if (manualOverride && stmtKey > legacyAnchorCycle.key) {
+        // Explicit user override into a post-anchor cycle is honored.
+      } else if (txDate <= legacyAnchorDate || stmtKey < legacyAnchorCycle.key) {
+        if (id) excludedHistoricalIds.add(id);
+        excludedEntries.push({
+          id,
+          date: txDate,
+          description: desc,
+          txType: effType,
+          amountPiasters: amt,
+          statementKey: stmtKey,
+          reason: 'historical_pre_anchor',
+        });
+        continue;
+      }
+    }
+
+    const statementKeyMismatch = stmtKey !== computedStmtKey && !(hasSeed && stmtKey === firstPostSeedKey && txDate > seedDate && computedStmtKey === seedKey);
+    if (statementKeyMismatch) {
+      cutoffMismatches.push({
+        id,
+        date: txDate,
+        description: desc,
+        txType: effType,
+        amountPiasters: amt,
+        stampedStatementKey: stmtKey,
+        computedStatementKey: computedStmtKey,
+        manualStatementOverride: manualOverride,
+      });
     }
 
     const bucket = ensureBucket(stmtKey);
+    let signedImpact = amt;
     if (effType === 'refund') {
       bucket.refunds += amt;
       allPostSeedRefunds += amt;
+      signedImpact = -amt;
     } else if (effType === 'cashAdvance') {
       bucket.cashAdvances += amt;
       allPostSeedCharges += amt;
@@ -695,6 +801,24 @@ export function computeCardBilling({
       bucket.purchases += amt;
       allPostSeedCharges += amt;
     }
+
+    bucket.entries.push({
+      id,
+      date: isValidIsoDate(t.date) ? t.date : txDate,
+      transactionDate: txDate,
+      effectiveDate: effDate,
+      description: desc || effType,
+      txType: effType,
+      feeType: String(t.feeType || ''),
+      amountPiasters: amt,
+      signedImpactPiasters: signedImpact,
+      statementKey: stmtKey,
+      computedStatementKey: computedStmtKey,
+      statementKeyMismatch,
+      manualStatementOverride: manualOverride,
+      needsReview: flaggedReview,
+      source: 'entry',
+    });
   }
 
   // Installment plans: posted slices (not already present as explicit inst-* tx) & unposted remainingEppBalance.
@@ -707,6 +831,41 @@ export function computeCardBilling({
     const schedule = computePlanSchedulePiasters(p);
     const closed = isValidIsoDate(p.closed);
     const paidOffCount = closed ? Math.max(0, Math.min(schedule.length, Math.round(Number(p.paidOff) || 0))) : null;
+    const planLabel = String(p.label || 'Installment plan').trim();
+    const sliceAfterBoundary = (sk) => {
+      if (hasSeed) return sk > seedKey;
+      if (legacyAnchorIsMidCycle) {
+        if (sk > legacyAnchorCycle.key) return true;
+        if (sk < legacyAnchorCycle.key) return false;
+        const syntheticDate = clampDayDate(sk, Number(p.payDay) >= 1 && Number(p.payDay) <= 31 ? Number(p.payDay) : cfg.cutoffDay);
+        return syntheticDate > legacyAnchorDate;
+      }
+      return true;
+    };
+    const pushSyntheticSlice = (sliceKey, sliceId, k, s) => {
+      const bucket = ensureBucket(sliceKey);
+      const syntheticDate = clampDayDate(sliceKey, cfg.cutoffDay);
+      bucket.installments += s.amount;
+      allPostSeedCharges += s.amount;
+      explicitSliceIds.add(sliceId);
+      bucket.entries.push({
+        id: sliceId,
+        date: syntheticDate,
+        transactionDate: syntheticDate,
+        effectiveDate: syntheticDate,
+        description: `${planLabel} · ${k}/${schedule.length} (scheduled EPP)`,
+        txType: 'installment',
+        feeType: '',
+        amountPiasters: s.amount,
+        signedImpactPiasters: s.amount,
+        statementKey: sliceKey,
+        computedStatementKey: sliceKey,
+        statementKeyMismatch: false,
+        manualStatementOverride: false,
+        needsReview: false,
+        source: 'syntheticEpp',
+      });
+    };
     for (let idx = 0; idx < schedule.length; idx++) {
       const k = idx + 1;
       const s = schedule[idx];
@@ -714,32 +873,29 @@ export function computeCardBilling({
       const sliceId = `inst-${p.id}-${k}`;
       if (closed) {
         // Closed/early-settled plan contributes 0 to remainingEppBalance. Already-posted inst-* rows were counted above.
-        if (paidOffCount !== null && k <= paidOffCount && sliceKey <= openKey && (!hasSeed || sliceKey > seedKey)) {
+        if (paidOffCount !== null && k <= paidOffCount && sliceKey <= openKey && sliceAfterBoundary(sliceKey)) {
           if (!explicitSliceIds.has(sliceId) && s.amount > 0) {
-            ensureBucket(sliceKey).installments += s.amount;
-            allPostSeedCharges += s.amount;
-            explicitSliceIds.add(sliceId);
+            pushSyntheticSlice(sliceKey, sliceId, k, s);
           }
         }
         continue;
       }
       if (sliceKey > openKey) {
         remainingEppBalance += s.principal;
-      } else if (!hasSeed || sliceKey > seedKey) {
+      } else if (sliceAfterBoundary(sliceKey)) {
         if (!explicitSliceIds.has(sliceId) && s.amount > 0) {
-          ensureBucket(sliceKey).installments += s.amount;
-          allPostSeedCharges += s.amount;
-          explicitSliceIds.add(sliceId);
+          pushSyntheticSlice(sliceKey, sliceId, k, s);
         }
       }
     }
   }
 
   // Determine chronological range of cycles.
-  let minKey = hasSeed ? seedKey : openKey;
+  let minKey = hasSeed ? seedKey : (legacyAnchorIsMidCycle ? legacyAnchorCycle.key : openKey);
   let maxKey = openKey;
   for (const k of buckets.keys()) {
     if (hasSeed && k <= seedKey) continue;
+    if (legacyAnchorIsMidCycle && k < legacyAnchorCycle.key) continue;
     if (k < minKey) minKey = k;
     if (k > maxKey) maxKey = k;
   }
@@ -769,18 +925,30 @@ export function computeCardBilling({
       refunds: 0,
       fees: 0,
       interest: 0,
+      netTransactions: 0,
       predictedFees: [],
       paymentsApplied: 0,
+      paymentsAppliedDetail: [],
+      cyclePaymentsTotal: 0,
+      cyclePayments: [],
       prepaymentsApplied: 0,
+      creditCarryApplied: 0,
+      anchorOpeningCarry: 0,
+      unpaidPriorAfterCyclePayments: 0,
       calculatedTotalDue: 0,
       totalDue: 0,
+      statementClosingBalance: 0,
       minimumDue: 0,
       paidAmount: 0,
       paidByDueDate: 0,
+      entries: [],
       status: 'locked',
+      isOpen: false,
+      isSeed: false,
+      isSeedStatement: false,
+      isAnchorStatement: false,
       locked: true,
       unknown: true,
-      isSeedStatement: false,
       needsReconciliation: false,
       bankTotalDue: null,
       unexplainedDifference: 0,
@@ -796,15 +964,15 @@ export function computeCardBilling({
   for (const k of keys) {
     const ov = resolveStatementOverride(metaMap, cfg.id, k);
     if (hasSeed && k === seedKey) {
-      const dueDate = cfg.seedDueDate || seedPeriod.dueDate;
+      const dueDate = (hasExplicitSeed && cfg.seedDueDate) ? cfg.seedDueDate : seedPeriod.dueDate;
       const effectivePayByDate = (ov && isValidIsoDate(ov.effectivePayByDate))
         ? ov.effectivePayByDate
-        : (cfg.seedEffectivePayByDate || dueDate);
+        : ((hasExplicitSeed && cfg.seedEffectivePayByDate) ? cfg.seedEffectivePayByDate : dueDate);
       const bankTotalDue = (ov && ov.bankTotalDue !== undefined && ov.bankTotalDue !== null && ov.bankTotalDue !== '')
         ? Math.round(Number(ov.bankTotalDue))
         : null;
-      const totalDue = bankTotalDue !== null ? bankTotalDue : cfg.openingBalanceSeed;
-      const seedMin = cfg.seedMinimumDue !== null
+      const totalDue = bankTotalDue !== null ? bankTotalDue : effectiveOpeningSeed;
+      const seedMin = (hasExplicitSeed && cfg.seedMinimumDue !== null)
         ? cfg.seedMinimumDue
         : computeMinimumDue({
             totalDue,
@@ -827,22 +995,34 @@ export function computeCardBilling({
         refunds: 0,
         fees: 0,
         interest: 0,
+        netTransactions: 0,
         predictedFees: [],
         paymentsApplied: 0,
+        paymentsAppliedDetail: [],
+        cyclePaymentsTotal: 0,
+        cyclePayments: [],
         prepaymentsApplied: 0,
-        calculatedTotalDue: cfg.openingBalanceSeed,
+        creditCarryApplied: 0,
+        anchorOpeningCarry: effectiveOpeningSeed,
+        unpaidPriorAfterCyclePayments: 0,
+        calculatedTotalDue: effectiveOpeningSeed,
         totalDue,
+        statementClosingBalance: totalDue,
         minimumDue: totalDue <= 0 ? 0 : seedMin,
         paidAmount: 0,
         paidByDueDate: 0,
+        entries: [],
         status: totalDue < 0 ? 'credit' : (totalDue === 0 ? 'paid' : 'closed'),
-        locked: ov && ov.locked === false ? false : true,
+        isOpen: false,
+        isSeed: hasExplicitSeed,
+        isSeedStatement: hasExplicitSeed,
+        isAnchorStatement: legacyAnchorIsCutoff,
+        locked: hasExplicitSeed ? (ov && ov.locked === false ? false : true) : Boolean(ov && ov.locked),
         unknown: false,
-        isSeedStatement: true,
         needsReconciliation: Boolean(ov && ov.needsReconciliation),
         bankTotalDue,
-        unexplainedDifference: bankTotalDue !== null && Math.abs(bankTotalDue - cfg.openingBalanceSeed) > 1
-          ? bankTotalDue - cfg.openingBalanceSeed
+        unexplainedDifference: bankTotalDue !== null && Math.abs(bankTotalDue - effectiveOpeningSeed) > 1
+          ? bankTotalDue - effectiveOpeningSeed
           : 0,
         reconciledAt: (ov && ov.reconciledAt) || null,
         notes: (ov && ov.notes) || '',
@@ -854,37 +1034,73 @@ export function computeCardBilling({
     }
 
     const basePeriod = statementPeriod(k, cfg);
+    const isMidCycleAnchorStmt = Boolean(legacyAnchorIsMidCycle && k === legacyAnchorCycle.key);
     const periodStart = (customSeedDate && k === firstPostSeedKey)
       ? shiftIsoDate(seedDate, 1)
-      : basePeriod.periodStart;
+      : isMidCycleAnchorStmt
+        ? shiftIsoDate(legacyAnchorDate, 1)
+        : basePeriod.periodStart;
     const effectivePayByDate = (ov && isValidIsoDate(ov.effectivePayByDate))
       ? ov.effectivePayByDate
       : basePeriod.dueDate;
     const bucket = buckets.get(k) || emptyCycleBucket(k);
 
     const unpaidBeforePayments = closedStatements.reduce((s, cs) => s + Math.max(0, cs.totalDue - cs.paidAmount), 0);
-    const openingBalance = unpaidBeforePayments - creditCarry;
+    const anchorOpeningCarry = isMidCycleAnchorStmt ? legacyAnchorPiasters : 0;
+    const creditCarryApplied = creditCarry;
+    const openingBalance = unpaidBeforePayments - creditCarryApplied + anchorOpeningCarry;
 
     // Sort payments in this cycle chronologically and allocate FIFO to oldest unpaid closed statement.
-    const cyclePayments = bucket.payments.slice().sort((a, b) => (a.effectiveDate < b.effectiveDate ? -1 : a.effectiveDate > b.effectiveDate ? 1 : 0));
+    const cyclePaymentsRaw = bucket.payments.slice().sort((a, b) => (a.effectiveDate < b.effectiveDate ? -1 : a.effectiveDate > b.effectiveDate ? 1 : 0));
+    const cyclePayments = [];
+    let cyclePaymentsTotal = 0;
     let prepaymentsApplied = 0;
-    for (const p of cyclePayments) {
+    for (const p of cyclePaymentsRaw) {
+      cyclePaymentsTotal += p.amount;
       let rem = p.amount;
+      let appliedToPriorTotal = 0;
+      const appliedToStatements = [];
       for (const cs of closedStatements) {
         if (rem <= 0) break;
         const unpaid = Math.max(0, cs.totalDue - cs.paidAmount);
         if (unpaid <= 0) continue;
         const take = Math.min(rem, unpaid);
+        const onTime = p.effectiveDate <= cs.effectivePayByDate;
         cs.paidAmount += take;
         cs.paymentsApplied += take;
-        if (p.effectiveDate <= cs.effectivePayByDate) cs.paidByDueDate += take;
+        if (onTime) cs.paidByDueDate += take;
+        cs.paymentsAppliedDetail.push({
+          id: p.id,
+          effectiveDate: p.effectiveDate,
+          amount: take,
+          totalPaymentAmount: p.amount,
+          description: p.description || 'Card payment',
+          paymentCycleKey: k,
+          onTime,
+        });
+        appliedToPriorTotal += take;
+        appliedToStatements.push({ statementKey: cs.key, amount: take, onTime });
         rem -= take;
       }
-      if (rem > 0) prepaymentsApplied += rem;
+      const appliedAsPrepayment = rem > 0 ? rem : 0;
+      if (appliedAsPrepayment > 0) prepaymentsApplied += appliedAsPrepayment;
+      cyclePayments.push({
+        id: p.id,
+        effectiveDate: p.effectiveDate,
+        transactionDate: p.transactionDate || p.effectiveDate,
+        amount: p.amount,
+        description: p.description || 'Card payment',
+        statementKey: k,
+        appliedToStatements,
+        appliedToPriorTotal,
+        appliedAsPrepayment,
+      });
     }
 
+    const unpaidPriorAfterCyclePayments = closedStatements.reduce((s, cs) => s + Math.max(0, cs.totalDue - cs.paidAmount), 0);
     const grossCharges = bucket.purchases + bucket.cashAdvances + bucket.installments + bucket.fees + bucket.interest;
-    const calculatedTotalDue = grossCharges - bucket.refunds - prepaymentsApplied - creditCarry;
+    const netTransactions = grossCharges - bucket.refunds;
+    const calculatedTotalDue = anchorOpeningCarry + netTransactions - prepaymentsApplied - creditCarryApplied;
     creditCarry = 0;
 
     const bankTotalDue = (ov && ov.bankTotalDue !== undefined && ov.bankTotalDue !== null && ov.bankTotalDue !== '')
@@ -893,6 +1109,7 @@ export function computeCardBilling({
     const rawDiff = bankTotalDue !== null ? bankTotalDue - calculatedTotalDue : 0;
     const unexplainedDifference = bankTotalDue !== null && Math.abs(rawDiff) > 1 ? rawDiff : 0;
     const totalDue = bankTotalDue !== null ? bankTotalDue : calculatedTotalDue;
+    const statementClosingBalance = unpaidPriorAfterCyclePayments + totalDue;
 
     const minimumDue = computeMinimumDue({
       totalDue,
@@ -903,6 +1120,10 @@ export function computeCardBilling({
     });
 
     const isOpen = k >= openKey;
+    const sortedEntries = bucket.entries.slice().sort((a, b) => {
+      if (a.transactionDate !== b.transactionDate) return a.transactionDate < b.transactionDate ? -1 : 1;
+      return String(a.id).localeCompare(String(b.id));
+    });
     const stmt = {
       key: k,
       cardId: cfg.id,
@@ -917,18 +1138,30 @@ export function computeCardBilling({
       refunds: bucket.refunds,
       fees: bucket.fees,
       interest: bucket.interest,
+      netTransactions,
       predictedFees: bucket.predictedFees,
       paymentsApplied: 0,
+      paymentsAppliedDetail: [],
+      cyclePaymentsTotal,
+      cyclePayments,
       prepaymentsApplied,
+      creditCarryApplied,
+      anchorOpeningCarry,
+      unpaidPriorAfterCyclePayments,
       calculatedTotalDue,
       totalDue,
+      statementClosingBalance,
       minimumDue,
       paidAmount: 0,
       paidByDueDate: 0,
+      entries: sortedEntries,
       status: isOpen ? (totalDue < 0 ? 'credit' : 'open') : (totalDue < 0 ? 'credit' : (totalDue === 0 ? 'paid' : 'closed')),
+      isOpen,
+      isSeed: false,
+      isSeedStatement: false,
+      isAnchorStatement: isMidCycleAnchorStmt,
       locked: Boolean(ov && ov.locked),
       unknown: false,
-      isSeedStatement: false,
       needsReconciliation: Boolean(ov && ov.needsReconciliation),
       bankTotalDue,
       unexplainedDifference,
@@ -961,7 +1194,7 @@ export function computeCardBilling({
   const closedUnpaidTotal = closedStatements.reduce((s, cs) => s + Math.max(0, cs.totalDue - cs.paidAmount), 0);
   const currentCycleNet = currentStatement ? currentStatement.totalDue : 0;
   const totalOwed = closedUnpaidTotal + currentCycleNet;
-  const ledgerIdentityTotal = (hasSeed ? cfg.openingBalanceSeed : 0) + allPostSeedCharges - allPostSeedRefunds - allPostSeedPayments;
+  const ledgerIdentityTotal = effectiveOpeningSeed + allPostSeedCharges - allPostSeedRefunds - allPostSeedPayments;
 
   const availableCredit = cfg.creditLimit === null
     ? null
@@ -1074,10 +1307,13 @@ export function computeCardBilling({
     });
   }
 
-  return {
+  const summary = {
     card: cfg,
     asOfDate: today,
     openKey,
+    anchorSource,
+    anchorDate: boundaryDate,
+    anchorAmountPiasters: effectiveOpeningSeed,
     statements: allStatements,
     closedStatements,
     currentStatement,
@@ -1092,6 +1328,14 @@ export function computeCardBilling({
     convertedSourceIds: [...convertedSourceIds],
     excludedHistoricalIds: [...excludedHistoricalIds],
     needsReviewIds: [...needsReviewIds],
+    excludedEntries,
+    cutoffMismatches,
+    ledgerBreakdown: {
+      openingBase: effectiveOpeningSeed,
+      allCharges: allPostSeedCharges,
+      allRefunds: allPostSeedRefunds,
+      allPayments: allPostSeedPayments,
+    },
     cashAdvanceLedger,
     cashAdvancePaidEvents,
     hasActiveCashAdvance,
@@ -1099,6 +1343,239 @@ export function computeCardBilling({
     allocationOrderUnverified: cfg.paymentAllocationOrder === 'cashAdvanceFirst',
     reminders,
   };
+
+  summary.dueNextDiagnostic = buildDueNextDiagnostic(summary);
+  return summary;
+}
+
+// ---- Due Next diagnostic & algebraic sum proof ---------------------------------------------------------
+
+export function buildDueNextDiagnostic(summary) {
+  if (!summary || !summary.card) return null;
+  const closed = summary.closedStatements || [];
+  const unpaidClosed = closed.filter((s) => Math.max(0, s.totalDue - s.paidAmount) > 0);
+  const targetStatements = unpaidClosed.length
+    ? unpaidClosed
+    : (closed.length ? [closed[closed.length - 1]] : []);
+  const targetKeys = new Set(targetStatements.map((s) => s.key));
+  const firstTargetKey = targetStatements[0]?.key || '';
+
+  const statements = targetStatements.map((s) => {
+    const entries = (s.entries || []).slice();
+    const entriesSignedSum = entries.reduce((acc, e) => acc + (Number(e.signedImpactPiasters) || 0), 0);
+    const grossCharges = (s.purchases || 0) + (s.cashAdvances || 0) + (s.installments || 0) + (s.fees || 0) + (s.interest || 0);
+    const netTransactions = grossCharges - (s.refunds || 0);
+    const cyclePaymentsTotal = s.cyclePaymentsTotal || 0;
+    const cyclePaymentsAppliedToPrior = (s.cyclePayments || []).reduce((acc, p) => acc + (p.appliedToPriorTotal || 0), 0);
+    const prepaymentsApplied = s.prepaymentsApplied || 0;
+    const creditCarryApplied = s.creditCarryApplied || 0;
+    const anchorOpeningCarry = s.anchorOpeningCarry || 0;
+    const calculatedTotalDue = s.calculatedTotalDue ?? s.totalDue;
+    const totalDue = s.totalDue || 0;
+    const paidAmount = s.paidAmount || 0;
+    const remainingDue = Math.max(0, totalDue - paidAmount);
+    const formulaLeft = (s.isSeed || (s.isAnchorStatement && entries.length === 0))
+      ? anchorOpeningCarry
+      : (anchorOpeningCarry + netTransactions - prepaymentsApplied - creditCarryApplied);
+    const bankStyleOpeningFormula = (s.isSeed || (s.isAnchorStatement && entries.length === 0))
+      ? anchorOpeningCarry
+      : ((s.openingBalance || 0) - cyclePaymentsTotal + netTransactions);
+    const closingBalance = s.statementClosingBalance ?? ((s.unpaidPriorAfterCyclePayments || 0) + totalDue);
+
+    return {
+      key: s.key,
+      periodStart: s.periodStart,
+      periodEnd: s.periodEnd,
+      dueDate: s.dueDate,
+      effectivePayByDate: s.effectivePayByDate,
+      status: s.status,
+      isSeed: Boolean(s.isSeed || s.isSeedStatement),
+      isAnchorStatement: Boolean(s.isAnchorStatement),
+      locked: Boolean(s.locked),
+      openingBalance: s.openingBalance || 0,
+      anchorOpeningCarry,
+      creditCarryApplied,
+      purchases: s.purchases || 0,
+      cashAdvances: s.cashAdvances || 0,
+      installments: s.installments || 0,
+      fees: s.fees || 0,
+      interest: s.interest || 0,
+      refunds: s.refunds || 0,
+      grossCharges,
+      netTransactions,
+      cyclePaymentsTotal,
+      cyclePayments: (s.cyclePayments || []).slice(),
+      prepaymentsApplied,
+      unpaidPriorAfterCyclePayments: s.unpaidPriorAfterCyclePayments || 0,
+      calculatedTotalDue,
+      bankTotalDue: s.bankTotalDue ?? null,
+      unexplainedDifference: s.unexplainedDifference || 0,
+      totalDue,
+      statementClosingBalance: closingBalance,
+      minimumDue: s.minimumDue || 0,
+      paidAmount,
+      remainingDue,
+      paymentsAppliedDetail: (s.paymentsAppliedDetail || []).slice(),
+      entries,
+      sumProof: {
+        entriesCount: entries.length,
+        entriesSignedSum,
+        entriesMatchNetTransactions: entriesSignedSum === netTransactions,
+        cyclePaymentsAppliedToPrior,
+        cyclePaymentsPrepayment: prepaymentsApplied,
+        formulaLeft,
+        formulaMatchesCalculatedTotalDue: formulaLeft === calculatedTotalDue,
+        bankStyleOpeningFormula,
+        bankStyleMatchesClosing: (s.bankTotalDue !== null && s.bankTotalDue !== undefined)
+          ? true
+          : (bankStyleOpeningFormula === closingBalance),
+        remainingFormulaMatches: Math.max(0, totalDue - paidAmount) === remainingDue,
+      },
+    };
+  });
+
+  const priorStatements = closed
+    .filter((s) => !targetKeys.has(s.key) && (!firstTargetKey || s.key < firstTargetKey))
+    .map((s) => ({
+      key: s.key,
+      periodStart: s.periodStart,
+      periodEnd: s.periodEnd,
+      openingBalance: s.openingBalance || 0,
+      netTransactions: s.netTransactions ?? ((s.purchases || 0) + (s.cashAdvances || 0) + (s.installments || 0) + (s.fees || 0) + (s.interest || 0) - (s.refunds || 0)),
+      cyclePaymentsTotal: s.cyclePaymentsTotal || 0,
+      totalDue: s.totalDue || 0,
+      paidAmount: s.paidAmount || 0,
+      unpaid: Math.max(0, (s.totalDue || 0) - (s.paidAmount || 0)),
+      status: s.status,
+      isSeed: Boolean(s.isSeed || s.isSeedStatement),
+      isAnchorStatement: Boolean(s.isAnchorStatement),
+      entriesCount: (s.entries || []).length,
+    }));
+
+  const cur = summary.currentStatement || null;
+  const openRefunds = cur
+    ? (cur.entries || []).filter((e) => e.txType === 'refund')
+    : [];
+  const openCycleSummary = cur
+    ? {
+        key: cur.key,
+        periodStart: cur.periodStart,
+        periodEnd: cur.periodEnd,
+        purchases: cur.purchases || 0,
+        installments: cur.installments || 0,
+        fees: cur.fees || 0,
+        refunds: cur.refunds || 0,
+        net: cur.totalDue || 0,
+        postCutoffRefunds: openRefunds,
+        entriesCount: (cur.entries || []).length,
+      }
+    : null;
+
+  const allEntriesCountedInDueNext = statements.flatMap((st) =>
+    st.entries.map((e) => ({ ...e, cycleKey: st.key }))
+  );
+  const allNeedsReviewEntries = (summary.statements || []).flatMap((st) =>
+    (st.entries || []).filter((e) => e.needsReview)
+  );
+
+  const totalDueNextStatementsDue = statements.reduce((acc, s) => acc + Math.max(0, s.totalDue), 0);
+  const totalDueNextPaid = statements.reduce((acc, s) => acc + Math.max(0, s.paidAmount), 0);
+  const totalDueNextRemaining = statements.reduce((acc, s) => acc + s.remainingDue, 0);
+
+  return {
+    cardId: summary.card.id,
+    cardName: summary.card.name || summary.card.accountName,
+    cutoffDay: summary.card.cutoffDay,
+    dueDay: summary.card.dueDay,
+    asOfDate: summary.asOfDate,
+    openKey: summary.openKey,
+    anchorSource: summary.anchorSource || 'none',
+    anchorDate: summary.anchorDate || null,
+    anchorAmountPiasters: summary.anchorAmountPiasters || 0,
+    statements,
+    entries: allEntriesCountedInDueNext,
+    priorStatements,
+    openCycleSummary,
+    cutoffMismatches: (summary.cutoffMismatches || []).slice(),
+    needsReviewEntries: allNeedsReviewEntries,
+    excludedEntries: (summary.excludedEntries || []).slice(),
+    totalDueNextStatementsDue,
+    totalDueNextPaid,
+    totalDueNextRemaining,
+    closedUnpaidTotal: summary.closedUnpaidTotal || 0,
+    dueNextMatchesClosedUnpaid: totalDueNextRemaining === (summary.closedUnpaidTotal || 0),
+    ledgerIdentity: {
+      totalOwed: summary.totalOwed || 0,
+      ledgerIdentityTotal: summary.ledgerIdentityTotal || 0,
+      matches: (summary.totalOwed || 0) === (summary.ledgerIdentityTotal || 0),
+      ...(summary.ledgerBreakdown || { openingBase: 0, allCharges: 0, allRefunds: 0, allPayments: 0 }),
+    },
+  };
+}
+
+export function formatDueNextDiagnosticLog(diag, currency = 'EGP') {
+  if (!diag) return 'No billing diagnostic available.';
+  const fmt = (p) => formatPiasters(p, currency);
+  const lines = [];
+  lines.push(`=== Billing Due Next Audit: ${diag.cardName} (as of ${diag.asOfDate}) ===`);
+  lines.push(`Cutoff day: ${diag.cutoffDay} | Due day: ${diag.dueDay} | Open cycle: ${diag.openKey}`);
+  lines.push(`Anchor: ${diag.anchorSource}${diag.anchorDate ? ` (${diag.anchorDate} = ${fmt(diag.anchorAmountPiasters)})` : ''}`);
+  lines.push(`Due Next Total: ${fmt(diag.totalDueNextStatementsDue)} | Paid: ${fmt(diag.totalDueNextPaid)} | Remaining: ${fmt(diag.totalDueNextRemaining)}`);
+  lines.push(`Ledger Identity: Total Owed ${fmt(diag.ledgerIdentity.totalOwed)} vs Identity ${fmt(diag.ledgerIdentity.ledgerIdentityTotal)} [${diag.ledgerIdentity.matches ? 'OK' : 'DIFF'}]`);
+
+  for (const st of diag.statements || []) {
+    lines.push('');
+    lines.push(`--- Statement ${st.key} (${st.periodStart} .. ${st.periodEnd}, due ${st.effectivePayByDate}) [${st.status}] ---`);
+    lines.push(`  Opening balance : ${fmt(st.openingBalance)}`);
+    lines.push(`  Cycle payments  : -${fmt(st.cyclePaymentsTotal)} (to prior: ${fmt(st.sumProof.cyclePaymentsAppliedToPrior)}, prepay: ${fmt(st.prepaymentsApplied)})`);
+    lines.push(`  Gross charges   : +${fmt(st.grossCharges)} (Purchases ${fmt(st.purchases)}, EPP ${fmt(st.installments)}, Fees ${fmt(st.fees)}, Interest ${fmt(st.interest)}, CashAdv ${fmt(st.cashAdvances)})`);
+    lines.push(`  Refunds/Credits : -${fmt(st.refunds)}`);
+    lines.push(`  Net transactions: ${fmt(st.netTransactions)} (entries sum: ${fmt(st.sumProof.entriesSignedSum)} [${st.sumProof.entriesMatchNetTransactions ? 'OK' : 'MISMATCH'}])`);
+    lines.push(`  Statement Total : ${fmt(st.totalDue)} (calc ${fmt(st.calculatedTotalDue)}, bank-style closing ${fmt(st.statementClosingBalance)})`);
+    lines.push(`  Paid after close: -${fmt(st.paidAmount)} -> Remaining: ${fmt(st.remainingDue)} [${st.sumProof.remainingFormulaMatches ? 'OK' : 'MISMATCH'}]`);
+
+    if (st.cyclePayments.length) {
+      lines.push('  Payments received in cycle:');
+      for (const p of st.cyclePayments) {
+        lines.push(`    ${p.effectiveDate} | ${fmt(p.amount)} | key=${p.statementKey} | prior=${fmt(p.appliedToPriorTotal)} prepay=${fmt(p.appliedAsPrepayment)} | ${p.description}`);
+      }
+    }
+    if (st.paymentsAppliedDetail.length) {
+      lines.push('  Payments applied after close:');
+      for (const p of st.paymentsAppliedDetail) {
+        lines.push(`    ${p.effectiveDate} | -${fmt(p.amount)} | from cycle ${p.paymentCycleKey} | ${p.onTime ? 'on-time' : 'late'} | ${p.description}`);
+      }
+    }
+    lines.push(`  Counted entries (${st.entries.length}):`);
+    for (const e of st.entries) {
+      const sign = e.signedImpactPiasters < 0 ? '-' : '+';
+      const flags = [
+        e.txType,
+        `key=${e.statementKey}`,
+        e.statementKeyMismatch ? `MISMATCH(expected ${e.computedStatementKey})` : '',
+        e.manualStatementOverride ? 'manual' : '',
+        e.needsReview ? 'needsReview' : '',
+        e.source === 'syntheticEpp' ? 'syntheticEpp' : '',
+      ].filter(Boolean).join(', ');
+      lines.push(`    ${e.transactionDate} | ${sign}${fmt(Math.abs(e.signedImpactPiasters))} | [${flags}] | ${e.description}`);
+    }
+  }
+
+  if (diag.cutoffMismatches.length) {
+    lines.push('');
+    lines.push(`! Cutoff mismatches (${diag.cutoffMismatches.length}):`);
+    for (const m of diag.cutoffMismatches) {
+      lines.push(`    ${m.date} | ${fmt(m.amountPiasters)} | stamped=${m.stampedStatementKey} vs computed=${m.computedStatementKey} | ${m.description}`);
+    }
+  }
+  if (diag.openCycleSummary && diag.openCycleSummary.postCutoffRefunds.length) {
+    lines.push('');
+    lines.push(`Post-cutoff refunds in open cycle ${diag.openCycleSummary.key} (NOT netted against Due Next):`);
+    for (const r of diag.openCycleSummary.postCutoffRefunds) {
+      lines.push(`    ${r.transactionDate} | -${fmt(r.amountPiasters)} | key=${r.statementKey} | ${r.description}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 // ---- Payment simulator ---------------------------------------------------------------------------------

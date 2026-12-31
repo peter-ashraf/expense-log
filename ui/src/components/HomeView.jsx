@@ -63,10 +63,22 @@ export default function HomeView(props) {
           billingCtx={billingCtx}
           accounts={props.accounts}
           account={props.account}
+          month={props.month}
+          monthStart={props.monthStart}
+          monthAvailable={props.monthAvailable}
+          monthIncome={props.monthIncome}
+          monthSpent={props.monthSpent}
+          effectiveBudget={props.effectiveBudget}
+          monthEntries={props.monthEntries}
+          activeFlipMode={props.activeFlipMode}
+          onOpenBreakdown={props.onOpenBreakdown}
+          onNavigateActivity={props.onNavigateActivity}
+          onNavigateBudget={props.onNavigateBudget}
           currency={props.currency}
           privacyBlur={props.privacyBlur}
           onTogglePrivacy={props.onTogglePrivacy}
           onOpenPaySim={props.onOpenPaySim}
+          onOpenAudit={props.onOpenAudit}
           isReadOnly={props.isReadOnly}
         />
       </div>

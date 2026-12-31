@@ -14,6 +14,7 @@ export default function StatementDetailSheet({
   privacyBlur = false,
   isReadOnly = false,
   view,
+  onOpenAudit,
   onClose,
 }) {
   const [bankDue, setBankDue] = useState('');
@@ -182,6 +183,8 @@ export default function StatementDetailSheet({
               <div className="bl-card p-3.5 divide-y" style={{ borderColor: 'var(--bl-border)' }}>
                 <div className="pb-1.5 space-y-0.5">
                   {line('Opening balance', statement.openingBalance || 0)}
+                  {(statement.cyclePaymentsTotal || 0) > 0 && line('Cycle payments received', statement.cyclePaymentsTotal, { color: 'var(--bl-ok)', prefix: '−', note: 'Applied to prior balance first' })}
+                  {(statement.prepaymentsApplied || 0) > 0 && line('Prepayments applied', statement.prepaymentsApplied, { color: 'var(--bl-ok)', prefix: '−', note: 'Excess over prior closed balance' })}
                   {line('Purchases', statement.purchases || 0)}
                   {(statement.cashAdvances || 0) > 0 && line('Cash advances', statement.cashAdvances)}
                   {line('Posted EPP slices', statement.installments || 0)}
@@ -192,7 +195,7 @@ export default function StatementDetailSheet({
                 <div className="py-2 space-y-0.5">
                   {line('Statement Total Due', statement.totalDue || 0)}
                   {line('Minimum Due', statement.minimumDue || 0)}
-                  {line('Payments applied', statement.paidAmount || 0, { color: 'var(--bl-accent)', prefix: '−' })}
+                  {line('Payments applied after close', statement.paidAmount || 0, { color: 'var(--bl-accent)', prefix: '−' })}
                 </div>
                 <div className="pt-2 flex items-center justify-between text-[13px] font-extrabold">
                   <span>{statement.isOpen ? 'Open cycle balance' : 'Unpaid remainder'}</span>
@@ -206,6 +209,20 @@ export default function StatementDetailSheet({
                   </span>
                 </div>
               </div>
+
+              {onOpenAudit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onOpenAudit(card.id);
+                  }}
+                  className="w-full py-2.5 rounded-xl text-[12px] font-bold border"
+                  style={{ borderColor: 'var(--bl-border-strong)', color: 'var(--bl-accent)', backgroundColor: 'var(--bl-surface)' }}
+                >
+                  Inspect counted entries &amp; sum proof ({(statement.entries || []).length})
+                </button>
+              )}
 
               {/* Reconcile / Lock with Bank Statement */}
               {!isReadOnly && (
