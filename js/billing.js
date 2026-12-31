@@ -568,9 +568,6 @@ export function computeCardBilling({
     : (legacyAnchorIsCutoff ? legacyAnchorDate : null);
   const customSeedDate = hasExplicitSeed && seedDate !== seedPeriod.periodEnd;
   const firstPostSeedKey = hasSeed ? addMonthsKey(seedKey, 1) : null;
-  const effectiveOpeningSeed = hasExplicitSeed
-    ? cfg.openingBalanceSeed
-    : (validLegacyAnchor ? legacyAnchorPiasters : 0);
   const anchorSource = hasExplicitSeed
     ? 'stageBSeed'
     : legacyAnchorIsCutoff
@@ -578,11 +575,13 @@ export function computeCardBilling({
       : legacyAnchorIsMidCycle
         ? 'legacyBalanceAnchorMidCycle'
         : 'none';
-  const boundaryDate = hasSeed ? seedDate : (legacyAnchorIsMidCycle ? legacyAnchorDate : null);
+  // Mid-cycle legacy balanceAnchor is a running-balance checkpoint on legacyAnchorDate,
+  // NOT a statement cutoff that discards prior closed cycles. Only explicit Stage B seeds
+  // or cutoff-day anchors exclude pre-boundary transactions.
+  const boundaryDate = hasSeed ? seedDate : null;
 
   let openKey = statementFor(today, cfg, metaMap).key;
   if (hasSeed && openKey <= seedKey) openKey = firstPostSeedKey;
-  if (legacyAnchorIsMidCycle && openKey < legacyAnchorCycle.key) openKey = legacyAnchorCycle.key;
 
   const explicitSliceIds = new Set();
   const convertedSourceIds = new Set();
@@ -619,6 +618,7 @@ export function computeCardBilling({
   let allPostSeedCharges = 0;
   let allPostSeedRefunds = 0;
   let allPostSeedPayments = 0;
+  let loggedNetUpToAnchor = 0;
   const postSeedCashAdvances = [];
   const postSeedPaymentEvents = [];
   const lockedPreSeedKeys = new Set();
@@ -647,7 +647,7 @@ export function computeCardBilling({
       const feeKey = isValidStatementKey(t.statementKey) ? t.statementKey : statementFor(txDate, cfg, metaMap).key;
       const feeObj = { ...t, id, statementKey: feeKey, amountPiasters: Math.abs(rawAmt), status: 'predicted' };
       predictedFees.push(feeObj);
-      if ((!hasSeed || feeKey > seedKey) && (!legacyAnchorIsMidCycle || feeKey >= legacyAnchorCycle.key)) {
+      if (!hasSeed || feeKey > seedKey) {
         ensureBucket(feeKey).predictedFees.push(feeObj);
       }
       continue;
@@ -671,7 +671,6 @@ export function computeCardBilling({
       }
       let pKey = statementFor(effDate, cfg, metaMap).key;
       if (hasSeed && pKey <= seedKey) pKey = firstPostSeedKey;
-      if (legacyAnchorIsMidCycle && pKey < legacyAnchorCycle.key) pKey = legacyAnchorCycle.key;
       ensureBucket(pKey).payments.push({
         id,
         amount: amt,
@@ -682,6 +681,9 @@ export function computeCardBilling({
         raw: t,
       });
       allPostSeedPayments += amt;
+      if (legacyAnchorIsMidCycle && effDate <= legacyAnchorDate) {
+        loggedNetUpToAnchor -= amt;
+      }
       postSeedPaymentEvents.push({ id, amount: amt, effectiveDate: effDate });
       continue;
     }
@@ -744,22 +746,6 @@ export function computeCardBilling({
       } else if (stmtKey === seedKey && txDate > seedDate) {
         stmtKey = firstPostSeedKey;
       }
-    } else if (legacyAnchorIsMidCycle) {
-      if (manualOverride && stmtKey > legacyAnchorCycle.key) {
-        // Explicit user override into a post-anchor cycle is honored.
-      } else if (txDate <= legacyAnchorDate || stmtKey < legacyAnchorCycle.key) {
-        if (id) excludedHistoricalIds.add(id);
-        excludedEntries.push({
-          id,
-          date: txDate,
-          description: desc,
-          txType: effType,
-          amountPiasters: amt,
-          statementKey: stmtKey,
-          reason: 'historical_pre_anchor',
-        });
-        continue;
-      }
     }
 
     const statementKeyMismatch = stmtKey !== computedStmtKey && !(hasSeed && stmtKey === firstPostSeedKey && txDate > seedDate && computedStmtKey === seedKey);
@@ -801,6 +787,9 @@ export function computeCardBilling({
       bucket.purchases += amt;
       allPostSeedCharges += amt;
     }
+    if (legacyAnchorIsMidCycle && txDate <= legacyAnchorDate) {
+      loggedNetUpToAnchor += signedImpact;
+    }
 
     bucket.entries.push({
       id,
@@ -832,21 +821,16 @@ export function computeCardBilling({
     const closed = isValidIsoDate(p.closed);
     const paidOffCount = closed ? Math.max(0, Math.min(schedule.length, Math.round(Number(p.paidOff) || 0))) : null;
     const planLabel = String(p.label || 'Installment plan').trim();
-    const sliceAfterBoundary = (sk) => {
-      if (hasSeed) return sk > seedKey;
-      if (legacyAnchorIsMidCycle) {
-        if (sk > legacyAnchorCycle.key) return true;
-        if (sk < legacyAnchorCycle.key) return false;
-        const syntheticDate = clampDayDate(sk, Number(p.payDay) >= 1 && Number(p.payDay) <= 31 ? Number(p.payDay) : cfg.cutoffDay);
-        return syntheticDate > legacyAnchorDate;
-      }
-      return true;
-    };
+    const sliceAfterBoundary = (sk) => (hasSeed ? sk > seedKey : true);
     const pushSyntheticSlice = (sliceKey, sliceId, k, s) => {
       const bucket = ensureBucket(sliceKey);
-      const syntheticDate = clampDayDate(sliceKey, cfg.cutoffDay);
+      const syntheticDay = Number(p.payDay) >= 1 && Number(p.payDay) <= 31 ? Number(p.payDay) : cfg.cutoffDay;
+      const syntheticDate = clampDayDate(sliceKey, syntheticDay);
       bucket.installments += s.amount;
       allPostSeedCharges += s.amount;
+      if (legacyAnchorIsMidCycle && syntheticDate <= legacyAnchorDate) {
+        loggedNetUpToAnchor += s.amount;
+      }
       explicitSliceIds.add(sliceId);
       bucket.entries.push({
         id: sliceId,
@@ -891,14 +875,28 @@ export function computeCardBilling({
   }
 
   // Determine chronological range of cycles.
-  let minKey = hasSeed ? seedKey : (legacyAnchorIsMidCycle ? legacyAnchorCycle.key : openKey);
+  let minKey = hasSeed ? seedKey : openKey;
   let maxKey = openKey;
   for (const k of buckets.keys()) {
     if (hasSeed && k <= seedKey) continue;
-    if (legacyAnchorIsMidCycle && k < legacyAnchorCycle.key) continue;
     if (k < minKey) minKey = k;
     if (k > maxKey) maxKey = k;
   }
+
+  // For a mid-cycle legacy balanceAnchor (A on anchorDate D), solve the exact pre-history
+  // opening carry O0 = A - loggedNetUpToAnchor(<= D) and apply O0 to the earliest cycle
+  // (minKey) so all closed statements prior to D remain intact while Total Owed(today)
+  // equals A + net activity strictly after D and matches ledgerIdentityTotal exactly.
+  const backSolvedOpeningCarry = legacyAnchorIsMidCycle
+    ? (legacyAnchorPiasters - loggedNetUpToAnchor)
+    : 0;
+  const effectiveOpeningSeed = hasExplicitSeed
+    ? cfg.openingBalanceSeed
+    : legacyAnchorIsCutoff
+      ? legacyAnchorPiasters
+      : legacyAnchorIsMidCycle
+        ? backSolvedOpeningCarry
+        : 0;
 
   const keys = [];
   let cursor = minKey;
@@ -1034,19 +1032,17 @@ export function computeCardBilling({
     }
 
     const basePeriod = statementPeriod(k, cfg);
-    const isMidCycleAnchorStmt = Boolean(legacyAnchorIsMidCycle && k === legacyAnchorCycle.key);
+    const isBackSolvedOpeningStmt = Boolean(legacyAnchorIsMidCycle && k === minKey);
     const periodStart = (customSeedDate && k === firstPostSeedKey)
       ? shiftIsoDate(seedDate, 1)
-      : isMidCycleAnchorStmt
-        ? shiftIsoDate(legacyAnchorDate, 1)
-        : basePeriod.periodStart;
+      : basePeriod.periodStart;
     const effectivePayByDate = (ov && isValidIsoDate(ov.effectivePayByDate))
       ? ov.effectivePayByDate
       : basePeriod.dueDate;
     const bucket = buckets.get(k) || emptyCycleBucket(k);
 
     const unpaidBeforePayments = closedStatements.reduce((s, cs) => s + Math.max(0, cs.totalDue - cs.paidAmount), 0);
-    const anchorOpeningCarry = isMidCycleAnchorStmt ? legacyAnchorPiasters : 0;
+    const anchorOpeningCarry = isBackSolvedOpeningStmt ? backSolvedOpeningCarry : 0;
     const creditCarryApplied = creditCarry;
     const openingBalance = unpaidBeforePayments - creditCarryApplied + anchorOpeningCarry;
 
@@ -1159,7 +1155,7 @@ export function computeCardBilling({
       isOpen,
       isSeed: false,
       isSeedStatement: false,
-      isAnchorStatement: isMidCycleAnchorStmt,
+      isAnchorStatement: isBackSolvedOpeningStmt,
       locked: Boolean(ov && ov.locked),
       unknown: false,
       needsReconciliation: Boolean(ov && ov.needsReconciliation),
@@ -1312,8 +1308,11 @@ export function computeCardBilling({
     asOfDate: today,
     openKey,
     anchorSource,
-    anchorDate: boundaryDate,
-    anchorAmountPiasters: effectiveOpeningSeed,
+    anchorDate: hasSeed ? seedDate : (legacyAnchorIsMidCycle ? legacyAnchorDate : null),
+    anchorAmountPiasters: hasExplicitSeed ? cfg.openingBalanceSeed : (validLegacyAnchor ? legacyAnchorPiasters : 0),
+    anchorLoggedNetUpToDatePiasters: legacyAnchorIsMidCycle ? loggedNetUpToAnchor : null,
+    anchorOpeningCarryPiasters: effectiveOpeningSeed,
+    anchorOpeningCycleKey: hasSeed ? seedKey : (legacyAnchorIsMidCycle ? minKey : null),
     statements: allStatements,
     closedStatements,
     currentStatement,
@@ -1374,10 +1373,11 @@ export function buildDueNextDiagnostic(summary) {
     const totalDue = s.totalDue || 0;
     const paidAmount = s.paidAmount || 0;
     const remainingDue = Math.max(0, totalDue - paidAmount);
-    const formulaLeft = (s.isSeed || (s.isAnchorStatement && entries.length === 0))
+    const isStaticSeedStmt = Boolean(s.isSeed || (s.isAnchorStatement && entries.length === 0 && cyclePaymentsTotal === 0 && creditCarryApplied === 0));
+    const formulaLeft = isStaticSeedStmt
       ? anchorOpeningCarry
       : (anchorOpeningCarry + netTransactions - prepaymentsApplied - creditCarryApplied);
-    const bankStyleOpeningFormula = (s.isSeed || (s.isAnchorStatement && entries.length === 0))
+    const bankStyleOpeningFormula = isStaticSeedStmt
       ? anchorOpeningCarry
       : ((s.openingBalance || 0) - cyclePaymentsTotal + netTransactions);
     const closingBalance = s.statementClosingBalance ?? ((s.unpaidPriorAfterCyclePayments || 0) + totalDue);
@@ -1492,6 +1492,9 @@ export function buildDueNextDiagnostic(summary) {
     anchorSource: summary.anchorSource || 'none',
     anchorDate: summary.anchorDate || null,
     anchorAmountPiasters: summary.anchorAmountPiasters || 0,
+    anchorLoggedNetUpToDatePiasters: summary.anchorLoggedNetUpToDatePiasters ?? null,
+    anchorOpeningCarryPiasters: summary.anchorOpeningCarryPiasters ?? (summary.anchorAmountPiasters || 0),
+    anchorOpeningCycleKey: summary.anchorOpeningCycleKey || null,
     statements,
     entries: allEntriesCountedInDueNext,
     priorStatements,
@@ -1520,6 +1523,9 @@ export function formatDueNextDiagnosticLog(diag, currency = 'EGP') {
   lines.push(`=== Billing Due Next Audit: ${diag.cardName} (as of ${diag.asOfDate}) ===`);
   lines.push(`Cutoff day: ${diag.cutoffDay} | Due day: ${diag.dueDay} | Open cycle: ${diag.openKey}`);
   lines.push(`Anchor: ${diag.anchorSource}${diag.anchorDate ? ` (${diag.anchorDate} = ${fmt(diag.anchorAmountPiasters)})` : ''}`);
+  if (diag.anchorSource === 'legacyBalanceAnchorMidCycle' && diag.anchorLoggedNetUpToDatePiasters !== null && diag.anchorLoggedNetUpToDatePiasters !== undefined) {
+    lines.push(`  Back-solved opening carry (into ${diag.anchorOpeningCycleKey}): ${fmt(diag.anchorAmountPiasters)} anchor - ${fmt(diag.anchorLoggedNetUpToDatePiasters)} logged <= ${diag.anchorDate} = ${fmt(diag.anchorOpeningCarryPiasters)}`);
+  }
   lines.push(`Due Next Total: ${fmt(diag.totalDueNextStatementsDue)} | Paid: ${fmt(diag.totalDueNextPaid)} | Remaining: ${fmt(diag.totalDueNextRemaining)}`);
   lines.push(`Ledger Identity: Total Owed ${fmt(diag.ledgerIdentity.totalOwed)} vs Identity ${fmt(diag.ledgerIdentity.ledgerIdentityTotal)} [${diag.ledgerIdentity.matches ? 'OK' : 'DIFF'}]`);
 
