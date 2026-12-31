@@ -5,7 +5,7 @@ import * as vault from '../../../js/vault.js';
 import { promptUnlock } from '../../../js/vaultui.js';
 import * as lk from '../../../js/lockui.js';
 import { hardReload } from '../../../js/refresh.js';
-import { parseMessages, suggestNote, suggestVehicles, FUEL_BIG_FILL, parseInstallmentSms, accountForLast4 } from '../../../js/quick.js';
+import { parseMessages, shouldRouteSmsToReview, suggestNote, suggestVehicles, FUEL_BIG_FILL, parseInstallmentSms, accountForLast4 } from '../../../js/quick.js';
 import { computeInsights, computeAllTime, computeStreak, weeklySeries, topMerchants } from '../../../js/insights.js';
 import { buildWorkbook, parseWorkbook } from '../../../js/xlsx.js';
 import { readCsvEntries, decodeText } from '../../../js/csv.js';
@@ -95,6 +95,30 @@ export function hexMixColor(concept, resolvedTheme, p = 0) {
       .map((i) => Math.round(parseInt(base.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0'))
       .join('')
   );
+}
+
+// Restores <meta name="theme-color"> plus html/body background and forces iOS Safari
+// to re-sample the status bar after a modal/sheet backdrop closes.
+export function syncStatusBarTheme(concept, resolvedTheme, dimmed = false, forceRefresh = false) {
+  if (typeof document === 'undefined') return '';
+  const hex = hexMixColor(concept, resolvedTheme, dimmed ? 1 : 0);
+  const html = document.documentElement;
+  html.classList.toggle('has-modal-open', Boolean(dimmed));
+  html.style.backgroundColor = hex;
+  if (document.body) document.body.style.backgroundColor = hex;
+  const existing = document.querySelector('meta[name="theme-color"]');
+  if (forceRefresh && !dimmed && document.head) {
+    // Re-inserting <meta name="theme-color"> forces WebKit/iOS Safari to discard any
+    // dark grey status-bar tint sampled from a closed fixed modal backdrop.
+    if (existing) existing.remove();
+    const fresh = document.createElement('meta');
+    fresh.setAttribute('name', 'theme-color');
+    fresh.setAttribute('content', hex);
+    document.head.appendChild(fresh);
+  } else if (existing) {
+    existing.setAttribute('content', hex);
+  }
+  return hex;
 }
 
 // iOS home-indicator double-inset compensation (ported identically from js/app.js)
@@ -447,7 +471,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         if (info) { instMsgs.push({ m, info, msgToday }); continue; }   // converts a logged entry; handled after this batch is logged
         const rows = parseMessages(m.text, msgCtx).filter((r) => r.source === 'sms');
         if (m.location) rows.forEach((r) => { r.location = m.location; });
-        if (rows.length && rows.some((r) => !r.dup && (!r.ready || r.suggested))) {
+        if (shouldRouteSmsToReview(rows)) {
           review.push(m);
           continue;
         }

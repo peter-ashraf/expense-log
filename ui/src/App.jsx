@@ -22,6 +22,7 @@ import {
   store,
   subStateOf,
   syncNow,
+  syncStatusBarTheme,
   toStoreRating,
   useExpenseStore,
   util,
@@ -43,6 +44,7 @@ import { useBilling } from './hooks/useBilling';
 import PreviewBanner from './components/billing/PreviewBanner';
 import PaymentSimulatorSheet from './components/billing/PaymentSimulatorSheet';
 import DueNextDiagnosticSheet from './components/billing/DueNextDiagnosticSheet';
+import NeedsReviewSheet from './components/billing/NeedsReviewSheet';
 import LockedStatementModal from './components/billing/LockedStatementModal';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
@@ -131,6 +133,7 @@ export default function App() {
   const [entryPresetType, setEntryPresetType] = useState('');
   const [paySimState, setPaySimState] = useState({ open: false, cardId: null });
   const [auditState, setAuditState] = useState({ open: false, cardId: null });
+  const [reviewState, setReviewState] = useState({ open: false, tab: 'review' });
   const [editingTx, setEditingTx] = useState(null);
   const [instTarget, setInstTarget] = useState(null);   // { tx } to convert, or { plan } to manage
   const [initialQuickText, setInitialQuickText] = useState('');
@@ -309,25 +312,76 @@ export default function App() {
       } catch { /* ignore */ }
     }
 
-    const syncStatusBar = () => {
-      const dimmed = sheetOpen || breakdownState.open ? 1 : 0;
-      const hex = hexMixColor(concept, resolvedTheme, dimmed);
-      const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', hex);
-      document.documentElement.style.backgroundColor = hex;
-      document.body.style.backgroundColor = hex;
+    let wasDimmed = false;
+    let closeTimer = 0;
+    const syncStatusBar = (forceOnClose = false) => {
+      const domOverlayOpen = typeof document !== 'undefined' && Boolean(document.querySelector('.tt-modal-overlay'));
+      const stateOverlayOpen = Boolean(
+        sheetOpen ||
+        breakdownState.open ||
+        instTarget ||
+        paySimState.open ||
+        auditState.open ||
+        reviewState.open
+      );
+      const dimmed = stateOverlayOpen || domOverlayOpen;
+      const justClosed = !dimmed && wasDimmed;
+      const shouldForceRefresh = !dimmed && (justClosed || forceOnClose);
+      wasDimmed = dimmed;
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = 0; }
+      syncStatusBarTheme(concept, resolvedTheme, dimmed, shouldForceRefresh);
+      if (justClosed) {
+        closeTimer = window.setTimeout(() => {
+          closeTimer = 0;
+          if (!document.querySelector('.tt-modal-overlay')) {
+            syncStatusBarTheme(concept, resolvedTheme, false, true);
+          }
+        }, 60);
+      }
     };
-    syncStatusBar();
+    syncStatusBar(true);
+
+    let rafId = 0;
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        syncStatusBar(false);
+      });
+    };
+
+    let mo = null;
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      mo = new MutationObserver(scheduleSync);
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
     const onVis = () => {
-      if (document.visibilityState === 'visible') syncStatusBar();
+      if (document.visibilityState === 'visible') syncStatusBar(true);
     };
+    const onPageShow = () => syncStatusBar(true);
     document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('pageshow', syncStatusBar);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (closeTimer) clearTimeout(closeTimer);
+      if (mo) mo.disconnect();
       document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('pageshow', syncStatusBar);
+      window.removeEventListener('pageshow', onPageShow);
     };
-  }, [concept, themeMode, resolvedTheme, activeAccKind, glassBars, sheetOpen, breakdownState.open, isHydrated]);
+  }, [
+    concept,
+    themeMode,
+    resolvedTheme,
+    activeAccKind,
+    glassBars,
+    sheetOpen,
+    breakdownState.open,
+    instTarget,
+    paySimState.open,
+    auditState.open,
+    reviewState.open,
+    isHydrated,
+  ]);
 
   // All normalized UI entries & active-month scoped data
   const allEntriesUi = useMemo(() => {
@@ -659,7 +713,7 @@ export default function App() {
 
   const monthObj = monthsList.find((m) => m.key === activeMonthKey) || { label: activeMonthKey };
 
-  const anySheetOpen = sheetOpen || Boolean(instTarget) || paySimState.open || auditState.open || Boolean(billingCtx.lockPrompt);
+  const anySheetOpen = sheetOpen || Boolean(instTarget) || paySimState.open || auditState.open || reviewState.open || Boolean(billingCtx.lockPrompt);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -888,6 +942,7 @@ export default function App() {
                     setEntryPresetType('fee');
                     setSheetOpen(true);
                   }}
+                  onOpenReview={(tab) => setReviewState({ open: true, tab: tab || 'review' })}
                 />
               )}
 
@@ -973,6 +1028,7 @@ export default function App() {
                   setInstThreshold={(n) => store.saveSettings({ instThreshold: n })}
                   onOpenPlan={openPlan}
                   billingCtx={billingCtx}
+                  onOpenReview={(tab) => setReviewState({ open: true, tab: tab || 'review' })}
                 />
               )}
                   </motion.div>
@@ -1079,7 +1135,28 @@ export default function App() {
             currency={currency}
             privacyBlur={privacyBlur}
             isReadOnly={isReadOnly}
+            onOpenReview={(tab) => setReviewState({ open: true, tab: tab || 'review' })}
             onClose={() => setAuditState({ open: false, cardId: null })}
+          />
+        )}
+
+        {/* Needs Review Resolution & Missing/Duplicate Charge Check Sheet */}
+        {billingCtx.billingActive && (
+          <NeedsReviewSheet
+            open={reviewState.open}
+            initialTab={reviewState.tab}
+            billingCtx={billingCtx}
+            currency={currency}
+            privacyBlur={privacyBlur}
+            isReadOnly={isReadOnly}
+            onOpenAddEntry={() => {
+              setInitialQuickText('');
+              setInitialQuickMsgs([]);
+              setEntryPresetType('');
+              setEditingTx(null);
+              setSheetOpen(true);
+            }}
+            onClose={() => setReviewState({ open: false, tab: 'review' })}
           />
         )}
 

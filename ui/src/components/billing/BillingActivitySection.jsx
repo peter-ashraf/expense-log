@@ -14,12 +14,13 @@ export default function BillingActivitySection({
   onDeleteTx,
   onInstallmentsTx,
   onOpenFeeEntry,
+  onOpenReview,
   renderChronological,
 }) {
   const [mode, setMode] = useState('statement'); // 'statement' | 'chrono' | 'fees'
   const [adjustingFeeId, setAdjustingFeeId] = useState(null);
   const [adjustAmt, setAdjustAmt] = useState('');
-  const { statementGroups, feesLedger, fmtMoney, fmtShortDate, runWithLockGuard } = billingCtx;
+  const { statementGroups, feesLedger, needsReviewCount = 0, fmtMoney, fmtShortDate, runWithLockGuard } = billingCtx;
 
   const handleConfirmReview = (tx, txType) => {
     const res = runWithLockGuard(() => {
@@ -58,6 +59,38 @@ export default function BillingActivitySection({
 
   return (
     <div className="space-y-3" data-testid="billing-activity-section">
+      {/* Compact Needs Review Banner */}
+      {needsReviewCount > 0 && !isReadOnly && onOpenReview && (
+        <button
+          type="button"
+          data-testid="activity-needs-review-banner"
+          onClick={() => onOpenReview('review')}
+          className="w-full rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+          style={{
+            backgroundColor: 'var(--bl-warn-soft)',
+            borderColor: 'color-mix(in srgb, var(--bl-warn) 42%, var(--bl-border))',
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle size={15} className="shrink-0" style={{ color: 'var(--bl-warn)' }} />
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-extrabold truncate" style={{ color: 'var(--bl-text)' }}>
+                {needsReviewCount} {needsReviewCount === 1 ? 'entry needs' : 'entries need'} review
+              </div>
+              <div className="text-[10.5px] truncate" style={{ color: 'var(--bl-text-2)' }}>
+                Reclassify payments, move statements &amp; preview Due Next
+              </div>
+            </div>
+          </div>
+          <span
+            className="px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0"
+            style={{ backgroundColor: 'var(--bl-warn)', color: '#111827' }}
+          >
+            Review
+          </span>
+        </button>
+      )}
+
       {/* Shared segmented view toggle */}
       <div className="bl-seg grid-cols-3" role="tablist" aria-label="Activity view mode">
         {[

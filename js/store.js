@@ -1730,40 +1730,345 @@ export function reopenStatement(cardId, key) {
   return saveStatementMeta(cardId, key, { locked: false, needsReconciliation: true });
 }
 
+function resolveReviewPatch(e, oldMeta, card, resolution = {}) {
+  const res = resolution || {};
+  const oldTxType = (oldMeta && oldMeta.txType) || (e.type === 'Income' ? 'refund' : 'purchase');
+  const txType = res.txType || oldTxType;
+  const oldTxDate = (oldMeta && billing.isValidIsoDate(oldMeta.transactionDate))
+    ? oldMeta.transactionDate
+    : e.date;
+  const explicitTxDate = billing.isValidIsoDate(res.transactionDate) ? res.transactionDate : '';
+  const nextTxDate = explicitTxDate || oldTxDate;
+  const explicitEffDate = billing.isValidIsoDate(res.effectiveDate) ? res.effectiveDate : '';
+  const nextEffDate = txType === 'payment'
+    ? (explicitEffDate || explicitTxDate || (oldMeta && billing.isValidIsoDate(oldMeta.effectiveDate) ? oldMeta.effectiveDate : nextTxDate))
+    : (explicitEffDate || '');
+  const dateForStatement = txType === 'payment' ? nextEffDate : nextTxDate;
+  const computedKey = billing.statementFor(dateForStatement, card, S.billing.statements).key;
+  const oldKey = (oldMeta && billing.isValidStatementKey(oldMeta.statementKey))
+    ? oldMeta.statementKey
+    : billing.statementFor(oldTxDate, card, S.billing.statements).key;
+  const explicitKey = (res.statementKey && billing.isValidStatementKey(res.statementKey))
+    ? res.statementKey
+    : '';
+
+  let stmtKey;
+  let keepManual;
+  if (res.moveToPreviousStatement) {
+    stmtKey = billing.addMonthsKey(oldKey || computedKey, -1);
+    keepManual = true;
+  } else if (explicitKey) {
+    stmtKey = explicitKey;
+    keepManual = res.manualStatementOverride === false
+      ? false
+      : Boolean(res.manualStatementOverride === true || explicitKey !== computedKey);
+  } else if (txType === 'payment') {
+    // Reclassifying as payment always aligns statementKey with effectiveDate unless explicitly overridden.
+    stmtKey = computedKey;
+    keepManual = false;
+  } else if (explicitTxDate) {
+    // Editing transaction date recomputes statementKey from the edited date.
+    stmtKey = computedKey;
+    keepManual = false;
+  } else {
+    stmtKey = oldKey || computedKey;
+    keepManual = Boolean(oldMeta && oldMeta.manualStatementOverride === true);
+  }
+
+  return {
+    oldKey,
+    oldTxType,
+    oldTxDate,
+    txType,
+    nextTxDate,
+    nextEffDate,
+    stmtKey,
+    computedKey,
+    manualStatementOverride: keepManual,
+    updateEntryDate: Boolean(explicitTxDate && explicitTxDate !== e.date && res.updateEntryDate !== false),
+  };
+}
+
 export function confirmReviewItem(entryId, resolution = {}) {
   guard();
   const v = view();
   const e = findEntry(v, entryId);
   if (!e) throw new Error(`Entry ${entryId} not found.`);
   const oldMeta = S.billing.ledgerMeta[entryId] || null;
-  const { card, statementKey: oldKey } = resolveExistingEntryBilling(e, oldMeta);
+  const { card } = resolveExistingEntryBilling(e, oldMeta);
   if (!card) throw new Error('Entry does not belong to a billing card.');
-  const computedKey = billing.statementFor(e.date, card, S.billing.statements).key;
-  const explicitKey = (resolution.statementKey && billing.isValidStatementKey(resolution.statementKey))
-    ? resolution.statementKey
-    : '';
-  const stmtKey = explicitKey || oldKey || computedKey;
-  assertStatementUnlocked(card.id, stmtKey);
-  if (oldKey && oldKey !== stmtKey) {
-    assertStatementUnlocked(card.id, oldKey);
+  const patch = resolveReviewPatch(e, oldMeta, card, resolution);
+  assertStatementUnlocked(card.id, patch.stmtKey);
+  if (patch.oldKey && patch.oldKey !== patch.stmtKey) {
+    assertStatementUnlocked(card.id, patch.oldKey);
   }
-  const txType = resolution.txType || (oldMeta ? oldMeta.txType : 'refund');
-  const keepManual = Boolean(
-    resolution.manualStatementOverride === true ||
-    (explicitKey && explicitKey !== computedKey) ||
-    (oldMeta && oldMeta.manualStatementOverride === true)
-  );
-  return attachBillingMetaForEntry(entryId, e, {
+  const metaOpts = {
     ...(oldMeta || {}),
-    ...resolution,
     cardId: card.id,
-    txType,
-    statementKey: stmtKey,
-    manualStatementOverride: keepManual,
+    txType: patch.txType,
+    statementKey: patch.stmtKey,
+    transactionDate: patch.nextTxDate,
+    effectiveDate: patch.nextEffDate,
+    manualStatementOverride: patch.manualStatementOverride,
     needsReview: false,
-    effectiveDate: resolution.effectiveDate || (txType === 'payment' ? e.date : ''),
     skipLockCheck: true,
-  });
+  };
+  if (patch.updateEntryDate) {
+    updateEntry(entryId, { ...e, date: patch.nextTxDate }, {
+      txType: patch.txType,
+      statementKey: patch.stmtKey,
+      transactionDate: patch.nextTxDate,
+      effectiveDate: patch.nextEffDate,
+      manualStatementOverride: patch.manualStatementOverride,
+      needsReview: false,
+    });
+    return S.billing.ledgerMeta[entryId];
+  }
+  return attachBillingMetaForEntry(entryId, e, metaOpts);
+}
+
+export function previewReviewResolutions(resolutionsById = {}, asOfDate = null) {
+  const b = activeBilling();
+  const v = view();
+  const today = billing.isValidIsoDate(asOfDate) ? asOfDate : billing.cairoTodayStr();
+  const pairs = Object.entries(resolutionsById || {}).filter(([, r]) => r && typeof r === 'object');
+  const byCard = new Map();
+  const items = [];
+  const lockedItems = [];
+
+  for (const [entryId, resolution] of pairs) {
+    const e = findEntry(v, entryId);
+    if (!e) continue;
+    const oldMeta = b.ledgerMeta[entryId] || null;
+    const { card } = resolveExistingEntryBilling(e, oldMeta);
+    if (!card) continue;
+    const patch = resolveReviewPatch(e, oldMeta, card, resolution);
+    const checkLockedKey = (k) => {
+      if (!k) return null;
+      if (card.seedStatementKey && k <= card.seedStatementKey) return { key: k, isSeed: true };
+      const st = b.statements[`${card.id}:${k}`];
+      if (st && st.locked) return { key: k, isSeed: false };
+      return null;
+    };
+    const lockHit = checkLockedKey(patch.stmtKey) || (patch.oldKey !== patch.stmtKey ? checkLockedKey(patch.oldKey) : null);
+    if (lockHit) {
+      lockedItems.push({ entryId, cardId: card.id, cardName: card.name || card.accountName, statementKey: lockHit.key, isSeed: lockHit.isSeed });
+    }
+    const itemInfo = {
+      entryId,
+      cardId: card.id,
+      cardName: card.name || card.accountName,
+      description: e.description || e.seller || '',
+      amountPiasters: billing.toPiasters(e.amount),
+      oldTxType: patch.oldTxType,
+      nextTxType: patch.txType,
+      oldStatementKey: patch.oldKey,
+      nextStatementKey: patch.stmtKey,
+      oldDate: patch.oldTxDate,
+      nextDate: patch.nextTxDate,
+      effectiveDate: patch.nextEffDate,
+      manualStatementOverride: patch.manualStatementOverride,
+      lockedKey: lockHit ? lockHit.key : null,
+      isSeedLocked: Boolean(lockHit && lockHit.isSeed),
+    };
+    items.push(itemInfo);
+    if (!byCard.has(card.id)) byCard.set(card.id, { card, patches: new Map() });
+    byCard.get(card.id).patches.set(entryId, patch);
+  }
+
+  const cardsOut = [];
+  let beforeDueNext = 0;
+  let afterDueNext = 0;
+  let beforeStmtTotal = 0;
+  let afterStmtTotal = 0;
+  let beforeOpen = 0;
+  let afterOpen = 0;
+  let beforeTotalOwed = 0;
+  let afterTotalOwed = 0;
+
+  for (const { card, patches } of byCard.values()) {
+    const beforeInputs = buildBillingInputs(card, today, b);
+    const beforeSum = billing.computeCardBilling({
+      card,
+      transactions: beforeInputs.transactions,
+      installmentPlans: beforeInputs.installmentPlans,
+      statementMeta: beforeInputs.statementMeta,
+      asOfDate: today,
+      legacyAnchor: beforeInputs.legacyAnchor,
+    });
+    const afterTxs = beforeInputs.transactions.map((t) => {
+      const p = patches.get(t.id);
+      if (!p) return t;
+      return {
+        ...t,
+        date: p.updateEntryDate ? p.nextTxDate : t.date,
+        transactionDate: p.nextTxDate,
+        effectiveDate: p.nextEffDate || p.nextTxDate,
+        txType: p.txType,
+        statementKey: p.stmtKey,
+        manualStatementOverride: p.manualStatementOverride,
+        needsReview: false,
+      };
+    });
+    const afterSum = billing.computeCardBilling({
+      card,
+      transactions: afterTxs,
+      installmentPlans: beforeInputs.installmentPlans,
+      statementMeta: beforeInputs.statementMeta,
+      asOfDate: today,
+      legacyAnchor: beforeInputs.legacyAnchor,
+    });
+
+    const bStmtTot = beforeSum.dueNextDiagnostic ? beforeSum.dueNextDiagnostic.totalDueNextStatementsDue : 0;
+    const aStmtTot = afterSum.dueNextDiagnostic ? afterSum.dueNextDiagnostic.totalDueNextStatementsDue : 0;
+    const bPaid = beforeSum.dueNextDiagnostic ? beforeSum.dueNextDiagnostic.totalDueNextPaid : 0;
+    const aPaid = afterSum.dueNextDiagnostic ? afterSum.dueNextDiagnostic.totalDueNextPaid : 0;
+
+    beforeDueNext += beforeSum.closedUnpaidTotal;
+    afterDueNext += afterSum.closedUnpaidTotal;
+    beforeStmtTotal += bStmtTot;
+    afterStmtTotal += aStmtTot;
+    beforeOpen += beforeSum.currentCycleNet;
+    afterOpen += afterSum.currentCycleNet;
+    beforeTotalOwed += beforeSum.totalOwed;
+    afterTotalOwed += afterSum.totalOwed;
+
+    cardsOut.push({
+      cardId: card.id,
+      cardName: card.name || card.accountName,
+      before: {
+        dueNext: beforeSum.closedUnpaidTotal,
+        statementTotalDue: bStmtTot,
+        paidAmount: bPaid,
+        currentCycleNet: beforeSum.currentCycleNet,
+        totalOwed: beforeSum.totalOwed,
+        availableCredit: beforeSum.availableCredit,
+      },
+      after: {
+        dueNext: afterSum.closedUnpaidTotal,
+        statementTotalDue: aStmtTot,
+        paidAmount: aPaid,
+        currentCycleNet: afterSum.currentCycleNet,
+        totalOwed: afterSum.totalOwed,
+        availableCredit: afterSum.availableCredit,
+      },
+      delta: {
+        dueNext: afterSum.closedUnpaidTotal - beforeSum.closedUnpaidTotal,
+        statementTotalDue: aStmtTot - bStmtTot,
+        paidAmount: aPaid - bPaid,
+        currentCycleNet: afterSum.currentCycleNet - beforeSum.currentCycleNet,
+        totalOwed: afterSum.totalOwed - beforeSum.totalOwed,
+      },
+    });
+  }
+
+  return {
+    asOfDate: today,
+    count: items.length,
+    items,
+    lockedItems,
+    cards: cardsOut,
+    combined: {
+      before: {
+        dueNext: beforeDueNext,
+        statementTotalDue: beforeStmtTotal,
+        currentCycleNet: beforeOpen,
+        totalOwed: beforeTotalOwed,
+      },
+      after: {
+        dueNext: afterDueNext,
+        statementTotalDue: afterStmtTotal,
+        currentCycleNet: afterOpen,
+        totalOwed: afterTotalOwed,
+      },
+      delta: {
+        dueNext: afterDueNext - beforeDueNext,
+        statementTotalDue: afterStmtTotal - beforeStmtTotal,
+        currentCycleNet: afterOpen - beforeOpen,
+        totalOwed: afterTotalOwed - beforeTotalOwed,
+      },
+    },
+  };
+}
+
+export function previewReviewResolution(entryId, resolution = {}, asOfDate = null) {
+  return previewReviewResolutions({ [entryId]: resolution }, asOfDate);
+}
+
+export function applyReviewResolutions(resolutionsById = {}) {
+  guard();
+  const v = view();
+  const pairs = Object.entries(resolutionsById || {}).filter(([, r]) => r && typeof r === 'object');
+  if (!pairs.length) return { appliedCount: 0, results: [] };
+
+  // Atomic lock pre-check across all staged items before mutating anything.
+  for (const [entryId, resolution] of pairs) {
+    const e = findEntry(v, entryId);
+    if (!e) throw new Error(`Entry ${entryId} not found.`);
+    const oldMeta = S.billing.ledgerMeta[entryId] || null;
+    const { card } = resolveExistingEntryBilling(e, oldMeta);
+    if (!card) throw new Error('Entry does not belong to a billing card.');
+    const patch = resolveReviewPatch(e, oldMeta, card, resolution);
+    assertStatementUnlocked(card.id, patch.stmtKey);
+    if (patch.oldKey && patch.oldKey !== patch.stmtKey) {
+      assertStatementUnlocked(card.id, patch.oldKey);
+    }
+  }
+
+  const results = [];
+  for (const [entryId, resolution] of pairs) {
+    results.push(confirmReviewItem(entryId, resolution));
+  }
+  return { appliedCount: results.length, results };
+}
+
+export function detectSameDayDuplicateCharges(cardId = null) {
+  const b = activeBilling();
+  const v = view();
+  const targetCards = cardId
+    ? b.cards.filter((c) => c.id === cardId)
+    : b.cards;
+  const groups = new Map();
+  for (const mk of v.months) {
+    for (const e of v.by[mk].entries || []) {
+      if (e.type !== 'Expense' || e.converted) continue;
+      const card = findCardForAccount(e.account, b);
+      if (!card) continue;
+      if (cardId && card.id !== cardId) continue;
+      if (!targetCards.some((c) => c.id === card.id)) continue;
+      const meta = b.ledgerMeta[e.id] || null;
+      const txDate = (meta && billing.isValidIsoDate(meta.transactionDate)) ? meta.transactionDate : e.date;
+      const amtP = billing.toPiasters(e.amount);
+      if (amtP <= 0) continue;
+      const stmtKey = (meta && billing.isValidStatementKey(meta.statementKey))
+        ? meta.statementKey
+        : billing.statementFor(txDate, card, b.statements).key;
+      const key = `${card.id}|${txDate}|${amtP}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          cardId: card.id,
+          cardName: card.name || card.accountName,
+          date: txDate,
+          amountPiasters: amtP,
+          entries: [],
+        });
+      }
+      groups.get(key).entries.push({
+        id: e.id,
+        date: txDate,
+        description: e.description || e.seller || e.sub || e.category || 'Charge',
+        seller: e.seller || '',
+        category: e.category || '',
+        sub: e.sub || '',
+        statementKey: stmtKey,
+        amountPiasters: amtP,
+      });
+    }
+  }
+  return [...groups.values()]
+    .filter((g) => g.entries.length >= 2)
+    .sort((a, b2) => (b2.date !== a.date ? b2.date.localeCompare(a.date) : b2.amountPiasters - a.amountPiasters));
 }
 
 export function confirmPredictedFee(predFee, opts = {}) {

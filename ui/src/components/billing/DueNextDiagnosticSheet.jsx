@@ -22,6 +22,7 @@ export default function DueNextDiagnosticSheet({
   currency = 'EGP',
   privacyBlur = false,
   isReadOnly = false,
+  onOpenReview,
   onClose,
 }) {
   const { cards, byCardId, fmtMoney, logDueNextDiagnostic } = billingCtx;
@@ -90,11 +91,15 @@ export default function DueNextDiagnosticSheet({
   const modal = (
     <AnimatePresence>
       {open && (
-        <div className="tt-modal-overlay fixed inset-0 z-[72] flex flex-col justify-end sm:justify-center items-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+        <motion.div
+          key="due-next-audit-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="tt-modal-overlay fixed inset-0 z-[72] flex flex-col justify-end sm:justify-center items-center"
+        >
+          <div
             className="absolute inset-0 bg-black/55 backdrop-blur-sm"
             onClick={onClose}
           />
@@ -284,6 +289,33 @@ export default function DueNextDiagnosticSheet({
                         ))}
                       </div>
                     </div>
+                  )}
+
+                  {/* Needs Review Shortcut */}
+                  {diag.needsReviewEntries && diag.needsReviewEntries.length > 0 && !isReadOnly && onOpenReview && (
+                    <button
+                      type="button"
+                      data-testid="diag-open-review-btn"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenReview('review');
+                      }}
+                      className="w-full rounded-2xl px-3 py-2.5 border flex items-center justify-between gap-2 text-left"
+                      style={{ backgroundColor: 'var(--bl-warn-soft)', borderColor: 'var(--bl-warn)' }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0 text-[11.5px]" style={{ color: 'var(--bl-warn)' }}>
+                        <AlertTriangle size={14} className="shrink-0" />
+                        <span className="truncate font-bold">
+                          {diag.needsReviewEntries.length} {diag.needsReviewEntries.length === 1 ? 'entry needs' : 'entries need'} review
+                        </span>
+                      </div>
+                      <span
+                        className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold shrink-0"
+                        style={{ backgroundColor: 'var(--bl-warn)', color: '#111827' }}
+                      >
+                        Resolve
+                      </span>
+                    </button>
                   )}
 
                   {/* Per-Statement Formula + Itemized Entries */}
@@ -551,7 +583,7 @@ export default function DueNextDiagnosticSheet({
               )}
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );

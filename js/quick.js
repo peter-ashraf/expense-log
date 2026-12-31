@@ -816,3 +816,12 @@ export function parseMessages(text, ctx) {
   }
   return rows;
 }
+
+// Route an incoming SMS batch item to the Quick Add review sheet instead of silently dropping it.
+// Duplicate-looking Expense charges (e.g. two WE 136.80 charges on the same day) must NEVER be
+// auto-deduped silently — surface them for one-tap confirmation instead.
+export function shouldRouteSmsToReview(rows) {
+  if (!Array.isArray(rows) || !rows.length) return false;
+  if (rows.some((r) => r && r.dup && r.type === 'Expense')) return true;
+  return rows.some((r) => r && !r.dup && (!r.ready || r.suggested));
+}

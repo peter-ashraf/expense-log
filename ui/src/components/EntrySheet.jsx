@@ -1886,7 +1886,7 @@ export default function EntrySheet({
                                   )}
                                   <span className="truncate">
                                     · {item.account}
-                                    {item.dup ? ' · Duplicate' : ''}
+                                    {item.dup ? (item.type === 'Expense' ? ' · Same day & amount — tap to keep both' : ' · Possible duplicate') : ''}
                                   </span>
                                 </div>
                               </div>

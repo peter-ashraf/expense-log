@@ -2529,5 +2529,184 @@ await check('24. REGRESSION: mid-cycle balanceAnchor (16,891.40 @ 2026-12-23, AF
   }
 });
 
+await check('25. needsReview resolution: reclassify payment (statementKey by effectiveDate), move to previous statement, edit date, preview Due Next delta, and sync Sheet', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({
+    id: 'c-revflow',
+    name: 'CIB Platinum',
+    accountName: 'CIB Platinum',
+    cutoffDay: 8,
+    dueDay: 5,
+    dueMonthOffset: 1,
+    creditLimit: 15000000,
+  });
+  // Reproduce the exact misclassified needsReview credits scenario:
+  // - 2026-11-12 -3,895 logged as needsReview refund (actually card payment!)
+  // - 2026-11-09 -138 logged as needsReview refund in 2026-12 (actually belongs to 2026-11, tx 8 Nov!)
+  // - 1,519.99 / 2,999.99 / 141.30 logged as needsReview refunds in 2026-12
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 150000, dueDays: 28 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'nov-buy', date: '2026-10-20', description: 'Nov charges', amount: 16938.95, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+      { id: 'nov-ref-138', date: '2026-11-09', description: 'Merchant refund 138', amount: 138.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'pay-3895-wrong', date: '2026-11-12', description: 'Bank payment 3895', amount: 3895.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'pay-24000', date: '2026-12-01', description: 'Card payment 24000', amount: 24000.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'dec-charges', date: '2026-11-25', description: 'Dec cycle charges', amount: 21426.16, type: 'Expense', category: 'Shopping', sub: 'Electronics', account: 'CIB Platinum' },
+      { id: 'ref-1519', date: '2026-11-18', description: 'Refund 1519.99', amount: 1519.99, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'ref-2999', date: '2026-11-26', description: 'Refund 2999.99', amount: 2999.99, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'ref-141', date: '2026-12-02', description: 'Refund 141.30', amount: 141.30, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'pay-2000', date: '2026-12-15', description: 'Post-cutoff payment', amount: 2000.00, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'nov-buy', cardId: 'c-revflow', txType: 'purchase', statementKey: '2026-11', transactionDate: '2026-10-20' },
+      { entryId: 'nov-ref-138', cardId: 'c-revflow', txType: 'refund', needsReview: true, statementKey: '2026-12', transactionDate: '2026-11-09' },
+      // Deliberately give pay-3895-wrong a stale wrong statementKey ('2026-11') AND txType 'refund' so reclassify must recompute statementKey='2026-12' by effectiveDate!
+      { entryId: 'pay-3895-wrong', cardId: 'c-revflow', txType: 'refund', needsReview: true, statementKey: '2026-11', transactionDate: '2026-11-12' },
+      { entryId: 'pay-24000', cardId: 'c-revflow', txType: 'payment', statementKey: '2026-12', transactionDate: '2026-12-01', effectiveDate: '2026-12-01' },
+      { entryId: 'dec-charges', cardId: 'c-revflow', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-11-25' },
+      { entryId: 'ref-1519', cardId: 'c-revflow', txType: 'refund', needsReview: true, statementKey: '2026-12', transactionDate: '2026-11-18' },
+      { entryId: 'ref-2999', cardId: 'c-revflow', txType: 'refund', needsReview: true, statementKey: '2026-12', transactionDate: '2026-11-26' },
+      { entryId: 'ref-141', cardId: 'c-revflow', txType: 'refund', needsReview: true, statementKey: '2026-12', transactionDate: '2026-12-02' },
+      { entryId: 'pay-2000', cardId: 'c-revflow', txType: 'payment', statementKey: '2027-01', transactionDate: '2026-12-15', effectiveDate: '2026-12-15' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const before = store.getBillingSummary('c-revflow', '2026-12-31');
+    assert.equal(before.needsReviewIds.length, 5, 'all 5 items flagged needsReview');
+
+    // Stage all 5 resolutions and preview BEFORE mutating anything:
+    const staged = {
+      'pay-3895-wrong': { txType: 'payment', effectiveDate: '2026-11-12' },
+      'nov-ref-138': { txType: 'refund', moveToPreviousStatement: true },
+      'ref-1519': { txType: 'refund' },
+      'ref-2999': { txType: 'refund' },
+      'ref-141': { txType: 'refund' },
+    };
+    const pv = store.previewReviewResolutions(staged, '2026-12-31');
+    assert.equal(pv.count, 5);
+    assert.equal(pv.lockedItems.length, 0);
+    const pvPay = pv.items.find((i) => i.entryId === 'pay-3895-wrong');
+    assert.equal(pvPay.nextTxType, 'payment');
+    assert.equal(pvPay.nextStatementKey, '2026-12', 'reclassify payment recomputes statementKey by effectiveDate 2026-11-12 -> 2026-12');
+    const pvMove = pv.items.find((i) => i.entryId === 'nov-ref-138');
+    assert.equal(pvMove.nextStatementKey, '2026-11', 'moveToPreviousStatement shifts 2026-12 -> 2026-11');
+    assert.equal(pv.combined.after.statementTotalDue, 567083, 'previewed Dec-26 statement total = 5,670.83');
+    assert.equal(pv.combined.after.dueNext, 367083, 'previewed Due Next = 3,670.83');
+    // Dry-run preview must NOT mutate state or queue
+    assert.equal(store.getState().billing.ledgerMeta['pay-3895-wrong'].needsReview, true);
+    assert.equal(store.getState().queue.length, 0);
+
+    // Apply all staged resolutions and verify recalculation + Sheet sync queue
+    const applied = store.applyReviewResolutions(staged);
+    assert.equal(applied.appliedCount, 5);
+    const mPay = store.getState().billing.ledgerMeta['pay-3895-wrong'];
+    assert.equal(mPay.txType, 'payment');
+    assert.equal(mPay.effectiveDate, '2026-11-12');
+    assert.equal(mPay.statementKey, '2026-12');
+    assert.equal(mPay.needsReview, false);
+    const mMove = store.getState().billing.ledgerMeta['nov-ref-138'];
+    assert.equal(mMove.statementKey, '2026-11');
+    assert.equal(mMove.manualStatementOverride, true);
+    assert.equal(mMove.needsReview, false);
+
+    const after = store.getBillingSummary('c-revflow', '2026-12-31');
+    assert.equal(after.needsReviewIds.length, 0, 'all needsReview flags cleared');
+    assert.equal(after.statements.find((s) => s.key === '2026-12').totalDue, 567083);
+    assert.equal(after.closedUnpaidTotal, 367083, 'Due Next matches preview exactly');
+    assert.equal(after.closedUnpaidTotal, pv.combined.after.dueNext);
+    assert.equal(after.totalOwed, after.ledgerIdentityTotal);
+
+    // Sync to remote demo store and confirm Sheet persisted updated txType, statementKey, and needsReview=false
+    await store.sync();
+    const srv = JSON.parse(mem.get('el_demo_server'));
+    const srvPay = srv.billingLedgerMeta.find((m) => m.entryId === 'pay-3895-wrong');
+    const srvMove = srv.billingLedgerMeta.find((m) => m.entryId === 'nov-ref-138');
+    assert.equal(srvPay.txType, 'payment');
+    assert.equal(srvPay.statementKey, '2026-12');
+    assert.equal(srvPay.needsReview, false);
+    assert.equal(srvMove.statementKey, '2026-11');
+    assert.equal(srvMove.needsReview, false);
+
+    // Also test Edit Date action (2026-11-09 -> 2026-11-08 recalculates statementKey to 2026-11 and updates entry date)
+    const editId = store.addEntry(
+      { date: '2026-11-09', description: 'Late-posted credit', amount: 50, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { txType: 'refund', needsReview: true, statementKey: '2026-12', transactionDate: '2026-11-09' }
+    );
+    const pvDate = store.previewReviewResolution(editId, { txType: 'refund', transactionDate: '2026-11-08' }, '2026-12-31');
+    assert.equal(pvDate.items[0].nextStatementKey, '2026-11');
+    store.confirmReviewItem(editId, { txType: 'refund', transactionDate: '2026-11-08' });
+    const editedMeta = store.getState().billing.ledgerMeta[editId];
+    assert.equal(editedMeta.transactionDate, '2026-11-08');
+    assert.equal(editedMeta.statementKey, '2026-11');
+    assert.equal(editedMeta.needsReview, false);
+    const editedEntry = store.view().by['2026-11'].entries.find((e) => e.id === editId);
+    assert.equal(editedEntry.date, '2026-11-08', 'entry date updated on Edit Date resolution');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('26. Missing-entry / duplicate-charge check: two identical same-day WE 136.80 charges are NEVER auto-deduped in store, billing, or SMS routing', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-we', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, last4: '4029' },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    // 1. Store & billing keep BOTH identical WE 136.80 charges on the same day
+    const id1 = store.addEntry({ date: '2026-12-03', description: 'WE', seller: 'WE', amount: 136.80, type: 'Expense', category: 'Bills', sub: 'Mobile', account: 'CIB Platinum' });
+    const id2 = store.addEntry({ date: '2026-12-03', description: 'WE', seller: 'WE', amount: 136.80, type: 'Expense', category: 'Bills', sub: 'Mobile', account: 'CIB Platinum' });
+    assert.notEqual(id1, id2);
+    const sum = store.getBillingSummary('c-we', '2026-12-31');
+    const dec = sum.statements.find((s) => s.key === '2026-12');
+    assert.equal(dec.purchases, 27360, 'both WE 136.80 charges counted (136.80 x 2 = 273.60)');
+    assert.equal(dec.entries.length, 2);
+
+    // 2. detectSameDayDuplicateCharges surfaces the pair so user can confirm both are kept
+    const dups = store.detectSameDayDuplicateCharges('c-we');
+    assert.equal(dups.length, 1);
+    assert.equal(dups[0].amountPiasters, 13680);
+    assert.equal(dups[0].entries.length, 2);
+
+    // 3. SMS inbox router NEVER silently drops a second WE 136.80 charge on the same day
+    const { shouldRouteSmsToReview } = await import('../js/quick.js');
+    const smsText = 'Your credit card ending with#4029 was charged for EGP 136.80 at WE on 03/12/26 at 10:20.';
+    const hist = [{ date: '2026-12-03', description: 'WE', seller: 'WE', amount: 136.80, type: 'Expense', category: 'Bills', sub: 'Mobile', account: 'CIB Platinum' }];
+    const parsed = parseMessages(smsText, {
+      today: '2026-12-03',
+      categories: { order: ['Bills'], map: { Bills: ['Mobile', 'Internet'] } },
+      accounts: [{ name: 'CIB Platinum', type: 'card', last4: '4029' }],
+      history: hist,
+    });
+    assert.equal(parsed[0].dup, true, 'parseMessages flags matching day/amount');
+    assert.equal(shouldRouteSmsToReview(parsed), true, 'duplicate-looking Expense SMS routes to user review instead of silent auto-dedup');
+
+    // Whereas an already-logged refund request followed by credited SMS (Income dup) still avoids double-logging
+    const refundHist = [{ date: '2026-12-01', description: 'Jumia Mall', seller: 'Jumia Mall', amount: 686.25, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' }];
+    const refSms = parseMessages('Your credit card ending with#4029 was credited with EGP 686.25 from JUMIA MALL on 04/12/26 at 12:00. Available limit is 1.', {
+      today: '2026-12-04',
+      categories: { order: ['Bills'], map: { Bills: ['Mobile'] } },
+      accounts: [{ name: 'CIB Platinum', type: 'card', last4: '4029' }],
+      history: refundHist,
+    });
+    assert.equal(refSms[0].dup, true);
+    assert.equal(shouldRouteSmsToReview(refSms), false, 'duplicate refund-credited SMS stays silently deduped');
+  } finally {
+    await store.disconnect();
+  }
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

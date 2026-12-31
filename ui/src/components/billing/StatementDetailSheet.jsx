@@ -108,11 +108,15 @@ export default function StatementDetailSheet({
   const modal = (
     <AnimatePresence>
       {open && (
-        <div className="tt-modal-overlay fixed inset-0 z-[70] flex flex-col justify-end items-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+        <motion.div
+          key="statement-detail-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="tt-modal-overlay fixed inset-0 z-[70] flex flex-col justify-end items-center"
+        >
+          <div
             className="absolute inset-0 bg-black/55 backdrop-blur-sm"
             onClick={onClose}
           />
@@ -322,7 +326,7 @@ export default function StatementDetailSheet({
               )}
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );
