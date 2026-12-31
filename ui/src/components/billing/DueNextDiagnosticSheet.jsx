@@ -223,11 +223,21 @@ export default function DueNextDiagnosticSheet({
                     <div className="text-[10.5px] space-y-0.5 pt-1 border-t" style={{ borderColor: 'var(--bl-border)', color: 'var(--bl-text-2)' }}>
                       <div className="flex justify-between gap-2">
                         <span>Anchor ({anchorLabel(diag.anchorSource)}{diag.anchorDate ? ` · ${diag.anchorDate}` : ''})</span>
-                        <span className="bl-num font-bold"><Priv on={privacyBlur} mask="••••">{fmtMoney(diag.anchorAmountPiasters)}</Priv></span>
+                        <span className="bl-num font-bold shrink-0 whitespace-nowrap"><Priv on={privacyBlur} mask="••••">{fmtMoney(diag.anchorAmountPiasters)}</Priv></span>
                       </div>
+                      {diag.anchorSource === 'legacyBalanceAnchorMidCycle' && diag.anchorLoggedNetUpToDatePiasters !== null && diag.anchorLoggedNetUpToDatePiasters !== undefined && (
+                        <div className="flex justify-between gap-2 text-[10px]" style={{ color: 'var(--bl-text-3)' }}>
+                          <span>
+                            Back-solved opening ({diag.anchorOpeningCycleKey}) = anchor − logged ≤ {diag.anchorDate} (<Priv on={privacyBlur} mask="••••">{fmtMoney(diag.anchorLoggedNetUpToDatePiasters)}</Priv>)
+                          </span>
+                          <span className="bl-num font-bold shrink-0 whitespace-nowrap" style={{ color: 'var(--bl-text-2)' }}>
+                            <Priv on={privacyBlur} mask="••••">{fmtMoney(diag.anchorOpeningCarryPiasters)}</Priv>
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between gap-2">
                         <span>Total Owed vs Ledger Identity</span>
-                        <span className="bl-num font-bold">
+                        <span className="bl-num font-bold shrink-0 whitespace-nowrap">
                           <Priv on={privacyBlur} mask="••••">{fmtMoney(diag.ledgerIdentity.totalOwed)}</Priv>
                           {' = '}
                           <Priv on={privacyBlur} mask="••••">{fmtMoney(diag.ledgerIdentity.ledgerIdentityTotal)}</Priv>
