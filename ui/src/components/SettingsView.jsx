@@ -64,7 +64,7 @@ import WalletStack3D from './WalletStack3D';
 import ArcWalletStack from './ArcWalletStack';
 import { SubForm, SubLogo, CancelSheet, fmtDate } from './SubParts';
 import { PlansCard, StatementCard, ordinal } from './Installments';
-import { BillingCardsPage, BillingFeesPage, BillingSeedPage } from './billing/BillingSettingsSheets';
+import { BillingCardsPage, BillingFeesPage, BillingSeedPage, UnifiedCardEditorSheet, SeedStatementSheet, StageAConfirmModal } from './billing/BillingSettingsSheets';
 import StylePicker from './StylePicker';
 import RedesignSelect from './RedesignSelect';
 import { isRedesignStyle } from '../lib/styles';
@@ -133,7 +133,11 @@ export default function SettingsView({
   const [showHiddenSugg, setShowHiddenSugg] = useState(false);
 
   // Accounts & budget states
-  const [accSheet, setAccSheet] = useState(null); // add/edit sheet draft
+  const [accSheet, setAccSheet] = useState(null); // cash wallet or v1 card fallback draft
+  const [cardEditor, setCardEditor] = useState(null); // { mode: 'add' | 'edit', cardId?, accountName? }
+  const [seedSheet, setSeedSheet] = useState(null); // { cardId }
+  const [stageAModal, setStageAModal] = useState(null); // previewStageAMigration() result
+  const [stageABusy, setStageABusy] = useState(false);
   const [deleteAccState, setDeleteAccState] = useState(null); // { name, mode, to }
   const lastBudgetRef = useRef(monthlyBudget || 0);
 
@@ -762,9 +766,24 @@ export default function SettingsView({
     </Section>
   );
 
-  const openAddSheet = () =>
+  const isBillingV2 = Boolean(billingCtx?.billingActive || (state.schemaVersion || 1) >= 2);
+  const openAddCashSheet = () =>
+    setAccSheet({ mode: 'add', type: 'cash', name: '', limit: '', credit: '', closing: '', due: '', last4: '', cash: '' });
+  const openAddSheet = () => {
+    if (isBillingV2) {
+      setCardEditor({ mode: 'add' });
+      return;
+    }
     setAccSheet({ mode: 'add', type: 'card', name: '', limit: '', credit: '', closing: '', due: '', last4: '', cash: '' });
+  };
   const openEditSheet = (acc) => {
+    if (acc.type !== 'cash' && isBillingV2) {
+      const bCard = (billingCtx?.cards || []).find(
+        (c) => String(c.accountName || c.name || '').toLowerCase() === String(acc.name || '').toLowerCase()
+      );
+      setCardEditor({ mode: 'edit', cardId: bCard?.id || null, accountName: acc.name });
+      return;
+    }
     const cashNow = acc.type === 'cash' ? cashLeft(viewData, acc) : null;
     setAccSheet({
       mode: 'edit',
@@ -876,7 +895,7 @@ export default function SettingsView({
                               color="#D97706"
                               label="Seed statement (Stage B)"
                               sub="Concrete opening statement & diff"
-                              onClick={() => setSettingsPage('billing-seed')}
+                              onClick={() => setSeedSheet({ cardId: billingCtx?.cards?.[0]?.id || '' })}
                               testId="row-billing-seed"
                             />
                           </>
@@ -1050,7 +1069,7 @@ export default function SettingsView({
             <div className="space-y-4" data-testid="wallets-page">
               <PageHeader
                 title="Wallets & cards"
-                subtitle={isReadOnly ? null : 'Tap a card for its statement and plans.'}
+                subtitle={isReadOnly ? null : isBillingV2 ? 'Tap a card to edit rules, limits & SMS.' : 'Tap a card for its statement and plans.'}
                 action={!isReadOnly && <HeaderAction icon={Plus} onClick={openAddSheet}>Add</HeaderAction>}
               />
 
@@ -1061,7 +1080,13 @@ export default function SettingsView({
                 const cashNow = isCash ? cashLeft(viewData, acc) : null;
                 const pct = acc.limit > 0 ? Math.min(100, Math.round((spent / acc.limit) * 100)) : 0;
                 const toDetail = !isCash && installmentsOn;
-                const onTile = toDetail ? () => setSettingsPage(`card:${acc.name}`) : !isReadOnly ? () => openEditSheet(acc) : undefined;
+                const onTile = !isCash && isBillingV2 && !isReadOnly
+                  ? () => openEditSheet(acc)
+                  : toDetail
+                    ? () => setSettingsPage(`card:${acc.name}`)
+                    : !isReadOnly
+                      ? () => openEditSheet(acc)
+                      : undefined;
                 const uiAcc = accounts.find((a) => a.name === acc.name);
                 const billingCard = !isCash && billingCtx?.billingActive ? billingCtx.cards.find((c) => c.accountName === acc.name || c.name === acc.name) : null;
                 const closesDay = billingCard?.cutoffDay || acc.closingDay;
@@ -1161,8 +1186,17 @@ export default function SettingsView({
                             ))}
                           </div>
                           {toDetail && (
-                            <div className="mt-3 flex items-center justify-end gap-0.5 text-[12px] font-semibold opacity-85">
-                              Statement & plans <ChevronRight size={14} />
+                            <div className="mt-3 flex items-center justify-end">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSettingsPage(`card:${acc.name}`);
+                                }}
+                                className="inline-flex items-center gap-0.5 text-[12px] font-semibold opacity-90 hover:opacity-100"
+                              >
+                                Statement &amp; plans <ChevronRight size={14} />
+                              </button>
                             </div>
                           )}
                         </>
@@ -1219,46 +1253,60 @@ export default function SettingsView({
           )}
 
           {/* CARD DETAIL */}
-          {cardAccName && (
-            <div className="space-y-4" data-testid="card-detail">
-              <PageHeader
-                title={cardAccName}
-                subtitle={
-                  cardAcc
-                    ? `Credit card · ${cardAcc.closingDay ? `statement closes on the ${ordinal(cardAcc.closingDay)}` : 'calendar-month statement'}${cardAcc.archived ? ' · archived' : ''}`
-                    : 'This account no longer exists.'
-                }
-                action={cardAcc && !isReadOnly && <HeaderAction icon={Pencil} onClick={() => openEditSheet(cardAcc)}>Edit</HeaderAction>}
-              />
-              {cardAcc && installmentsOn && (
-                <>
-                  <StatementCard view={viewData} account={cardAcc} currency={currency} privacyBlur={privacyBlur} />
-                  {(viewData.plans || []).some((p) => p.account === cardAcc.name) ? (
-                    <PlansCard view={viewData} account={cardAcc.name} currency={currency} privacyBlur={privacyBlur} onOpen={onOpenPlan} />
-                  ) : (
-                    <Section title="Installment plans" footer={`Card purchases of ${formatEGP(instThreshold)} ${currency} or more show “Convert to installments” in Activity.`}>
-                      <Row icon={CalendarDays} color="#94A3B8" label="No plans on this card" sub="Converted purchases appear here" />
-                    </Section>
-                  )}
-                </>
-              )}
-              {cardAcc && !installmentsOn && (
-                <p className="px-4 text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                  Statements and installment plans need the sheet script v13. Update it from About, then sync.
-                </p>
-              )}
-            </div>
-          )}
+          {cardAccName && (() => {
+            const detailBillingCard = billingCtx?.billingActive
+              ? billingCtx.cards.find((c) => String(c.accountName || c.name || '').toLowerCase() === String(cardAccName).toLowerCase())
+              : null;
+            const detailCloseDay = detailBillingCard?.cutoffDay || cardAcc?.closingDay;
+            return (
+              <div className="space-y-4" data-testid="card-detail">
+                <PageHeader
+                  title={cardAccName}
+                  subtitle={
+                    cardAcc
+                      ? `Credit card · ${detailCloseDay ? `statement closes on the ${ordinal(detailCloseDay)}` : 'calendar-month statement'}${cardAcc.archived ? ' · archived' : ''}`
+                      : 'This account no longer exists.'
+                  }
+                  action={cardAcc && !isReadOnly && <HeaderAction icon={Pencil} onClick={() => openEditSheet(cardAcc)}>Edit</HeaderAction>}
+                />
+                {cardAcc && installmentsOn && (
+                  <>
+                    <StatementCard view={viewData} account={cardAcc} currency={currency} privacyBlur={privacyBlur} />
+                    {(viewData.plans || []).some((p) => p.account === cardAcc.name) ? (
+                      <PlansCard view={viewData} account={cardAcc.name} currency={currency} privacyBlur={privacyBlur} onOpen={onOpenPlan} />
+                    ) : (
+                      <Section title="Installment plans" footer={`Card purchases of ${formatEGP(instThreshold)} ${currency} or more show “Convert to installments” in Activity.`}>
+                        <Row icon={CalendarDays} color="#94A3B8" label="No plans on this card" sub="Converted purchases appear here" />
+                      </Section>
+                    )}
+                  </>
+                )}
+                {cardAcc && !installmentsOn && (
+                  <p className="px-4 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                    Statements and installment plans need the sheet script v13. Update it from About, then sync.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           {/* BILLING V2 SUB-PAGES */}
           {settingsPage === 'billing-cards' && billingCtx && (
-            <BillingCardsPage billingCtx={billingCtx} currency={currency} isReadOnly={isReadOnly} />
+            <BillingCardsPage
+              billingCtx={billingCtx}
+              isReadOnly={isReadOnly}
+              onEditCard={(c) => setCardEditor({ mode: 'edit', cardId: c.id, accountName: c.accountName || c.name })}
+              onAddCard={() => setCardEditor({ mode: 'add' })}
+            />
           )}
           {settingsPage === 'billing-fees' && billingCtx && (
             <BillingFeesPage billingCtx={billingCtx} currency={currency} privacyBlur={privacyBlur} isReadOnly={isReadOnly} />
           )}
           {settingsPage === 'billing-seed' && billingCtx && (
-            <BillingSeedPage billingCtx={billingCtx} currency={currency} privacyBlur={privacyBlur} isReadOnly={isReadOnly} />
+            <BillingSeedPage
+              billingCtx={billingCtx}
+              onOpenSeed={(cid) => setSeedSheet({ cardId: cid })}
+            />
           )}
 
           {/* BUDGET & RULES */}
@@ -2014,6 +2062,11 @@ export default function SettingsView({
                     disabled={isReadOnly || (isPreviewIsolatedEnv() && !isDemo)}
                     onClick={async () => {
                       try {
+                        const preview = store.previewStageAMigration();
+                        if (preview.cards.length > 0) {
+                          setStageAModal(preview);
+                          return;
+                        }
                         await store.runStageAMigration();
                         toast.success('Upgraded to Billing v2');
                       } catch (e) {
@@ -2362,6 +2415,14 @@ export default function SettingsView({
         isMain={accSheet?.mode === 'edit' && allAccounts[0]?.name === accSheet.origName}
         archived={accSheet?.mode === 'edit' && !!allAccounts.find((a) => a.name === accSheet.origName)?.archived}
         onSave={saveAccountSheet}
+        onSwitchToAddCard={
+          isBillingV2 && accSheet?.mode === 'add'
+            ? () => {
+                setAccSheet(null);
+                setCardEditor({ mode: 'add' });
+              }
+            : undefined
+        }
         onArchive={() => {
           const acc = allAccounts.find((a) => a.name === accSheet.origName);
           if (!acc) return;
@@ -2373,6 +2434,59 @@ export default function SettingsView({
           const name = accSheet.origName;
           setAccSheet(null);
           setDeleteAccState({ name, mode: 'keep', to: allAccounts.find((a) => a.name !== name)?.name || '' });
+        }}
+      />
+
+      {billingCtx && (
+        <>
+          <UnifiedCardEditorSheet
+            open={Boolean(cardEditor)}
+            mode={cardEditor?.mode || 'edit'}
+            cardId={cardEditor?.cardId || null}
+            accountName={cardEditor?.accountName || ''}
+            billingCtx={billingCtx}
+            allAccounts={allAccounts}
+            currency={currency}
+            privacyBlur={privacyBlur}
+            isReadOnly={isReadOnly}
+            onClose={() => setCardEditor(null)}
+            onOpenSeed={(cid) => setSeedSheet({ cardId: cid })}
+            onRequestDeleteAccount={(name) =>
+              setDeleteAccState({ name, mode: 'keep', to: allAccounts.find((a) => a.name !== name)?.name || '' })
+            }
+            onSwitchToAddCash={() => {
+              setCardEditor(null);
+              openAddCashSheet();
+            }}
+          />
+          <SeedStatementSheet
+            open={Boolean(seedSheet)}
+            initialCardId={seedSheet?.cardId || billingCtx.cards?.[0]?.id || ''}
+            billingCtx={billingCtx}
+            currency={currency}
+            privacyBlur={privacyBlur}
+            isReadOnly={isReadOnly}
+            onClose={() => setSeedSheet(null)}
+          />
+        </>
+      )}
+
+      <StageAConfirmModal
+        open={Boolean(stageAModal)}
+        preview={stageAModal}
+        busy={stageABusy}
+        onCancel={() => { if (!stageABusy) setStageAModal(null); }}
+        onConfirm={async (cardOverrides) => {
+          setStageABusy(true);
+          try {
+            await store.runStageAMigration({ cardOverrides });
+            setStageAModal(null);
+            toast.success('Upgraded to Billing v2');
+          } catch (e) {
+            toast.error(e.message || 'Migration failed');
+          } finally {
+            setStageABusy(false);
+          }
         }}
       />
 
