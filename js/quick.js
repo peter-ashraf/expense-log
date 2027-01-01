@@ -279,14 +279,30 @@ function vehicleCandidates(e) {
   if (sel) out.push(sel);
   return out;
 }
+function normVehicleCandidate(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[^\p{L}\p{N} '&+]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const words = cleaned.split(' ');
+  while (words.length > 1 && FUEL_WORDS.has(words[0].toLowerCase())) words.shift();
+  while (words.length > 1 && FUEL_WORDS.has(words[words.length - 1].toLowerCase())) words.pop();
+  return words.join(' ').trim();
+}
 export function suggestVehicles(history, existing, limit = 4) {
-  const have = new Set(cleanVehicles(existing).map((v) => v.toLowerCase()));
-  const counts = new Map();   // lower -> { n, forms: Map(form -> n) }
+  const have = new Set();
+  for (const v of cleanVehicles(existing)) {
+    have.add(v.toLowerCase());
+    const n = normVehicleCandidate(v).toLowerCase();
+    if (n) have.add(n);
+  }
+  const counts = new Map();   // normalized lower -> { n, forms: Map(form -> n) }
   for (const e of history || []) {
     if (e.type !== 'Expense' || nameKey(e.category) !== 'transport' || nameKey(e.sub) !== 'fuel') continue;
     const seen = new Set();   // one entry counts once per name
     for (const raw of vehicleCandidates(e)) {
-      const name = raw.replace(/[^\p{L}\p{N} .'&+]/gu, '').replace(/\s+/g, ' ').trim();
+      const name = normVehicleCandidate(raw);
       const k = name.toLowerCase();
       const words = k.split(' ');
       if (name.length < 2 || name.length > 24 || words.length > 3 || /^[\d .]+$/.test(k) || seen.has(k)) continue;

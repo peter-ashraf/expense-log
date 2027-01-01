@@ -9,7 +9,7 @@ import {
 } from '../lib/motionConfig';
 import { MapPin, ArrowRight, Sparkles, Store } from 'lucide-react';
 import { formatAmt, formatEGP, getCategoryColor } from '../lib/helpers';
-import { computeAllTime, computeInsights, scopedMonth, topMerchants, util, weeklySeries } from '../lib/bridge';
+import { computeAllTime, computeInsights, inst, scopedMonth, topMerchants, util, weeklySeries } from '../lib/bridge';
 import SlidingHighlight from './SlidingHighlight';
 import RedesignInsightsView from './RedesignInsightsView';
 import { isRedesignStyle } from '../lib/styles';
@@ -38,16 +38,28 @@ export default function InsightsView(props) {
   return inner;
 }
 
-function filterPurchaseScoped(scopedObj, ledgerMeta) {
+function filterPurchaseScoped(scopedObj, ledgerMeta, accounts = []) {
   if (!scopedObj) return scopedObj;
-  const entries = (scopedObj.entries || []).filter((e) => {
-    if (e.type !== 'Expense') return true;
-    const metaType = ledgerMeta?.[e.id]?.txType;
-    if (metaType === 'fee' || metaType === 'interest' || metaType === 'cashAdvance') return false;
-    if (/-fee$|-settle$/.test(String(e.id || ''))) return false;
-    if (!e.category) return false;
-    return true;
-  });
+  const accTypeByName = new Map((accounts || []).map((a) => [String(a.name || '').toLowerCase(), a.type || '']));
+  const entries = (scopedObj.entries || [])
+    .filter((e) => {
+      if (e.type !== 'Expense') return true;
+      const metaType = ledgerMeta?.[e.id]?.txType;
+      if (metaType === 'fee' || metaType === 'interest' || metaType === 'cashAdvance') return false;
+      if (/-fee$|-settle$/.test(String(e.id || ''))) return false;
+      if (!e.category) return false;
+      return true;
+    })
+    .map((e) => {
+      if (e.type !== 'Income') return e;
+      return {
+        ...e,
+        _inflowKind: inst.classifyInflow(e, {
+          accountType: accTypeByName.get(String(e.account || '').toLowerCase()) || '',
+          meta: ledgerMeta?.[e.id] || null,
+        }),
+      };
+    });
   const spent = Math.round(
     entries
       .filter((e) => e.type === 'Expense')
@@ -85,13 +97,16 @@ function LegacyInsightsView({
   const today = util.todayStr();
   const isCurrent = month === today.slice(0, 7);
   const currentDay = isCurrent ? Math.max(1, Number(today.slice(8, 10))) : daysInMonth;
+  const daysLabel = `over ${currentDay} ${currentDay === 1 ? 'day' : 'days'}`;
 
   const monthExpenses = useMemo(
     () => monthEntries.filter((t) => t.type === 'expense' && !t.isNonPurchase),
     [monthEntries]
   );
   const monthIncome = useMemo(
-    () => monthEntries.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
+    () => monthEntries
+      .filter((t) => t.type === 'income' && t.inflowKind !== 'cardPayment' && t.inflowKind !== 'refund')
+      .reduce((s, t) => s + t.amount, 0),
     [monthEntries]
   );
   const totalSpent = useMemo(
@@ -138,9 +153,9 @@ function LegacyInsightsView({
     return [...monthExpenses].sort((a, b) => b.amount - a.amount)[0];
   }, [monthExpenses]);
 
-  const dailyAvg = Math.round(totalSpent / Math.max(1, currentDay));
+  const dailyAvg = Math.round((totalSpent / Math.max(1, currentDay)) * 100) / 100;
   const savingsRate =
-    monthIncome > 0 ? Math.max(0, Math.round(((monthIncome - totalSpent) / monthIncome) * 100)) : 0;
+    monthIncome > 0 ? Math.max(0, Math.round(((monthIncome - totalSpent) / monthIncome) * 100)) : null;
 
   // Trend Bars (7d vs 6m using real weeklySeries & real months)
   const trendBars = useMemo(() => {
@@ -187,6 +202,7 @@ function LegacyInsightsView({
     const map = new Map();
     for (const tx of source) {
       if (!tx.locationRaw) continue;
+      if (util.isNonPhysicalOrOnlineEntry(tx, { ledgerMeta: billingCtx?.ledgerMeta?.[tx.id] || null })) continue;
       const loc = util.parseLoc(tx.locationRaw);
       const label = (loc?.place || '').trim() || (loc?.lat != null ? `${loc.lat.toFixed(3)}, ${loc.lon.toFixed(3)}` : '');
       if (!label) continue;
@@ -234,7 +250,7 @@ function LegacyInsightsView({
       });
     }
     return list;
-  }, [allEntries, monthExpenses, insightScope, account]);
+  }, [allEntries, monthExpenses, insightScope, account, billingCtx?.ledgerMeta]);
 
   const activePlaceObj = realPlaces.find((p) => p.id === selectedPlace) || realPlaces[0] || null;
 
@@ -255,28 +271,29 @@ function LegacyInsightsView({
     const chronoMonths = [...months].reverse();
     const mName = (k) => util.keyLabel(k).split(' ')[0];
     const lm = billingCtx?.ledgerMeta;
+    const accs = viewData?.accounts || [];
     if (insightScope === 'all') {
       return computeAllTime({
         months: chronoMonths.map((mo) => ({
           key: mo.key,
-          entries: filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm).entries,
+          entries: filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm, accs).entries,
         })),
         today,
-        fmt: formatEGP,
+        fmt: formatAmt,
         monthName: mName,
       });
     }
     const idx = chronoMonths.findIndex((mo) => mo.key === month);
-    const curScoped = filterPurchaseScoped(scopedMonth(viewData, month, account), lm);
-    const prevScoped = idx > 0 ? filterPurchaseScoped(scopedMonth(viewData, chronoMonths[idx - 1].key, account), lm) : null;
+    const curScoped = filterPurchaseScoped(scopedMonth(viewData, month, account), lm, accs);
+    const prevScoped = idx > 0 ? filterPurchaseScoped(scopedMonth(viewData, chronoMonths[idx - 1].key, account), lm, accs) : null;
     const history = chronoMonths.flatMap((mo) =>
-      filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm).entries.filter((e) => e.type === 'Expense')
+      filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm, accs).entries.filter((e) => e.type === 'Expense')
     );
     return computeInsights({
       m: curScoped,
       prev: prevScoped,
       today,
-      fmt: formatEGP,
+      fmt: formatAmt,
       monthName: mName,
       budget: monthlyBudget,
       history,
@@ -351,7 +368,7 @@ function LegacyInsightsView({
                   className={`text-[20px] font-extrabold tabular-nums mt-0.5`}
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  <Priv on={privacyBlur} mask="••••"><NumberFlow value={donutCenterAmount} format={{ maximumFractionDigits: 0 }} /></Priv>
+                  <Priv on={privacyBlur} mask="••••"><NumberFlow value={donutCenterAmount} format={{ maximumFractionDigits: 2 }} /></Priv>
                 </span>
                 <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
                   {currency}
@@ -380,7 +397,7 @@ function LegacyInsightsView({
                       </span>
                     </div>
                     <span className="text-[11px] font-bold tabular-nums shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                      <Priv on={privacyBlur} mask="••">{`${seg.pct}%`}</Priv>
+                      <Priv on={privacyBlur} mask="••%">{`${seg.pct}%`}</Priv>
                     </span>
                   </button>
                 );
@@ -397,10 +414,13 @@ function LegacyInsightsView({
             Daily Avg
           </div>
           <div className={`text-[20px] font-extrabold tabular-nums mt-0.5`}>
-            <Priv on={privacyBlur} mask="••••"><NumberFlow value={dailyAvg} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
+            <Priv on={privacyBlur} mask="••••"><NumberFlow value={dailyAvg} format={{ maximumFractionDigits: 2 }} /></Priv>{' '}
             <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
               {currency}
             </span>
+          </div>
+          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {daysLabel}
           </div>
         </div>
 
@@ -421,13 +441,13 @@ function LegacyInsightsView({
             Largest Spend
           </div>
           <div className={`text-[20px] font-extrabold tabular-nums mt-0.5`}>
-            <Priv on={privacyBlur} mask="••••"><NumberFlow value={largestTx.amount} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
+            <Priv on={privacyBlur} mask="••••"><NumberFlow value={largestTx.amount} format={{ maximumFractionDigits: 2 }} /></Priv>{' '}
             <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
               {currency}
             </span>
           </div>
           <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-            {largestTx.seller || largestTx.title}
+            <Priv on={privacyBlur} mask="••••••">{largestTx.seller || largestTx.title}</Priv>
           </div>
         </div>
 
@@ -435,11 +455,13 @@ function LegacyInsightsView({
           <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
             Savings Rate
           </div>
-          <div className="text-[20px] font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--positive)' }}>
-            <Priv on={privacyBlur} mask="••%"><NumberFlow value={savingsRate} suffix="%" format={{ maximumFractionDigits: 0 }} /></Priv>
+          <div className="text-[20px] font-extrabold tabular-nums mt-0.5" style={{ color: savingsRate === null || privacyBlur ? 'var(--text-muted)' : 'var(--positive)' }}>
+            <Priv on={privacyBlur} mask="••%">
+              {savingsRate === null ? '—' : <NumberFlow value={savingsRate} suffix="%" format={{ maximumFractionDigits: 0 }} />}
+            </Priv>
           </div>
           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            of monthly income
+            {savingsRate === null ? 'No real income' : 'of real income'}
           </div>
         </div>
       </div>
@@ -452,7 +474,7 @@ function LegacyInsightsView({
               {activeBar?.fullLabel}
             </div>
             <div className={`text-[17px] font-extrabold tabular-nums`}>
-              <Priv on={privacyBlur} mask="••••"><NumberFlow value={activeBar?.value || 0} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
+              <Priv on={privacyBlur} mask="••••"><NumberFlow value={activeBar?.value || 0} format={{ maximumFractionDigits: 2 }} /></Priv>{' '}
               <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
                 {currency}
               </span>
@@ -515,7 +537,7 @@ function LegacyInsightsView({
                   <motion.div
                     initial={prefersReducedMotion ? false : { height: 0 }}
                     animate={{
-                      height: `${hPct}%`,
+                      height: privacyBlur ? '45%' : `${hPct}%`,
                       scaleX: !prefersReducedMotion && focusIdx === i ? 1.12 : 1,
                     }}
                     transition={
@@ -528,8 +550,8 @@ function LegacyInsightsView({
                     }
                     className="w-full max-w-[28px] rounded-t-lg"
                     style={{
-                      backgroundColor: active ? 'var(--accent)' : 'var(--bg-pill)',
-                      opacity: active ? 1 : 0.78,
+                      backgroundColor: privacyBlur ? 'var(--border-subtle)' : (active ? 'var(--accent)' : 'var(--bg-pill)'),
+                      opacity: privacyBlur ? 0.45 : (active ? 1 : 0.78),
                     }}
                   />
                 </div>
@@ -649,7 +671,7 @@ function LegacyInsightsView({
                   </div>
                   <div className="text-[11px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                     <span className={`font-bold`} style={{ color: 'var(--text-primary)' }}>
-                      <Priv on={privacyBlur} mask="••••"><NumberFlow value={activePlaceObj.total} format={{ maximumFractionDigits: 0 }} /> {currency}</Priv>
+                      <Priv on={privacyBlur} mask="••••"><NumberFlow value={activePlaceObj.total} format={{ maximumFractionDigits: 2 }} /> {currency}</Priv>
                     </span>{' '}
                     across {activePlaceObj.count} {activePlaceObj.count === 1 ? 'visit' : 'visits'}
                   </div>
@@ -702,7 +724,7 @@ function LegacyInsightsView({
               >
                 <div className="flex items-center justify-between text-[12px] mb-1">
                   <span className="font-semibold truncate pr-2" style={{ color: 'var(--text-primary)' }}>
-                    {m.name}{' '}
+                    <Priv on={privacyBlur} mask="••••••">{m.name}</Priv>{' '}
                     <span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
                       ({m.n}×)
                     </span>
@@ -714,7 +736,7 @@ function LegacyInsightsView({
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
                   <motion.div
                     initial={prefersReducedMotion ? false : { width: 0 }}
-                    animate={{ width: `${Math.round((m.amt / maxMerchant) * 100)}%` }}
+                    animate={{ width: privacyBlur ? '100%' : `${Math.round((m.amt / maxMerchant) * 100)}%` }}
                     transition={
                       prefersReducedMotion
                         ? { duration: 0 }
@@ -724,7 +746,10 @@ function LegacyInsightsView({
                           }
                     }
                     className="h-full rounded-full"
-                    style={{ backgroundColor: 'var(--accent)' }}
+                    style={{
+                      backgroundColor: privacyBlur ? 'var(--border-subtle)' : 'var(--accent)',
+                      opacity: privacyBlur ? 0.45 : 1,
+                    }}
                   />
                 </div>
               </motion.button>
@@ -774,10 +799,23 @@ function LegacyInsightsView({
         </div>
 
         {!smartInsights.enough ? (
-          <div className="text-[12px] py-3 text-center" style={{ color: 'var(--text-muted)' }}>
-            {insightScope === 'all'
-              ? 'Add a few more expenses across months to unlock pattern insights.'
-              : `Add at least 3 expenses in ${monthShort} to spot patterns.`}
+          <div className="py-3 text-center space-y-2">
+            <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              {insightScope === 'all'
+                ? 'Add at least 3 expenses across months to unlock pattern insights.'
+                : `Add at least 2 expenses in ${monthShort} to spot patterns.`}
+            </div>
+            {insightScope === 'month' && (
+              <button
+                type="button"
+                data-testid="insights-view-all-time"
+                onClick={() => setInsightScope('all')}
+                className="px-3 py-1 rounded-full text-[11px] font-bold"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                View All Time
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2">

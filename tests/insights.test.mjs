@@ -148,5 +148,55 @@ ok(!computeAllTime({ months: [{ key: '2026-04', entries: months[0].entries.slice
   ok(tm.length === 2 && tm[0].name === 'Carrefour' && tm[0].amt === 500 && tm[0].n === 2 && tm[1].name === 'Uber', 'top merchants: same name merged ignoring case, blanks and income skipped');
 }
 
+// ---- QA #3/#5/#8: real income filtering, lower thresholds, and online/non-physical detection
+{
+  const { isNonPhysicalOrOnlineEntry } = await import('../js/util.js');
+  // 2-expense monthly threshold & 3-expense all-time threshold
+  const twoExp = { key: '2026-10', entries: [E('2026-10-02', 'Coffee', 50, 'Food', 'Coffee'), E('2026-10-03', 'Lunch', 120, 'Food', 'Dining Out')] };
+  ok(run(twoExp, null, '2026-10-10').enough === true, 'monthly insights unlock at 2 expenses');
+  ok(run({ key: '2026-10', entries: [E('2026-10-02', 'Coffee', 50, 'Food', 'Coffee')] }, null, '2026-10-10').enough === false, 'monthly insights stay off at 1 expense');
+  ok(computeAllTime({ months: [{ key: '2026-10', entries: [...twoExp.entries, E('2026-10-04', 'Bus', 30, 'Transport', 'Public Transit')] }], today: '2026-10-10', fmt, monthName }).enough === true, 'all-time insights unlock at 3 expenses');
+  ok(computeAllTime({ months: [twoExp], today: '2026-10-10', fmt, monthName }).enough === false, 'all-time insights stay off at 2 expenses');
+
+  // real-income exclusion (_inflowKind and text heuristics)
+  const mixed = {
+    key: '2026-10',
+    entries: [
+      { ...E('2026-10-01', 'Salary', 1000, 'Income', 'Income', 'Income'), _inflowKind: 'realIncome' },
+      { ...E('2026-10-02', 'Card payment', 5000, 'Income', 'Income', 'Income'), _inflowKind: 'cardPayment' },
+      { ...E('2026-10-03', 'Amazon refund', 400, 'Income', 'Income', 'Income'), _inflowKind: 'refund' },
+      E('2026-10-04', 'Settlement CIB', 2000, 'Income', 'Income', 'Income'),
+      E('2026-10-05', 'Cashback reward', 200, 'Income', 'Income', 'Income'),
+      E('2026-10-06', 'Groceries', 250, 'Food', 'Groceries'),
+      E('2026-10-07', 'Coffee', 50, 'Food', 'Coffee'),
+    ],
+  };
+  const rMix = run(mixed, null, '2026-10-10');
+  const savedMix = find(rMix, 'saved');
+  ok(savedMix && /70%/.test(savedMix.badge || savedMix.title), `real income excludes card payments & refunds (saved ${savedMix && (savedMix.badge || savedMix.title)})`);
+
+  const allTimeMixed = computeAllTime({
+    months: [{ key: '2026-10', entries: [
+      { ...E('2026-10-02', 'Card payment', 5000, 'Income', 'Income', 'Income'), _inflowKind: 'cardPayment' },
+      E('2026-10-03', 'Merchant refund', 300, 'Income', 'Income', 'Income'),
+      E('2026-10-04', 'A', 100, 'Food', 'Groceries'),
+      E('2026-10-05', 'B', 100, 'Food', 'Coffee'),
+      E('2026-10-06', 'C', 100, 'Food', 'Dining Out'),
+    ] }],
+    today: '2026-10-10',
+    fmt,
+    monthName,
+  });
+  ok(!find(allTimeMixed, 'saved') && !find(allTimeMixed, 'over'), 'all-time ignores card payments & refunds as income');
+
+  // isNonPhysicalOrOnlineEntry
+  ok(isNonPhysicalOrOnlineEntry({ type: 'Expense', seller: 'Amazon Marketpl', description: 'Cable', category: 'Shopping', sub: 'Electronics' }) === true, 'Amazon is non-physical/online');
+  ok(isNonPhysicalOrOnlineEntry({ type: 'Expense', seller: 'Netflix', description: 'Plan', category: 'Subscriptions', sub: 'Netflix' }) === true, 'Netflix/Subscriptions is non-physical/online');
+  ok(isNonPhysicalOrOnlineEntry({ type: 'Expense', source: 'sms', seller: 'Local Shop', category: 'Food', sub: 'Groceries' }) === true, 'SMS source is blocked from auto-location');
+  ok(isNonPhysicalOrOnlineEntry({ type: 'Expense', seller: 'Bank', category: '', sub: '' }, { ledgerMeta: { txType: 'fee' } }) === true, 'fee ledgerMeta is non-physical/online');
+  ok(isNonPhysicalOrOnlineEntry({ type: 'Expense', seller: 'Cafe Nero', description: 'Latte', category: 'Food', sub: 'Coffee' }) === false, 'physical cafe purchase allows location');
+  ok(isNonPhysicalOrOnlineEntry({ type: 'Expense', seller: 'Mobil Station', description: 'Fuel - Haval', category: 'Transport', sub: 'Fuel' }) === false, 'physical fuel purchase allows location');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

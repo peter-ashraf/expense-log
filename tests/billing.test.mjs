@@ -3112,5 +3112,114 @@ await check('34. BUG 4 & BUG 5 UI contracts: categories hidden for non-purchases
   assert.ok(stmtSheet.includes("category: unexplainedDiff > 0 ? '' : 'Income'"));
 });
 
+await check('35. QA #2/#4/#8: anchor diff, Stage B today preview, JSON backup round-trip, and calendar split gross/refunds', async () => {
+  // 1) computeCalendarVsBillingSplit when refunds exceed purchases before cutoff
+  const splitCard = billing.createCardConfig({ id: 'c-sp', cutoffDay: 8, dueDay: 5 });
+  const split = billing.computeCalendarVsBillingSplit({
+    card: splitCard,
+    calendarMonthKey: '2026-12',
+    transactions: [
+      { id: 'p1', txType: 'purchase', transactionDate: '2026-12-02', amountPiasters: 10000 },
+      { id: 'r1', txType: 'refund', transactionDate: '2026-12-05', amountPiasters: 25000 },
+      { id: 'p2', txType: 'purchase', transactionDate: '2026-12-15', amountPiasters: 40000 },
+    ],
+  });
+  assert.equal(split.beforeCutoff.gross, 10000);
+  assert.equal(split.beforeCutoff.total, 10000);
+  assert.equal(split.beforeCutoff.refunds, 25000);
+  assert.equal(split.beforeCutoff.net, -15000);
+  assert.equal(split.beforeCutoff.count, 1);
+  assert.equal(split.beforeCutoff.refundCount, 1);
+  assert.equal(split.afterCutoff.gross, 40000);
+  assert.equal(split.afterCutoff.total, 40000);
+  assert.equal(split.calendarTotal, 50000);
+  assert.equal(split.calendarRefunds, 25000);
+  assert.equal(split.calendarNet, 25000);
+
+  // 2) previewCardRulesChange with nextLegacyAnchor + previewStageBSeedSetup as-of-today + JSON backup round-trip
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-qa', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    months: ['2026-11', '2026-12'],
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8, balanceAnchor: 1200, balanceAnchorDate: '2026-11-10' },
+      { name: 'Cash', type: 'cash', limit: 500, archived: false },
+    ],
+    entries: [
+      { id: 'e-nov-1', date: '2026-11-05', description: 'Closed Purchase', amount: 1000, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+      { id: 'e-nov-pay', date: '2026-11-25', description: 'Payment', amount: 1200, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'e-dec-1', date: '2026-12-03', description: 'Dec Purchase', amount: 450, type: 'Expense', category: 'Food', sub: 'Dining Out', account: 'CIB Platinum' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'e-nov-1', cardId: 'c-qa', txType: 'purchase', status: 'confirmed', statementKey: '2026-11', transactionDate: '2026-11-05', effectiveDate: '', needsReview: false, manualStatementOverride: false, notes: '' },
+      { entryId: 'e-nov-pay', cardId: 'c-qa', txType: 'payment', status: 'confirmed', statementKey: '2026-12', transactionDate: '2026-11-25', effectiveDate: '2026-11-25', needsReview: false, manualStatementOverride: false, notes: '' },
+      { entryId: 'e-dec-1', cardId: 'c-qa', txType: 'purchase', status: 'confirmed', statementKey: '2026-12', transactionDate: '2026-12-03', effectiveDate: '', needsReview: false, manualStatementOverride: false, notes: '' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  await store.sync();
+  try {
+    const rulesPrev = store.previewCardRulesChange('c-qa', null, '2026-12-20', {
+      nextLegacyAnchor: { amountPiasters: 300000, date: '2026-11-10' },
+    });
+    assert.equal(rulesPrev.anchorChanged, true);
+    assert.equal(rulesPrev.hasImpact, true);
+    assert.ok(rulesPrev.affectedStatements.length > 0, 'anchor change lists affected statements');
+    assert.equal(rulesPrev.rewritesHistoricalStatements, true);
+    assert.equal(rulesPrev.rewritesPaidStatements, true);
+
+    const stageBPrev = store.previewStageBSeedSetup({
+      cardId: 'c-qa',
+      seedStatementKey: '2026-11',
+      seedDate: '2026-11-08',
+      seedDueDate: '2026-12-05',
+      openingBalanceSeed: 200000,
+      asOfDate: '2026-12-20',
+    });
+    assert.equal(stageBPrev.diff.asOfDate, '2026-12-20');
+    assert.equal(stageBPrev.diff.hadLegacyAnchor, true);
+    assert.equal(typeof stageBPrev.diff.dueNextBefore, 'number');
+    assert.equal(typeof stageBPrev.diff.dueNextAfter, 'number');
+    assert.equal(typeof stageBPrev.diff.currentCycleBefore, 'number');
+    assert.equal(typeof stageBPrev.diff.currentCycleAfter, 'number');
+    assert.equal(stageBPrev.diff.totalOwedDelta, stageBPrev.diff.totalOwedAfter - stageBPrev.diff.totalOwedBefore);
+
+    // JSON backup round-trip through store.js + demoTransport
+    const snapshotJson = store.exportFullJsonSnapshot();
+    const addedId = store.addEntry({
+      date: '2026-12-18',
+      description: 'Temp Mutated Entry',
+      amount: 777,
+      type: 'Expense',
+      category: 'Food',
+      sub: 'Coffee',
+      account: 'Cash',
+    });
+    store.deleteEntry('e-dec-1');
+    await store.sync();
+    const mutatedView = store.view();
+    assert.ok(mutatedView.by['2026-12'].entries.some((e) => e.id === addedId));
+    assert.ok(!mutatedView.by['2026-12'].entries.some((e) => e.id === 'e-dec-1'));
+
+    const restorePreview = store.previewJsonSnapshotRestore(snapshotJson);
+    assert.ok(restorePreview && restorePreview.counts);
+    assert.equal(restorePreview.counts.entriesAdded, 1);
+    assert.equal(restorePreview.counts.entriesRemoved, 1);
+    await store.applyJsonSnapshotRestore(snapshotJson, { confirmed: true });
+    await store.sync();
+
+    const restoredView = store.view();
+    assert.ok(!restoredView.by['2026-12'].entries.some((e) => e.id === addedId), 'mutated entry removed after restore');
+    assert.ok(restoredView.by['2026-12'].entries.some((e) => e.id === 'e-dec-1'), 'deleted entry restored after restore');
+    const restoredBv = store.billingView();
+    assert.equal(restoredBv.cards.length, 1);
+    assert.equal(restoredBv.ledgerMeta['e-dec-1']?.txType, 'purchase');
+  } finally {
+    await store.disconnect();
+  }
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

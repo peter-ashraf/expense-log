@@ -18,7 +18,7 @@ function groupBy(list, keyFn) {
   return [...m.values()].sort((a, b) => b.amt - a.amt);
 }
 
-const NON_INCOME_PAY_RE = /(?:card|credit card|statement|bill)\s+payment|سداد/i;
+const NON_INCOME_PAY_RE = /(?:card|credit card|statement|bill)\s+payment|\bsettlement\b|سداد/i;
 const NON_INCOME_REFUND_RE = /\b(refund|cashback|reversal|chargeback|return(?:ed)?)\b|استرداد|مرتجع/i;
 export function isRealIncomeEntry(e) {
   if (!e || e.type !== 'Income' || e.converted) return false;
