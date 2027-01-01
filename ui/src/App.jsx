@@ -46,6 +46,7 @@ import PaymentSimulatorSheet from './components/billing/PaymentSimulatorSheet';
 import DueNextDiagnosticSheet from './components/billing/DueNextDiagnosticSheet';
 import NeedsReviewSheet from './components/billing/NeedsReviewSheet';
 import LockedStatementModal from './components/billing/LockedStatementModal';
+import ErrorBoundary from './components/ErrorBoundary';
 
 const TAB_ORDER = { home: 0, activity: 1, insights: 2, settings: 3 };
 
@@ -133,7 +134,14 @@ export default function App() {
   const [entryPresetType, setEntryPresetType] = useState('');
   const [paySimState, setPaySimState] = useState({ open: false, cardId: null });
   const [auditState, setAuditState] = useState({ open: false, cardId: null });
-  const [reviewState, setReviewState] = useState({ open: false, tab: 'review' });
+  const [reviewState, setReviewState] = useState({ open: false, tab: 'review', focusEntryId: null });
+  const openReviewSheet = (arg) => {
+    if (arg && typeof arg === 'object') {
+      setReviewState({ open: true, tab: arg.tab || 'review', focusEntryId: arg.entryId || null });
+    } else {
+      setReviewState({ open: true, tab: arg || 'review', focusEntryId: null });
+    }
+  };
   const [editingTx, setEditingTx] = useState(null);
   const [instTarget, setInstTarget] = useState(null);   // { tx } to convert, or { plan } to manage
   const [initialQuickText, setInitialQuickText] = useState('');
@@ -845,6 +853,7 @@ export default function App() {
                     data-screen-tab={activeTab}
                     className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain no-scrollbar scroll-fade-y"
                   >
+                    <ErrorBoundary title="This tab ran into a problem" resetKeys={[activeTab]}>
               {activeTab === 'home' && (
                 <HomeView
                   concept={concept}
@@ -942,7 +951,7 @@ export default function App() {
                     setEntryPresetType('fee');
                     setSheetOpen(true);
                   }}
-                  onOpenReview={(tab) => setReviewState({ open: true, tab: tab || 'review' })}
+                  onOpenReview={openReviewSheet}
                 />
               )}
 
@@ -1028,9 +1037,10 @@ export default function App() {
                   setInstThreshold={(n) => store.saveSettings({ instThreshold: n })}
                   onOpenPlan={openPlan}
                   billingCtx={billingCtx}
-                  onOpenReview={(tab) => setReviewState({ open: true, tab: tab || 'review' })}
+                  onOpenReview={openReviewSheet}
                 />
               )}
+                    </ErrorBoundary>
                   </motion.div>
                 </AnimatePresence>
               </div>
@@ -1135,7 +1145,7 @@ export default function App() {
             currency={currency}
             privacyBlur={privacyBlur}
             isReadOnly={isReadOnly}
-            onOpenReview={(tab) => setReviewState({ open: true, tab: tab || 'review' })}
+            onOpenReview={openReviewSheet}
             onClose={() => setAuditState({ open: false, cardId: null })}
           />
         )}
@@ -1145,6 +1155,7 @@ export default function App() {
           <NeedsReviewSheet
             open={reviewState.open}
             initialTab={reviewState.tab}
+            focusEntryId={reviewState.focusEntryId}
             billingCtx={billingCtx}
             currency={currency}
             privacyBlur={privacyBlur}
@@ -1156,7 +1167,7 @@ export default function App() {
               setEditingTx(null);
               setSheetOpen(true);
             }}
-            onClose={() => setReviewState({ open: false, tab: 'review' })}
+            onClose={() => setReviewState({ open: false, tab: 'review', focusEntryId: null })}
           />
         )}
 

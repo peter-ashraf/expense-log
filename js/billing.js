@@ -233,6 +233,31 @@ export const FEE_TYPES = Object.freeze([
   { id: 'other', label: 'Other fee' },
 ]);
 
+const PAYMENT_HINT_RE = /(?:^|[\s\-_/.,;:()#])(settlement|card\s*payment|payment\s*received|bill\s*payment|cc\s*payment|credit\s*card\s*payment|repayment|payment|settle|سداد|تسديد|دفعة|دفع)(?:$|[\s\-_/.,;:()#])/i;
+const STRONG_PAYMENT_HINT_RE = /(settlement|card\s*payment|cc\s*payment|credit\s*card\s*payment|bill\s*payment|repayment|سداد|تسديد)/i;
+const REFUND_HINT_RE = /(?:^|[\s\-_/.,;:()#])(refund|return(?:ed)?|reversal|reversed|cashback|cash\s*back|chargeback|rebate|استرداد|مرتجع|استرجاع|كاش\s*باك)(?:$|[\s\-_/.,;:()#])/i;
+
+export function detectCreditHint(entry) {
+  if (!entry) return null;
+  const hay = [
+    entry.description,
+    entry.seller,
+    entry.title,
+    entry.note,
+    entry.notes,
+    entry.category,
+    entry.sub,
+    entry.subCategory,
+  ].filter(Boolean).join(' ');
+  if (!hay.trim()) return null;
+  const isPay = PAYMENT_HINT_RE.test(hay);
+  const isRef = REFUND_HINT_RE.test(hay);
+  if (isPay && !isRef) return 'payment';
+  if (isRef && !isPay) return 'refund';
+  if (isPay && isRef) return STRONG_PAYMENT_HINT_RE.test(hay) ? 'payment' : 'refund';
+  return null;
+}
+
 function optionalNonNegInt(val, field) {
   if (val === '' || val === null || val === undefined) return null;
   const n = Number(val);
@@ -669,7 +694,10 @@ export function computeCardBilling({
         });
         continue;
       }
-      let pKey = statementFor(effDate, cfg, metaMap).key;
+      const computedPayKey = statementFor(effDate, cfg, metaMap).key;
+      let pKey = (t.manualStatementOverride && isValidStatementKey(t.statementKey))
+        ? t.statementKey
+        : computedPayKey;
       if (hasSeed && pKey <= seedKey) pKey = firstPostSeedKey;
       ensureBucket(pKey).payments.push({
         id,

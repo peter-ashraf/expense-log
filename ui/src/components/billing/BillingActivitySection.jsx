@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, AlertTriangle, Check, Layers, Pencil, Trash2, Lock, Sparkles } from 'lucide-react';
+import { Plus, AlertTriangle, Check, Layers, Pencil, Trash2, Lock, Sparkles, Undo2, X, ArrowLeftRight } from 'lucide-react';
 import { appToast as toast } from '../../lib/motionConfig';
 import { billing, store } from '../../lib/bridge';
 import Priv from '../Priv';
@@ -20,7 +20,15 @@ export default function BillingActivitySection({
   const [mode, setMode] = useState('statement'); // 'statement' | 'chrono' | 'fees'
   const [adjustingFeeId, setAdjustingFeeId] = useState(null);
   const [adjustAmt, setAdjustAmt] = useState('');
-  const { statementGroups, feesLedger, needsReviewCount = 0, fmtMoney, fmtShortDate, runWithLockGuard } = billingCtx;
+  const { statementGroups, feesLedger, needsReviewCount = 0, lastReviewUndo = null, fmtMoney, fmtShortDate, runWithLockGuard } = billingCtx;
+
+  const handleUndoReviewBatch = () => {
+    if (!lastReviewUndo) return;
+    const res = runWithLockGuard(() => store.undoReviewBatch(lastReviewUndo.id), 'undo review batch');
+    if (res.ok && res.result?.restored) {
+      toast.success(`Restored ${res.result.restoredCount} ${res.result.restoredCount === 1 ? 'entry' : 'entries'}`);
+    }
+  };
 
   const handleConfirmReview = (tx, txType) => {
     const res = runWithLockGuard(() => {
@@ -59,6 +67,50 @@ export default function BillingActivitySection({
 
   return (
     <div className="space-y-3" data-testid="billing-activity-section">
+      {/* Undo last Review Entries batch */}
+      {lastReviewUndo && !isReadOnly && (
+        <div
+          data-testid="activity-undo-review-banner"
+          className="w-full rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2"
+          style={{
+            backgroundColor: 'var(--bl-accent-soft)',
+            borderColor: 'color-mix(in srgb, var(--bl-accent) 42%, var(--bl-border))',
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Undo2 size={15} className="shrink-0" style={{ color: 'var(--bl-accent)' }} />
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-extrabold truncate" style={{ color: 'var(--bl-text)' }}>
+                Applied review ({lastReviewUndo.count})
+              </div>
+              <div className="text-[10.5px] truncate" style={{ color: 'var(--bl-text-2)' }}>
+                Restore previous type, statement &amp; review status
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="btn-undo-review-batch"
+              onClick={handleUndoReviewBatch}
+              className="px-2.5 py-1 rounded-full text-[11px] font-extrabold"
+              style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              onClick={() => store.clearLastReviewUndo()}
+              aria-label="Dismiss undo banner"
+              className="p-1 rounded-full"
+              style={{ color: 'var(--bl-text-2)' }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Compact Needs Review Banner */}
       {needsReviewCount > 0 && !isReadOnly && onOpenReview && (
         <button
@@ -225,6 +277,24 @@ export default function BillingActivitySection({
                                       style={{ backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-accent)' }}
                                     >
                                       <Layers size={11} />
+                                    </button>
+                                  )}
+                                  {isCredit && onOpenReview && (
+                                    <button
+                                      type="button"
+                                      data-testid={`reclassify-tx-${tx.id}`}
+                                      onClick={() => onOpenReview({ tab: 'review', entryId: tx.id })}
+                                      title="Reclassify refund / payment or move statement"
+                                      aria-label={`Reclassify ${tx.title}`}
+                                      className="px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 border"
+                                      style={{
+                                        backgroundColor: 'var(--bl-accent-soft)',
+                                        borderColor: 'color-mix(in srgb, var(--bl-accent) 35%, var(--bl-border))',
+                                        color: 'var(--bl-accent)',
+                                      }}
+                                    >
+                                      <ArrowLeftRight size={10} />
+                                      <span>Reclassify</span>
                                     </button>
                                   )}
                                   <button

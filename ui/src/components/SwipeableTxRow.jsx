@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Priv from './Priv';
 import { motion, useMotionValue, useTransform, animate } from 'motion/react';
 import { scaleSpring, useAnimSpeed } from '../lib/motionConfig';
-import { Pencil, Trash2, MapPin, Check, Layers, AlertTriangle } from 'lucide-react';
+import { Pencil, Trash2, MapPin, Check, Layers, AlertTriangle, ArrowLeftRight } from 'lucide-react';
 import CategoryIcon from './CategoryIcon';
 import { formatAmt } from '../lib/helpers';
 import { resolveSwipeSnap, SWIPE_WIDTHS } from '../lib/swipeSnap';
@@ -16,6 +16,7 @@ export default function SwipeableTxRow({
   onEdit,
   onDelete,
   onInstallments,   // card expenses: swipe right → convert to installments (or open the plan)
+  onReclassify,     // card refund/payment: open resolution sheet
   privacyBlur = false,
   selectMode = false,
   isSelected = false,
@@ -366,6 +367,26 @@ export default function SwipeableTxRow({
             </div>
           ) : (
             <div className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>{currency}</div>
+          )}
+          {onReclassify && !isViewer && !selectMode && (
+            <button
+              type="button"
+              data-testid={`reclassify-chrono-${tx.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onReclassify(tx);
+              }}
+              aria-label={`Reclassify ${tx.title}`}
+              className="mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 border"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'color-mix(in srgb, var(--accent) 35%, var(--border-subtle))',
+                color: 'var(--accent)',
+              }}
+            >
+              <ArrowLeftRight size={9} />
+              <span>Reclassify</span>
+            </button>
           )}
         </div>
       </motion.div>

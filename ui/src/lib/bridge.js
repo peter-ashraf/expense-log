@@ -403,10 +403,20 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
   runtimeStarted = true;
 
   fitApp();
-  const onResize = () => fitApp();
-  const onOrient = () => setTimeout(fitApp, 250);
+  const setVvh = () => {
+    const vv = window.visualViewport;
+    const h = vv ? Math.round(vv.height) : window.innerHeight;
+    const top = vv ? Math.round(vv.offsetTop) : 0;
+    document.documentElement.style.setProperty('--vvh', `${h}px`);
+    document.documentElement.style.setProperty('--vv-top', `${top}px`);
+  };
+  setVvh();
+  const onResize = () => { fitApp(); setVvh(); };
+  const onOrient = () => setTimeout(() => { fitApp(); setVvh(); }, 250);
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', onOrient);
+  window.visualViewport?.addEventListener('resize', setVvh);
+  window.visualViewport?.addEventListener('scroll', setVvh);
 
   let rescueTimer = setTimeout(() => bootRescue(false), 9000);
 
@@ -731,6 +741,8 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
     clearTimeout(rescueTimer);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('orientationchange', onOrient);
+    window.visualViewport?.removeEventListener('resize', setVvh);
+    window.visualViewport?.removeEventListener('scroll', setVvh);
     window.removeEventListener('online', autoSync);
     document.removeEventListener('visibilitychange', onVis);
     clearInterval(iv);

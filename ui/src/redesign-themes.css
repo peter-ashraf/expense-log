@@ -1669,7 +1669,7 @@ html[data-redesign="on"][data-style="atelier"] .tt-modal-sheet {
   border-radius: 10px !important;
   border: 1px solid var(--tt-border-strong) !important;
   max-width: min(calc(100vw - 28px), 520px) !important;
-  max-height: 88dvh !important;
+  max-height: min(calc(var(--vvh, 100dvh) - 32px), 88dvh) !important;
 }
 
 html[data-redesign="on"][data-style="atelier"] .tt-modal-grabber {
