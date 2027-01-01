@@ -50,13 +50,17 @@ function computeFlightMetrics(targetSide, fallbackRect) {
 
 function buildBreakdown(entries, typeMode, catOrder = []) {
   const isInc = typeMode === 'income';
-  const filtered = entries.filter((tx) => tx.type === (isInc ? 'income' : 'expense'));
+  const filtered = entries.filter((tx) =>
+    isInc
+      ? tx.type === 'income'
+      : tx.type === 'expense' && !tx.isNonPurchase && Boolean(tx.category)
+  );
   const total = filtered.reduce((s, t) => s + t.amount, 0);
   const map = {};
   for (const tx of filtered) {
     const key = isInc
       ? (tx.description || '').trim() || 'Income'
-      : tx.category || 'Miscellaneous';
+      : tx.category;
     map[key] = (map[key] || 0) + tx.amount;
   }
   const R = 48;

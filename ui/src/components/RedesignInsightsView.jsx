@@ -19,6 +19,24 @@ import SlidingHighlight from './SlidingHighlight';
  * - Sage:     Unified Sanctuary KPI Card (Savings Capsule + Pills) → Organic Category Capsules → Full-Pill Bars
  * - Slate:    Bordered 4-Col Monospace Strip → 2×2 Console Grid (Category Matrix Table | Gridline Bars | Merchants Table | Log Diagnostics)
  */
+function filterPurchaseScoped(scopedObj, ledgerMeta) {
+  if (!scopedObj) return scopedObj;
+  const entries = (scopedObj.entries || []).filter((e) => {
+    if (e.type !== 'Expense') return true;
+    const metaType = ledgerMeta?.[e.id]?.txType;
+    if (metaType === 'fee' || metaType === 'interest' || metaType === 'cashAdvance') return false;
+    if (/-fee$|-settle$/.test(String(e.id || ''))) return false;
+    if (!e.category) return false;
+    return true;
+  });
+  const spent = Math.round(
+    entries
+      .filter((e) => e.type === 'Expense')
+      .reduce((s, e) => s + (e.converted ? 0 : (Number(e.amount) || 0)), 0) * 100
+  ) / 100;
+  return { ...scopedObj, entries, spent };
+}
+
 export default function RedesignInsightsView({
   concept,
   viewData,
@@ -32,6 +50,7 @@ export default function RedesignInsightsView({
   currency = 'EGP',
   privacyBlur = false,
   onNavigateActivity,
+  billingCtx = null,
 }) {
   const [selectedCat, setSelectedCat] = useState(null);
   const [trendMode, setTrendMode] = useState('7d');
@@ -46,13 +65,16 @@ export default function RedesignInsightsView({
   const isCurrent = month === today.slice(0, 7);
   const currentDay = isCurrent ? Math.max(1, Number(today.slice(8, 10))) : daysInMonth;
 
-  const monthExpenses = useMemo(() => monthEntries.filter((t) => t.type === 'expense'), [monthEntries]);
+  const monthExpenses = useMemo(() => monthEntries.filter((t) => t.type === 'expense' && !t.isNonPurchase), [monthEntries]);
   const monthIncome = useMemo(() => monthEntries.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0), [monthEntries]);
   const totalSpent = useMemo(() => monthExpenses.reduce((s, t) => s + t.amount, 0), [monthExpenses]);
 
   const catSegments = useMemo(() => {
     const map = {};
-    for (const tx of monthExpenses) map[tx.category] = (map[tx.category] || 0) + tx.amount;
+    for (const tx of monthExpenses) {
+      if (!tx.category) continue;
+      map[tx.category] = (map[tx.category] || 0) + tx.amount;
+    }
     const entries = Object.entries(map)
       .map(([cat, amount]) => ({
         cat,
@@ -89,7 +111,7 @@ export default function RedesignInsightsView({
     if (trendMode === '7d') {
       const endDay = isCurrent ? today : `${month}-${String(daysInMonth).padStart(2, '0')}`;
       const rawAllExp = allEntries
-        .filter((e) => e.type === 'expense' && (account === 'all' || e.account === account))
+        .filter((e) => e.type === 'expense' && !e.isNonPurchase && (account === 'all' || e.account === account))
         .map((e) => ({ date: e.date, type: 'Expense', amount: e.amount }));
       const wk = weeklySeries(rawAllExp, endDay);
       return wk.days.map((d) => ({
@@ -101,7 +123,7 @@ export default function RedesignInsightsView({
     const recent6 = [...months].reverse().slice(-6);
     return recent6.map((m) => {
       const spent = allEntries
-        .filter((e) => e.type === 'expense' && e.date.slice(0, 7) === m.key && (account === 'all' || e.account === account))
+        .filter((e) => e.type === 'expense' && !e.isNonPurchase && e.date.slice(0, 7) === m.key && (account === 'all' || e.account === account))
         .reduce((s, e) => s + e.amount, 0);
       return { label: util.keyShort(m.key), fullLabel: m.label, value: spent };
     });
@@ -116,7 +138,7 @@ export default function RedesignInsightsView({
   const realPlaces = useMemo(() => {
     const source =
       insightScope === 'all'
-        ? allEntries.filter((e) => e.type === 'expense' && (account === 'all' || e.account === account))
+        ? allEntries.filter((e) => e.type === 'expense' && !e.isNonPurchase && (account === 'all' || e.account === account))
         : monthExpenses;
     const map = new Map();
     for (const tx of source) {
@@ -142,22 +164,23 @@ export default function RedesignInsightsView({
   const smartInsights = useMemo(() => {
     const chronoMonths = [...months].reverse();
     const mName = (k) => util.keyLabel(k).split(' ')[0];
+    const lm = billingCtx?.ledgerMeta;
     if (insightScope === 'all') {
       return computeAllTime({
-        months: chronoMonths.map((mo) => ({ key: mo.key, entries: scopedMonth(viewData, mo.key, account).entries })),
+        months: chronoMonths.map((mo) => ({ key: mo.key, entries: filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm).entries })),
         today,
         fmt: formatEGP,
         monthName: mName,
       });
     }
     const idx = chronoMonths.findIndex((mo) => mo.key === month);
-    const curScoped = scopedMonth(viewData, month, account);
-    const prevScoped = idx > 0 ? scopedMonth(viewData, chronoMonths[idx - 1].key, account) : null;
+    const curScoped = filterPurchaseScoped(scopedMonth(viewData, month, account), lm);
+    const prevScoped = idx > 0 ? filterPurchaseScoped(scopedMonth(viewData, chronoMonths[idx - 1].key, account), lm) : null;
     const history = chronoMonths.flatMap((mo) =>
-      scopedMonth(viewData, mo.key, account).entries.filter((e) => e.type === 'Expense')
+      filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm).entries.filter((e) => e.type === 'Expense')
     );
     return computeInsights({ m: curScoped, prev: prevScoped, today, fmt: formatEGP, monthName: mName, budget: monthlyBudget, history });
-  }, [insightScope, months, viewData, month, account, today, monthlyBudget]);
+  }, [insightScope, months, viewData, month, account, today, monthlyBudget, billingCtx?.ledgerMeta]);
 
   const toneColor = (tone) => (tone === 'good' ? 'var(--tt-ok)' : tone === 'warn' ? 'var(--tt-warn)' : 'var(--tt-accent)');
   const toneTag = (tone) => (tone === 'good' ? 'OK' : tone === 'warn' ? 'WARN' : 'INFO');

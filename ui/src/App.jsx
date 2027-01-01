@@ -417,6 +417,8 @@ export default function App() {
     currency,
   });
 
+  const enrichedAllEntriesUi = billingCtx.enrichedEntries;
+
   const scoped = useMemo(
     () => scopedMonth(view, activeMonthKey, account),
     [view, activeMonthKey, account]
@@ -426,6 +428,20 @@ export default function App() {
     () => (scoped.entries || []).map((e) => mapEntryToUi(e, view.pending)),
     [scoped, view.pending]
   );
+
+  const enrichedScopedEntriesUi = useMemo(
+    () => scopedEntriesUi.map(billingCtx.enrichEntry),
+    [scopedEntriesUi, billingCtx.enrichEntry]
+  );
+
+  const purchaseMonthSpent = useMemo(() => {
+    if (!billingCtx.billingActive) return scoped.spent || 0;
+    return Math.round(
+      enrichedScopedEntriesUi
+        .filter((tx) => tx.type === 'expense' && !tx.isNonPurchase)
+        .reduce((s, tx) => s + (Number(tx.amount) || 0), 0) * 100
+    ) / 100;
+  }, [billingCtx.billingActive, scoped.spent, enrichedScopedEntriesUi]);
 
   const mappedSubs = useMemo(
     () => (view.subs || []).map((s) => mapSubToUi(s, view)),
@@ -486,17 +502,18 @@ export default function App() {
       location: payload.location,
     };
     const billingOpts = payload.billingOpts || {};
+    const toastLabel = payload.description || payload.sub || payload.feeLabel || 'Entry';
     if (payload.id) {
       const res = billingCtx.runWithLockGuard(() => {
         store.updateEntry(payload.id, data, billingOpts);
-      }, `update "${payload.description || payload.sub}"`);
+      }, `update "${toastLabel}"`);
       if (res.ok) {
-        toast.success(`Updated "${payload.description || payload.sub}"`);
+        toast.success(`Updated "${toastLabel}"`);
         setMonth(util.monthKeyOf(payload.date));
       }
       return res.ok;
     } else {
-      const res = billingCtx.runWithLockGuard(() => store.addEntry(data, billingOpts), `add "${payload.description || payload.sub}"`);
+      const res = billingCtx.runWithLockGuard(() => store.addEntry(data, billingOpts), `add "${toastLabel}"`);
       if (!res.ok) return false;
       const newId = res.result;
       if (payload.convertAfter) {
@@ -520,7 +537,7 @@ export default function App() {
           }
         });
       }
-      if (!payload.convertAfter) toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
+      if (!payload.convertAfter) toast.success(`Added ${toastLabel} (${payload.amount} ${currency})`);
       setMonth(util.monthKeyOf(payload.date));
       return true;
     }
@@ -537,18 +554,27 @@ export default function App() {
 
   const handleCopyTx = (tx) => {
     const raw = tx.raw || tx;
+    const isFeeCopy = Boolean(tx.isFeeOrInterest);
+    const isCaCopy = Boolean(tx.isCashAdvance);
+    const copyMeta = tx.isCardEntry && (isFeeCopy || isCaCopy)
+      ? {
+          ...(tx.billingCard?.id ? { cardId: tx.billingCard.id } : {}),
+          txType: tx.txType,
+          ...(isFeeCopy && tx.feeType ? { feeType: tx.feeType } : {}),
+        }
+      : undefined;
     const res = billingCtx.runWithLockGuard(() => {
       store.addEntry({
         date: util.todayStr(),
         description: raw.description || tx.title,
         amount: raw.amount,
         type: raw.type || (tx.type === 'income' ? 'Income' : 'Expense'),
-        category: raw.category,
-        sub: raw.sub || tx.subCategory,
+        category: (isFeeCopy || isCaCopy) ? '' : raw.category,
+        sub: (isFeeCopy || isCaCopy) ? '' : (raw.sub || tx.subCategory),
         account: raw.account,
-        seller: raw.seller,
-        location: raw.location,
-      });
+        seller: isFeeCopy ? undefined : raw.seller,
+        location: isFeeCopy ? undefined : raw.location,
+      }, copyMeta);
     }, `copy "${tx.title}"`);
     if (res.ok) toast.success(`Copied "${tx.title}" to today`);
   };
@@ -830,8 +856,8 @@ export default function App() {
                   onSetTheme={(m) => store.saveSettings({ theme: m })}
                   userName={userName}
                   onSetUserName={setUserName}
-                  allEntries={allEntriesUi}
-                  monthSpent={scoped.spent || 0}
+                  allEntries={enrichedAllEntriesUi}
+                  monthSpent={purchaseMonthSpent}
                   effectiveBudget={effectiveBudget}
                   nextSub={nextSub}
                   hideMobileSubbar={false}
@@ -862,12 +888,12 @@ export default function App() {
                   month={activeMonthKey}
                   months={monthsList}
                   accounts={mappedAccounts}
-                  allEntries={allEntriesUi}
-                  monthEntries={scopedEntriesUi}
+                  allEntries={enrichedAllEntriesUi}
+                  monthEntries={enrichedScopedEntriesUi}
                   monthStart={scoped.start || 0}
                   monthAvailable={scoped.available || 0}
                   monthIncome={scoped.income || 0}
-                  monthSpent={scoped.spent || 0}
+                  monthSpent={purchaseMonthSpent}
                   effectiveBudget={effectiveBudget}
                   subscriptions={mappedSubs}
                   catOrder={view.categories?.order || []}
@@ -918,7 +944,7 @@ export default function App() {
                   account={account}
                   accounts={mappedAccounts}
                   categories={view.categories || { order: [], map: {} }}
-                  entries={allEntriesUi}
+                  entries={enrichedAllEntriesUi}
                   currency={currency}
                   searchQuery={actSearch}
                   setSearchQuery={setActSearch}
@@ -962,8 +988,8 @@ export default function App() {
                   month={activeMonthKey}
                   months={monthsList}
                   account={account}
-                  allEntries={allEntriesUi}
-                  monthEntries={scopedEntriesUi}
+                  allEntries={enrichedAllEntriesUi}
+                  monthEntries={enrichedScopedEntriesUi}
                   catOrder={view.categories?.order || []}
                   monthlyBudget={effectiveBudget}
                   currency={currency}
@@ -998,7 +1024,7 @@ export default function App() {
                   viewData={view}
                   accounts={mappedAccounts}
                   allAccounts={view.accounts || []}
-                  allEntries={allEntriesUi}
+                  allEntries={enrichedAllEntriesUi}
                   subscriptions={mappedSubs}
                   categories={view.categories || { order: [], map: {} }}
                   currency={currency}
@@ -1083,7 +1109,7 @@ export default function App() {
             activeAccount={account}
             accounts={mappedAccounts}
             categories={view.categories || { order: [], map: {} }}
-            allEntries={allEntriesUi}
+            allEntries={enrichedAllEntriesUi}
             fuelCutoff={fuelCutoff}
             fuelVehicles={fuelVehicles}
             fuelVehiclesKey={fuelVehiclesKey}
@@ -1196,7 +1222,7 @@ export default function App() {
           onClosed={() => setHiddenFlipTile(null)}
           monthLabel={monthObj.label || activeMonthKey}
           accountLabel={account === 'all' ? 'All accounts' : account}
-          entries={scopedEntriesUi}
+          entries={enrichedScopedEntriesUi}
           catOrder={view.categories?.order || []}
           currency={currency}
           privacyBlur={privacyBlur}

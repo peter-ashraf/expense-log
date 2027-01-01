@@ -119,7 +119,8 @@ export default function BillingHomeCards({
           : 'bl-chip-accent';
 
   const paidPct = Math.round((dueNext.paidRatio || 0) * 100);
-  const latestTx = monthEntries[0] || null;
+  const visibleMonthEntries = monthEntries.filter((tx) => !tx.isFeeOrInterest);
+  const latestTx = visibleMonthEntries[0] || null;
   const auditCardId = isAllCards ? (cards[0]?.id || 'all') : homeModel.card?.id;
 
   return (
@@ -577,7 +578,7 @@ export default function BillingHomeCards({
             )}
           </div>
           <span className="inline-flex items-center gap-0.5 text-[10.5px] font-bold shrink-0" style={{ color: 'var(--bl-accent)' }}>
-            <span>{monthEntries.length}</span>
+            <span>{visibleMonthEntries.length}</span>
             <ChevronRight size={12} />
           </span>
         </button>

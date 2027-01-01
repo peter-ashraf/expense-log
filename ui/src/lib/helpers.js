@@ -121,6 +121,7 @@ export function buildPaceSeries(entries, monthId, accountName, maxDay, daysInMon
   const daily = new Array(daysInMonth + 1).fill(0);
   for (const tx of entries) {
     if (tx.type !== 'expense' && tx.type !== 'Expense') continue;
+    if (tx.isNonPurchase) continue;
     if (getMonthKey(tx.date) !== monthId) continue;
     if (accountName && accountName !== 'all' && tx.account !== accountName) continue;
     const day = Number(String(tx.date || '').slice(8, 10));

@@ -2925,5 +2925,192 @@ await check('31. BUG 3: FEE_TYPES object shape + EntrySheet avoids raw object ch
   assert.ok(ebSrc.includes('getDerivedStateFromError'), 'ErrorBoundary implements getDerivedStateFromError');
 });
 
+await check('32. BUG 4: FX fee 27.86 dated 2026-12-08 with blank category/sub updates Dec statement fees & Due Next +27.86 exactly, Api.gs v20 accepts it, and category totals ignore non-purchases', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-fx', name: 'Platinum Card', accountName: 'Platinum Card', cutoffDay: 8, dueDay: 5, dueMonthOffset: 1 });
+  seedRemoteStore(makeBaseServer({
+    months: ['2026-11', '2026-12', '2027-01'],
+    accounts: [
+      { name: 'Platinum Card', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, dueDays: 28, balanceAnchor: null, balanceAnchorDate: '' },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'fx-base-1', date: '2026-11-20', description: 'Utility bill', amount: 1150, type: 'Expense', category: 'Bills', sub: 'Internet', account: 'Platinum Card' },
+      { id: 'fx-legacy-fee', date: '2026-12-05', description: 'Stamp Duty', amount: 25, type: 'Expense', category: 'Bills', sub: 'Fees', account: 'Platinum Card' },
+      { id: 'fx-pay-1', date: '2026-12-12', description: 'Card payment', amount: 500, type: 'Income', category: 'Income', sub: 'Income', account: 'Platinum Card' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'fx-base-1', cardId: 'c-fx', txType: 'purchase', statementKey: '2026-12', transactionDate: '2026-11-20' },
+      { entryId: 'fx-legacy-fee', cardId: 'c-fx', txType: 'fee', feeType: 'stampDuty', statementKey: '2026-12', transactionDate: '2026-12-05' },
+      { entryId: 'fx-pay-1', cardId: 'c-fx', txType: 'payment', statementKey: '2027-01', transactionDate: '2026-12-12', effectiveDate: '2026-12-12' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const before = store.getBillingSummary('c-fx', '2027-01-01');
+    const decBefore = before.statements.find((s) => s.key === '2026-12');
+    assert.ok(decBefore, '2026-12 statement exists');
+    assert.equal(decBefore.fees, 2500);
+    assert.equal(before.closedUnpaidTotal, 115000 + 2500 - 50000);
+
+    // Purchase category total excludes legacy Bills/Fees fee row.
+    const catTotalsOf = (entries, meta) => {
+      const m = {};
+      for (const e of entries) {
+        const mt = meta?.[e.id]?.txType;
+        if (e.type !== 'Expense' || !e.category || ['fee', 'interest', 'cashAdvance'].includes(mt)) continue;
+        m[e.category] = (m[e.category] || 0) + e.amount;
+      }
+      return m;
+    };
+    const beforeCats = catTotalsOf(
+      store.view().months.flatMap((mk) => store.view().by[mk].entries),
+      store.getState().billing.ledgerMeta
+    );
+    assert.equal(beforeCats.Bills, 1150, 'legacy Bills/Fees row excluded from Bills category total');
+
+    const feeId = store.addEntry(
+      {
+        date: '2026-12-08',
+        description: 'FX fee',
+        amount: 27.86,
+        type: 'Expense',
+        category: '',
+        sub: '',
+        account: 'Platinum Card',
+      },
+      {
+        cardId: 'c-fx',
+        txType: 'fee',
+        feeType: 'fxFee',
+        transactionDate: '2026-12-08',
+      }
+    );
+    await store.sync();
+
+    const after = store.getBillingSummary('c-fx', '2027-01-01');
+    const decAfter = after.statements.find((s) => s.key === '2026-12');
+    assert.equal(decAfter.fees - decBefore.fees, 2786, 'FX fee lands in 2026-12 statement fees');
+    assert.equal(after.closedUnpaidTotal - before.closedUnpaidTotal, 2786, 'Due Next increases by +27.86 exactly');
+    const savedEntry = store.view().by['2026-12'].entries.find((e) => e.id === feeId);
+    assert.equal(savedEntry.category, '');
+    assert.equal(savedEntry.sub, '');
+    assert.equal(store.getState().billing.ledgerMeta[feeId].txType, 'fee');
+    assert.equal(store.getState().billing.ledgerMeta[feeId].feeType, 'fxFee');
+    assert.equal(store.getState().billing.ledgerMeta[feeId].statementKey, '2026-12');
+
+    const afterCats = catTotalsOf(
+      store.view().months.flatMap((mk) => store.view().by[mk].entries),
+      store.getState().billing.ledgerMeta
+    );
+    assert.deepEqual(afterCats, beforeCats, 'category totals unchanged after adding FX fee');
+
+    // Confirm Api.gs v20 validate_() accepts blank category/sub on Expense rows.
+    const mk = makeApiGsMock();
+    const pushRes = mk.call('push', {
+      clientSchemaVersion: 2,
+      ops: [{
+        type: 'add',
+        id: 'gs-fx-fee',
+        opId: 'op-gs-fx',
+        ts: Date.now(),
+        data: { date: '2026-12-08', description: 'FX fee', amount: 27.86, type: 'Expense', category: '', sub: '', account: '' },
+      }],
+    });
+    assert.equal(pushRes.ok, true);
+    assert.equal((pushRes.rejected || []).length, 0, `Api.gs v20 should not reject blank-category fee: ${JSON.stringify(pushRes.rejected)}`);
+    const out = mk.call('pull', {});
+    assert.equal(out.ok, true);
+    const gsFee = (out.entries || []).find((e) => e.id === 'gs-fx-fee');
+    assert.ok(gsFee, `Api.gs v20 accepted FX fee with blank category/sub (got ${(out.entries || []).length} entries, months=${JSON.stringify(out.months)})`);
+    assert.equal(gsFee.category, '');
+    assert.equal(gsFee.sub, '');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('33. BUG 4: confirmPredictedFee defaults to blank category/sub and preserves templateId dedup', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-pf', name: 'Platinum Card', accountName: 'Platinum Card', cutoffDay: 8, dueDay: 5 });
+  const tpl = { id: 'tpl-pf', cardId: 'c-pf', name: 'FX markup', feeType: 'fxFee', amountPiasters: 1500, dayOfMonth: 8, enabled: true };
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Platinum Card', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 100000, dueDays: 28, balanceAnchor: null, balanceAnchorDate: '' },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card], recurringFeeTemplates: [tpl] },
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const before = store.getBillingSummary('c-pf', '2026-12-20');
+    assert.equal(before.predictedFees.length, 1);
+    const pf = before.predictedFees[0];
+    const pfMonth = String(pf.transactionDate || pf.date).slice(0, 7);
+    const id = store.confirmPredictedFee(pf);
+    const entry = store.view().by[pfMonth].entries.find((e) => e.id === id);
+    assert.ok(entry, 'confirmed fee entry saved in expected month');
+    assert.equal(entry.category, '');
+    assert.equal(entry.sub, '');
+    assert.equal(store.getState().billing.ledgerMeta[id].templateId, 'tpl-pf');
+    assert.equal(store.getBillingSummary('c-pf', '2026-12-20').predictedFees.length, 0);
+    assert.equal(store.getBillingSummary('c-pf', '2026-12-20').totalOwed, 1500);
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('34. BUG 4 & BUG 5 UI contracts: categories hidden for non-purchases, date preserved through Continue, non-purchases excluded everywhere', () => {
+  const entry = fs.readFileSync(path.join(rootDir, 'ui/src/components/EntrySheet.jsx'), 'utf8');
+  const forms = fs.readFileSync(path.join(rootDir, 'ui/src/components/RedesignEntryForms.jsx'), 'utf8');
+  const useBill = fs.readFileSync(path.join(rootDir, 'ui/src/hooks/useBilling.js'), 'utf8');
+  const home = fs.readFileSync(path.join(rootDir, 'ui/src/components/HomeView.jsx'), 'utf8');
+  const rHome = fs.readFileSync(path.join(rootDir, 'ui/src/components/RedesignHomeView.jsx'), 'utf8');
+  const ins = fs.readFileSync(path.join(rootDir, 'ui/src/components/InsightsView.jsx'), 'utf8');
+  const rIns = fs.readFileSync(path.join(rootDir, 'ui/src/components/RedesignInsightsView.jsx'), 'utf8');
+  const flip = fs.readFileSync(path.join(rootDir, 'ui/src/components/HeroFlipModal.jsx'), 'utf8');
+  const act = fs.readFileSync(path.join(rootDir, 'ui/src/components/ActivityView.jsx'), 'utf8');
+  const rAct = fs.readFileSync(path.join(rootDir, 'ui/src/components/RedesignActivityView.jsx'), 'utf8');
+  const row = fs.readFileSync(path.join(rootDir, 'ui/src/components/SwipeableTxRow.jsx'), 'utf8');
+  const bAct = fs.readFileSync(path.join(rootDir, 'ui/src/components/billing/BillingActivitySection.jsx'), 'utf8');
+  const stmtSheet = fs.readFileSync(path.join(rootDir, 'ui/src/components/billing/StatementDetailSheet.jsx'), 'utf8');
+
+  // BUG 4 EntrySheet + RedesignEntryForms contracts
+  assert.ok(entry.includes('showCategories={isPurchaseEntry}'));
+  assert.ok(entry.includes('hideMerchantAndLocation={isFeeEntry}'));
+  assert.ok(entry.includes('requiresCategory={isPurchaseEntry}'));
+  assert.ok(entry.includes('edit-fee-type-panel'));
+  assert.ok(!entry.includes("/bill|fee|bank|finance/i.test(c)"), 'auto-Bills category fallback removed');
+  assert.ok(forms.includes('showCategories = true'));
+  assert.ok(forms.includes('hideMerchantAndLocation = false'));
+  assert.ok(forms.includes('requiresCategory = txType === \'expense\''));
+  assert.equal((forms.match(/data-testid="entry-category-section"/g) || []).length, 4, 'all 4 redesign themes guard entry-category-section');
+  assert.equal((forms.match(/data-testid="details-date-btn"/g) || []).length, 4, 'all 4 redesign themes wire details-date-btn');
+
+  // BUG 5 date preservation contracts
+  assert.ok(entry.includes('initSigRef'));
+  assert.ok(entry.includes('calendarReturnMode'));
+  assert.ok(entry.includes('data-testid="keypad-date-bar"'));
+  assert.ok(entry.includes('onChangeDate='));
+  assert.ok(entry.includes('setMode(calendarReturnMode)'));
+
+  // Non-purchase exclusion contracts across views
+  assert.ok(useBill.includes('export function getFeeTypeLabel'));
+  assert.ok(useBill.includes('if (tx.isFeeOrInterest) continue;'));
+  assert.ok(home.includes('tx.isNonPurchase'));
+  assert.ok(rHome.includes('tx.isNonPurchase'));
+  assert.ok(ins.includes('filterPurchaseScoped'));
+  assert.ok(rIns.includes('filterPurchaseScoped'));
+  assert.ok(flip.includes('!tx.isNonPurchase && Boolean(tx.category)'));
+  assert.ok(act.includes('if (billingCtx?.billingActive && tx.isFeeOrInterest) return false;'));
+  assert.ok(rAct.includes('if (billingCtx?.billingActive && tx.isFeeOrInterest) return false;'));
+  assert.ok(row.includes('!isIncome && !tx.isNonPurchase && !tx.category'));
+  assert.ok(bAct.includes('data-testid={`edit-fee-${tx.id}`}'));
+  assert.ok(stmtSheet.includes("category: unexplainedDiff > 0 ? '' : 'Income'"));
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

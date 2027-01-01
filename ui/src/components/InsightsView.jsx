@@ -38,6 +38,24 @@ export default function InsightsView(props) {
   return inner;
 }
 
+function filterPurchaseScoped(scopedObj, ledgerMeta) {
+  if (!scopedObj) return scopedObj;
+  const entries = (scopedObj.entries || []).filter((e) => {
+    if (e.type !== 'Expense') return true;
+    const metaType = ledgerMeta?.[e.id]?.txType;
+    if (metaType === 'fee' || metaType === 'interest' || metaType === 'cashAdvance') return false;
+    if (/-fee$|-settle$/.test(String(e.id || ''))) return false;
+    if (!e.category) return false;
+    return true;
+  });
+  const spent = Math.round(
+    entries
+      .filter((e) => e.type === 'Expense')
+      .reduce((s, e) => s + (e.converted ? 0 : (Number(e.amount) || 0)), 0) * 100
+  ) / 100;
+  return { ...scopedObj, entries, spent };
+}
+
 function LegacyInsightsView({
   viewData,
   month,
@@ -50,6 +68,7 @@ function LegacyInsightsView({
   currency = 'EGP',
   privacyBlur = false,
   onNavigateActivity,
+  billingCtx = null,
 }) {
   const [selectedCat, setSelectedCat] = useState(null);
   const [trendMode, setTrendMode] = useState('7d'); // '7d' | '6m'
@@ -68,7 +87,7 @@ function LegacyInsightsView({
   const currentDay = isCurrent ? Math.max(1, Number(today.slice(8, 10))) : daysInMonth;
 
   const monthExpenses = useMemo(
-    () => monthEntries.filter((t) => t.type === 'expense'),
+    () => monthEntries.filter((t) => t.type === 'expense' && !t.isNonPurchase),
     [monthEntries]
   );
   const monthIncome = useMemo(
@@ -84,6 +103,7 @@ function LegacyInsightsView({
   const catSegments = useMemo(() => {
     const map = {};
     for (const tx of monthExpenses) {
+      if (!tx.category) continue;
       map[tx.category] = (map[tx.category] || 0) + tx.amount;
     }
     const entries = Object.entries(map)
@@ -129,7 +149,7 @@ function LegacyInsightsView({
         ? today
         : `${month}-${String(daysInMonth).padStart(2, '0')}`;
       const rawAllExp = allEntries
-        .filter((e) => e.type === 'expense' && (account === 'all' || e.account === account))
+        .filter((e) => e.type === 'expense' && !e.isNonPurchase && (account === 'all' || e.account === account))
         .map((e) => ({ date: e.date, type: 'Expense', amount: e.amount }));
       const wk = weeklySeries(rawAllExp, endDay);
       return wk.days.map((d) => ({
@@ -142,7 +162,7 @@ function LegacyInsightsView({
     const recent6 = [...months].reverse().slice(-6);
     return recent6.map((m) => {
       const spent = allEntries
-        .filter((e) => e.type === 'expense' && e.date.slice(0, 7) === m.key && (account === 'all' || e.account === account))
+        .filter((e) => e.type === 'expense' && !e.isNonPurchase && e.date.slice(0, 7) === m.key && (account === 'all' || e.account === account))
         .reduce((s, e) => s + e.amount, 0);
       return {
         label: util.keyShort(m.key),
@@ -162,7 +182,7 @@ function LegacyInsightsView({
   const realPlaces = useMemo(() => {
     const source =
       insightScope === 'all'
-        ? allEntries.filter((e) => e.type === 'expense' && (account === 'all' || e.account === account))
+        ? allEntries.filter((e) => e.type === 'expense' && !e.isNonPurchase && (account === 'all' || e.account === account))
         : monthExpenses;
     const map = new Map();
     for (const tx of source) {
@@ -234,11 +254,12 @@ function LegacyInsightsView({
   const smartInsights = useMemo(() => {
     const chronoMonths = [...months].reverse();
     const mName = (k) => util.keyLabel(k).split(' ')[0];
+    const lm = billingCtx?.ledgerMeta;
     if (insightScope === 'all') {
       return computeAllTime({
         months: chronoMonths.map((mo) => ({
           key: mo.key,
-          entries: scopedMonth(viewData, mo.key, account).entries,
+          entries: filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm).entries,
         })),
         today,
         fmt: formatEGP,
@@ -246,10 +267,10 @@ function LegacyInsightsView({
       });
     }
     const idx = chronoMonths.findIndex((mo) => mo.key === month);
-    const curScoped = scopedMonth(viewData, month, account);
-    const prevScoped = idx > 0 ? scopedMonth(viewData, chronoMonths[idx - 1].key, account) : null;
+    const curScoped = filterPurchaseScoped(scopedMonth(viewData, month, account), lm);
+    const prevScoped = idx > 0 ? filterPurchaseScoped(scopedMonth(viewData, chronoMonths[idx - 1].key, account), lm) : null;
     const history = chronoMonths.flatMap((mo) =>
-      scopedMonth(viewData, mo.key, account).entries.filter((e) => e.type === 'Expense')
+      filterPurchaseScoped(scopedMonth(viewData, mo.key, account), lm).entries.filter((e) => e.type === 'Expense')
     );
     return computeInsights({
       m: curScoped,
@@ -260,7 +281,7 @@ function LegacyInsightsView({
       budget: monthlyBudget,
       history,
     });
-  }, [insightScope, months, viewData, month, account, today, monthlyBudget]);
+  }, [insightScope, months, viewData, month, account, today, monthlyBudget, billingCtx?.ledgerMeta]);
 
   const toneColor = (tone) =>
     tone === 'good' ? '#10B981' : tone === 'warn' ? '#F59E0B' : 'var(--accent)';

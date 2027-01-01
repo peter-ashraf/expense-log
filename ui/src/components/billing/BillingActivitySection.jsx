@@ -235,7 +235,11 @@ export default function BillingActivitySection({
 
                               <div className="text-[10.5px] mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--bl-text-3)' }}>
                                 <span>{fmtShortDate(tx.txDate || tx.date)}</span>
-                                <span>· {tx.subCategory || tx.category}</span>
+                                {tx.isCashAdvance
+                                  ? <span>· Cash advance</span>
+                                  : (!tx.isNonPurchase && (tx.subCategory || tx.category))
+                                    ? <span>· {tx.subCategory || tx.category}</span>
+                                    : null}
                                 {tx.isRefund && (
                                   <span className="font-semibold" style={{ color: 'var(--bl-ok)' }}>
                                     · Balance credit (not a payment)
@@ -359,6 +363,22 @@ export default function BillingActivitySection({
                       );
                     })}
                   </div>
+                  {((g.statement?.fees || 0) + (g.statement?.interest || 0)) > 0 && (
+                    <button
+                      type="button"
+                      data-testid={`stmt-fees-link-${g.statementKey}`}
+                      onClick={() => setMode('fees')}
+                      className="w-full px-3.5 py-2 border-t flex items-center justify-between gap-2 text-left text-[11.5px] font-semibold"
+                      style={{
+                        borderColor: 'var(--bl-border)',
+                        backgroundColor: 'var(--bl-surface-2)',
+                        color: 'var(--bl-warn)',
+                      }}
+                    >
+                      <span>Fees &amp; interest · <Priv on={privacyBlur} mask="••••">{fmtMoney((g.statement?.fees || 0) + (g.statement?.interest || 0))}</Priv></span>
+                      <span>View ledger →</span>
+                    </button>
+                  )}
                 </section>
               );
             })
@@ -489,18 +509,56 @@ export default function BillingActivitySection({
             ) : (
               <div className="divide-y" style={{ borderColor: 'var(--bl-border)' }}>
                 {feesLedger.confirmedFees.map((tx) => (
-                  <div key={tx.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                  <div
+                    key={tx.id}
+                    data-testid={`fee-ledger-row-${tx.id}`}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => !isViewer && onEditTx?.(tx)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[13px] font-bold truncate">{tx.title}</span>
-                        <span className="bl-chip bl-chip-warn">{tx.txType === 'interest' ? 'Interest' : 'Fee'}</span>
+                        <span className="bl-chip bl-chip-warn">
+                          {tx.feeLabel || (tx.txType === 'interest' ? 'Interest charged' : 'Fee')}
+                        </span>
                       </div>
-                      <div className="text-[10.5px]" style={{ color: 'var(--bl-text-3)' }}>
-                        {tx.billingCard?.name} · {tx.statementKey} · {fmtShortDate(tx.txDate || tx.date)}
+                      <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--bl-text-3)' }}>
+                        {tx.billingCard?.name || tx.account} · {tx.statementKey} · {fmtShortDate(tx.txDate || tx.date)}
                       </div>
-                    </div>
-                    <div className="bl-num text-[13px] font-extrabold shrink-0">
-                      <Priv on={privacyBlur} mask="••••">{fmtMoney(billing.toPiasters(tx.origAmount ?? tx.amount))}</Priv>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="bl-num text-[13px] font-extrabold">
+                        <Priv on={privacyBlur} mask="••••">{fmtMoney(billing.toPiasters(tx.origAmount ?? tx.amount))}</Priv>
+                      </div>
+                      {!isReadOnly && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-testid={`edit-fee-${tx.id}`}
+                            onClick={() => onEditTx?.(tx)}
+                            title="Edit fee"
+                            aria-label={`Edit ${tx.title}`}
+                            className="p-1 rounded-lg"
+                            style={{ backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-text-2)' }}
+                          >
+                            <Pencil size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`delete-fee-${tx.id}`}
+                            onClick={() => onDeleteTx?.(tx)}
+                            title="Delete fee"
+                            aria-label={`Delete ${tx.title}`}
+                            className="p-1 rounded-lg"
+                            style={{ backgroundColor: 'var(--bl-danger-soft)', color: 'var(--bl-danger)' }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

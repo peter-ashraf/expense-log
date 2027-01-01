@@ -85,6 +85,7 @@ function LegacyActivityView({
   const catPills = useMemo(() => ['All', ...(categories.order || [])], [categories.order]);
 
   const matchesFilter = (tx) => {
+    if (billingCtx?.billingActive && tx.isFeeOrInterest) return false;
     if (account !== 'all' && tx.account !== account) return false;
     if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
     if (onlyLocation && !tx.locationRaw) return false;
@@ -92,10 +93,10 @@ function LegacyActivityView({
       const target = placeFilter.toLowerCase();
       if (!(tx.place || '').toLowerCase().includes(target)) return false;
     }
-    if (catFilter !== 'All' && tx.category !== catFilter) return false;
+    if (catFilter !== 'All' && (tx.isNonPurchase || tx.category !== catFilter)) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
-      const hay = `${tx.title} ${tx.seller || ''} ${tx.category} ${tx.subCategory || ''} ${
+      const hay = `${tx.title} ${tx.seller || ''} ${tx.category} ${tx.displayCategory || ''} ${tx.subCategory || ''} ${
         tx.place || ''
       } ${tx.note || ''} ${tx.amount}`.toLowerCase();
       if (!hay.includes(q)) return false;

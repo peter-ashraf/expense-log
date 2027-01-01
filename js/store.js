@@ -2179,10 +2179,8 @@ export function confirmPredictedFee(predFee, opts = {}) {
   const stmtKey = predFee.statementKey || billing.statementFor(predFee.transactionDate || predFee.date, card, S.billing.statements).key;
   assertStatementUnlocked(card.id, stmtKey);
   const amount = billing.fromPiasters(predFee.amountPiasters !== undefined ? predFee.amountPiasters : billing.toPiasters(predFee.amount));
-  const v = view();
-  const category = opts.category || (v.categories.map.Bills ? 'Bills' : (v.categories.order[0] || ''));
-  const subList = v.categories.map[category] || [];
-  const sub = opts.sub || subList[0] || category;
+  const category = opts.category || '';
+  const sub = opts.sub || '';
   return addEntry(
     {
       date: opts.date || predFee.transactionDate || predFee.date || billing.cairoTodayStr(),

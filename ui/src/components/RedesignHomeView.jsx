@@ -93,6 +93,7 @@ export default function RedesignHomeView({
   view = null,
   installmentsOn = false,
   onOpenPlan,
+  billingCtx = null,
 }) {
   const chartSvgRef = useRef(null);
   const [scrubDay, setScrubDay] = useState(null);
@@ -240,7 +241,7 @@ export default function RedesignHomeView({
   const sparkData = useMemo(() => {
     const endDay = isCurrentMonth ? today : `${month}-${String(daysInMonth).padStart(2, '0')}`;
     const rawAllExp = allEntries
-      .filter((e) => e.type === 'expense' && (account === 'all' || e.account === account))
+      .filter((e) => e.type === 'expense' && !e.isNonPurchase && (account === 'all' || e.account === account))
       .map((e) => ({ date: e.date, type: 'Expense', amount: e.amount }));
     const wk = weeklySeries(rawAllExp, endDay);
     return wk.days.map((d) => ({
@@ -288,7 +289,7 @@ export default function RedesignHomeView({
   const topCats = useMemo(() => {
     const map = {};
     for (const tx of monthEntries) {
-      if (tx.type !== 'expense') continue;
+      if (tx.type !== 'expense' || tx.isNonPurchase || !tx.category) continue;
       map[tx.category] = (map[tx.category] || 0) + tx.amount;
     }
     const total = Object.values(map).reduce((s, v) => s + v, 0) || 1;
@@ -303,7 +304,10 @@ export default function RedesignHomeView({
       .slice(0, 5);
   }, [monthEntries, catOrder]);
 
-  const latestSix = monthEntries.slice(0, 6);
+  const visibleHomeEntries = billingCtx?.billingActive
+    ? monthEntries.filter((tx) => !tx.isFeeOrInterest)
+    : monthEntries;
+  const latestSix = visibleHomeEntries.slice(0, 6);
   const chipItems = [{ id: 'all', name: 'All' }, ...accounts];
 
   const handleStreakTap = () => {
@@ -887,7 +891,7 @@ export default function RedesignHomeView({
                       <div className="min-w-0">
                         <div className="text-[13.5px] font-semibold truncate">{tx.title}</div>
                         <div className="text-[11px] truncate" style={{ color: 'var(--tt-text-3)' }}>
-                          {tx.category} · {tx.account}
+                          {tx.displayCategory || tx.category} · {tx.account}
                         </div>
                       </div>
                       <div className={`tt-mono text-[14px] font-bold whitespace-nowrap ${tx.type === 'income' ? 'tt-pos' : ''}`}>
@@ -1186,7 +1190,7 @@ export default function RedesignHomeView({
                     <div className="min-w-0">
                       <div className="text-[13.5px] font-bold truncate">{tx.title}</div>
                       <div className="text-[11px]" style={{ color: 'var(--tt-text-3)' }}>
-                        {tx.date.slice(5)} · {tx.category} · {tx.account}
+                        {tx.date.slice(5)} · {tx.displayCategory || tx.category} · {tx.account}
                       </div>
                     </div>
                     <span className={`tt-mono text-[14px] font-bold shrink-0 ${tx.type === 'income' ? 'tt-pos' : ''}`}>
@@ -1403,7 +1407,7 @@ export default function RedesignHomeView({
                       <tr key={tx.id} className={!isViewer ? 'cursor-pointer' : ''} onClick={() => !isViewer && onEditTx?.(tx)}>
                         <td className="tt-mono whitespace-nowrap" style={{ fontSize: 11, color: 'var(--tt-text-2)' }}>{tx.date.slice(5)}</td>
                         <td className="font-semibold max-w-[140px] truncate">{tx.title}</td>
-                        <td className="text-[11px] whitespace-nowrap" style={{ color: 'var(--tt-text-3)' }}>{tx.category}</td>
+                        <td className="text-[11px] whitespace-nowrap" style={{ color: 'var(--tt-text-3)' }}>{tx.displayCategory || tx.category}</td>
                         <td className="text-[11px] whitespace-nowrap" style={{ color: 'var(--tt-text-3)' }}>{tx.account}</td>
                         <td className={`tt-mono font-bold whitespace-nowrap ${tx.type === 'income' ? 'tt-pos' : ''}`} style={{ textAlign: 'right' }}>
                           <Priv on={privacyBlur} mask="••••">{tx.type === 'income' ? '+' : '−'}{formatAmt(tx.origAmount ?? tx.amount)}</Priv>

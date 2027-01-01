@@ -65,8 +65,6 @@ export default function StatementDetailSheet({
   const handleClassifyFee = () => {
     if (!unexplainedDiff || unexplainedDiff === 0) return;
     try {
-      const cat = view?.categories?.map?.Bills ? 'Bills' : (view?.categories?.order?.[0] || '');
-      const sub = (view?.categories?.map?.[cat] || [])[0] || cat;
       const amt = billing.fromPiasters(Math.abs(unexplainedDiff));
       store.addEntry(
         {
@@ -74,8 +72,8 @@ export default function StatementDetailSheet({
           description: `Bank statement difference (${statement.key})`,
           amount: amt,
           type: unexplainedDiff > 0 ? 'Expense' : 'Income',
-          category: unexplainedDiff > 0 ? cat : 'Income',
-          sub: unexplainedDiff > 0 ? sub : 'Income',
+          category: unexplainedDiff > 0 ? '' : 'Income',
+          sub: unexplainedDiff > 0 ? '' : 'Income',
           account: card.accountName || card.name,
         },
         {

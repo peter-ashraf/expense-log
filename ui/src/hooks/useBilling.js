@@ -32,6 +32,25 @@ export function isPaymentLikeEntry(e, meta) {
   return false;
 }
 
+const FEE_LABEL_FALLBACKS = {
+  interest: 'Interest charged',
+  overlimit: 'Over-limit fee',
+  fxMarkup: 'FX markup',
+  smsAlert: 'SMS alert',
+  installmentFee: 'Installment fee',
+  other: 'Other fee',
+};
+
+export function getFeeTypeLabel(feeType, txType = 'fee') {
+  const raw = Array.isArray(billing.FEE_TYPES) ? billing.FEE_TYPES : [];
+  if (feeType) {
+    const hit = raw.find((f) => f && f.id === feeType);
+    if (hit && hit.label) return String(hit.label);
+    if (FEE_LABEL_FALLBACKS[feeType]) return FEE_LABEL_FALLBACKS[feeType];
+  }
+  return txType === 'interest' ? 'Interest charged' : 'Fee';
+}
+
 export function useBilling({
   state,
   view,
@@ -289,7 +308,24 @@ export function useBilling({
   const enrichEntry = useCallback((tx) => {
     if (!tx) return tx;
     const card = bv.cards.find((c) => String(c.accountName || c.name || '').toLowerCase() === String(tx.account || '').toLowerCase()) || null;
-    if (!card) return { ...tx, isCardEntry: false, billingCard: null, meta: null };
+    if (!card) {
+      const isInc = tx.type === 'income';
+      return {
+        ...tx,
+        isCardEntry: false,
+        billingCard: null,
+        meta: null,
+        txType: isInc ? 'income' : 'purchase',
+        feeType: '',
+        feeLabel: '',
+        isFeeOrInterest: false,
+        isCashAdvance: false,
+        isRefund: false,
+        isPayment: false,
+        isNonPurchase: isInc,
+        displayCategory: isInc ? 'Income' : (tx.category || ''),
+      };
+    }
     const meta = bv.ledgerMeta[tx.id] || null;
     const movedCard = Boolean(meta && meta.cardId && meta.cardId !== card.id);
     const txDate = (meta && !movedCard && billing.isValidIsoDate(meta.transactionDate)) ? meta.transactionDate : tx.date;
@@ -322,13 +358,29 @@ export function useBilling({
     const isRefund = txType === 'refund' || (txType === 'payment' && needsReview);
     const isCashAdvance = txType === 'cashAdvance';
     const isFeeOrInterest = txType === 'fee' || txType === 'interest';
+    const feeType = meta?.feeType || '';
+    const feeLabel = isFeeOrInterest ? getFeeTypeLabel(feeType, txType) : '';
+    const isNonPurchase = tx.type === 'income' || isFeeOrInterest || isCashAdvance || isRefund || isPayment;
+    const displayCategory = isFeeOrInterest
+      ? feeLabel
+      : isCashAdvance
+        ? 'Cash advance'
+        : isPayment
+          ? 'Card payment'
+          : isRefund
+            ? 'Refund'
+            : (tx.type === 'income' ? 'Income' : (tx.category || ''));
+    const title = tx.title || feeLabel || displayCategory || 'Entry';
 
     return {
       ...tx,
+      title,
       isCardEntry: true,
       billingCard: card,
       meta,
       txType,
+      feeType,
+      feeLabel,
       txDate,
       statementKey,
       statement: stmt,
@@ -339,6 +391,8 @@ export function useBilling({
       isPayment,
       isCashAdvance,
       isFeeOrInterest,
+      isNonPurchase,
+      displayCategory,
     };
   }, [bv.cards, bv.ledgerMeta, bv.statements, bv.byCardId]);
 
@@ -354,6 +408,7 @@ export function useBilling({
 
     for (const tx of enrichedEntries) {
       if (!tx.isCardEntry || !tx.billingCard || !targetCardIds.has(tx.billingCard.id)) continue;
+      if (tx.isFeeOrInterest) continue;
       if (isCashSelected) continue;
       const gKey = `${tx.billingCard.id}:${tx.statementKey}`;
       if (!map.has(gKey)) {

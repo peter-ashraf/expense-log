@@ -40,6 +40,7 @@ export function RedesignEntryHeader({
   headerTitle,
   onClose,
   dragControls,
+  hideTypeToggle = false,
 }) {
   const startDrag = (e) => {
     if (!e.target.closest('button')) dragControls.start(e);
@@ -117,7 +118,7 @@ export function RedesignEntryHeader({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {(mode === 'details' || mode === 'keypad') && (
+            {!hideTypeToggle && (mode === 'details' || mode === 'keypad') && (
               <div className="inline-flex p-0.5 rounded-full border" style={{ backgroundColor: 'var(--tt-surface)', borderColor: 'var(--tt-border)' }}>
                 {[{ id: 'expense', label: 'Exp' }, { id: 'income', label: 'Inc' }].map((t) => {
                   const active = txType === t.id;
@@ -177,7 +178,7 @@ export function RedesignEntryHeader({
             <span className="tt-mono text-[12px] font-extrabold tracking-wider" style={{ color: 'var(--tt-text)' }}>
               {codeTitle}
             </span>
-            {(mode === 'details' || mode === 'keypad') && (
+            {!hideTypeToggle && (mode === 'details' || mode === 'keypad') && (
               <div className="inline-flex items-center gap-1 ml-1">
                 {[{ id: 'expense', label: 'EXP' }, { id: 'income', label: 'INC' }].map((t) => (
                   <button
@@ -310,12 +311,13 @@ export function RedesignEntryKeypad({
   prefersReducedMotion,
   convertOffer,
   convertChip,
+  hideTypeToggle = false,
 }) {
   const isAtelier = concept === 'atelier';
   const isSage = concept === 'sage';
   const isSlate = concept === 'slate';
 
-  const typeSelector = isAtelier ? (
+  const typeSelector = hideTypeToggle ? null : isAtelier ? (
     <div className="tt-at-tabs justify-center" style={{ borderBottom: '1px solid var(--tt-divider)' }}>
       {[
         { id: 'expense', label: 'Outflow' },
@@ -524,7 +526,12 @@ export function RedesignEntryDetails({
   confirmDelete,
   setConfirmDelete,
   convertChip,
+  showCategories = true,
+  hideMerchantAndLocation = false,
+  hideTypeToggle = false,
+  openCalendar,
 }) {
+  const triggerCalendar = openCalendar || (() => setMode('calendar'));
   const handleSelectCat = (nextCat) => {
     setCategory(nextCat);
     const subs = categories.map[nextCat] || [];
@@ -551,22 +558,26 @@ export function RedesignEntryDetails({
   if (concept === 'atelier') {
     return (
       <form id="entry-details-form" onSubmit={handleSave} className="tt-entry-at-voucher">
-        <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--tt-divider)' }}>
-          <div className="flex items-center gap-4">
-            {[{ id: 'expense', label: 'Outflow' }, { id: 'income', label: 'Inflow' }].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => handleTypeSwitch(t.id)}
-                className={`tt-at-tab ${txType === t.id ? 'active' : ''}`}
-                style={{ paddingBottom: 4 }}
-              >
-                {t.label}
-              </button>
-            ))}
+        {(!hideTypeToggle || Boolean(convertChip(true))) && (
+          <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--tt-divider)' }}>
+            {!hideTypeToggle ? (
+              <div className="flex items-center gap-4">
+                {[{ id: 'expense', label: 'Outflow' }, { id: 'income', label: 'Inflow' }].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleTypeSwitch(t.id)}
+                    className={`tt-at-tab ${txType === t.id ? 'active' : ''}`}
+                    style={{ paddingBottom: 4 }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            ) : <span />}
+            {convertChip(true)}
           </div>
-          {convertChip(true)}
-        </div>
+        )}
 
         {/* Big Georgia serif editable voucher amount */}
         <div className="py-3 border-b" style={{ borderColor: 'var(--tt-text)' }}>
@@ -608,8 +619,8 @@ export function RedesignEntryDetails({
         </div>
 
         {/* Flush hairline ledger rows */}
-        {txType === 'expense' && (
-          <>
+        {showCategories && (
+          <div data-testid="entry-category-section">
             <div className="tt-entry-at-row">
               <span className="tt-entry-at-label">Category</span>
               <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -675,7 +686,7 @@ export function RedesignEntryDetails({
                 </button>
               </div>
             )}
-          </>
+          </div>
         )}
 
         <div className="tt-entry-at-row">
@@ -697,7 +708,8 @@ export function RedesignEntryDetails({
             ))}
             <button
               type="button"
-              onClick={() => setMode('calendar')}
+              data-testid="details-date-btn"
+              onClick={triggerCalendar}
               className={`tt-at-tab ${date !== today && date !== yesterday ? 'active' : ''}`}
               style={{ padding: '2px 0', fontSize: 11 }}
             >
@@ -725,17 +737,19 @@ export function RedesignEntryDetails({
           </div>
         )}
 
-        <div className="tt-entry-at-row">
-          <span className="tt-entry-at-label">Merchant</span>
-          <input
-            type="text"
-            value={seller}
-            onChange={(e) => setSeller(e.target.value)}
-            placeholder="e.g. Cilantro, Mobil"
-            className="flex-1 min-w-0 bg-transparent outline-none text-[14.5px] tt-serif"
-            style={{ color: 'var(--tt-text)' }}
-          />
-        </div>
+        {!hideMerchantAndLocation && (
+          <div className="tt-entry-at-row">
+            <span className="tt-entry-at-label">Merchant</span>
+            <input
+              type="text"
+              value={seller}
+              onChange={(e) => setSeller(e.target.value)}
+              placeholder="e.g. Cilantro, Mobil"
+              className="flex-1 min-w-0 bg-transparent outline-none text-[14.5px] tt-serif"
+              style={{ color: 'var(--tt-text)' }}
+            />
+          </div>
+        )}
 
         <div className="tt-entry-at-row">
           <span className="tt-entry-at-label">Memo</span>
@@ -759,27 +773,29 @@ export function RedesignEntryDetails({
           </div>
         </div>
 
-        <div className="tt-entry-at-row">
-          <span className="tt-entry-at-label">Location</span>
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <input
-              type="text"
-              value={placeText}
-              onChange={(e) => handlePlaceChange(e.target.value)}
-              placeholder="Place name"
-              className="flex-1 min-w-0 bg-transparent outline-none text-[14px]"
-              style={{ color: 'var(--tt-text)' }}
-            />
-            <button type="button" onClick={handleUseMyLocation} className="text-[11px] font-bold underline shrink-0" style={{ color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text-2)' }}>
-              {locationRaw ? 'Pinned' : 'GPS'}
-            </button>
-            {(locationRaw || placeText) && (
-              <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} className="text-[11px] underline shrink-0" style={{ color: 'var(--tt-text-3)' }}>
-                Clear
+        {!hideMerchantAndLocation && (
+          <div className="tt-entry-at-row">
+            <span className="tt-entry-at-label">Location</span>
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <input
+                type="text"
+                value={placeText}
+                onChange={(e) => handlePlaceChange(e.target.value)}
+                placeholder="Place name"
+                className="flex-1 min-w-0 bg-transparent outline-none text-[14px]"
+                style={{ color: 'var(--tt-text)' }}
+              />
+              <button type="button" onClick={handleUseMyLocation} className="text-[11px] font-bold underline shrink-0" style={{ color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text-2)' }}>
+                {locationRaw ? 'Pinned' : 'GPS'}
               </button>
-            )}
+              {(locationRaw || placeText) && (
+                <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} className="text-[11px] underline shrink-0" style={{ color: 'var(--tt-text-3)' }}>
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {activeEditTarget && (
           <div className="grid grid-cols-2 gap-2.5 pt-3">
@@ -819,7 +835,7 @@ export function RedesignEntryDetails({
         {/* Centered Amount Sanctuary Capsule */}
         <div className="tt-entry-sg-hero flex flex-col items-center gap-2 text-center">
           <div className="text-[10.5px] font-bold uppercase tracking-widest" style={{ color: 'var(--tt-text-3)' }}>
-            {txType === 'income' ? 'Incoming Amount' : 'Spending Amount'}
+            {hideMerchantAndLocation ? 'Fee / Interest Amount' : txType === 'income' ? 'Incoming Amount' : 'Spending Amount'}
           </div>
           <div className="flex items-baseline justify-center gap-1.5 w-full">
             <input
@@ -854,8 +870,8 @@ export function RedesignEntryDetails({
         </div>
 
         {/* Card 1: Category & Tag */}
-        {txType === 'expense' && (
-          <div className="tt-entry-sg-card space-y-3">
+        {showCategories && (
+          <div data-testid="entry-category-section" className="tt-entry-sg-card space-y-3">
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>Category</span>
@@ -960,7 +976,8 @@ export function RedesignEntryDetails({
               ))}
               <button
                 type="button"
-                onClick={() => setMode('calendar')}
+                data-testid="details-date-btn"
+                onClick={triggerCalendar}
                 className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-[12px] font-bold"
                 style={{
                   backgroundColor: date !== today && date !== yesterday ? 'var(--tt-accent)' : 'var(--tt-surface-2)',
@@ -997,43 +1014,47 @@ export function RedesignEntryDetails({
             </div>
           )}
 
-          <div className="pt-2 border-t" style={{ borderColor: 'var(--tt-divider)' }}>
-            <span className="text-[11px] font-bold uppercase tracking-wider block mb-1.5" style={{ color: 'var(--tt-text-3)' }}>Location</span>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={placeText}
-                onChange={(e) => handlePlaceChange(e.target.value)}
-                placeholder="Place name (optional)"
-                className="flex-1 min-w-0 px-3 border text-[14px]"
-                style={{ color: 'var(--tt-text)' }}
-              />
-              <button
-                type="button"
-                onClick={handleUseMyLocation}
-                className="h-[40px] px-3.5 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1 shrink-0"
-                style={{
-                  backgroundColor: locationRaw ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)',
-                  color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text)',
-                }}
-              >
-                <MapPin size={12} /> {locationRaw ? 'Pinned' : 'GPS'}
-              </button>
-              {(locationRaw || placeText) && (
-                <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} aria-label="Clear location" className="w-[40px] h-[40px] rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--tt-surface-2)' }}>
-                  <X size={13} />
+          {!hideMerchantAndLocation && (
+            <div className="pt-2 border-t" style={{ borderColor: 'var(--tt-divider)' }}>
+              <span className="text-[11px] font-bold uppercase tracking-wider block mb-1.5" style={{ color: 'var(--tt-text-3)' }}>Location</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={placeText}
+                  onChange={(e) => handlePlaceChange(e.target.value)}
+                  placeholder="Place name (optional)"
+                  className="flex-1 min-w-0 px-3 border text-[14px]"
+                  style={{ color: 'var(--tt-text)' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleUseMyLocation}
+                  className="h-[40px] px-3.5 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1 shrink-0"
+                  style={{
+                    backgroundColor: locationRaw ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)',
+                    color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text)',
+                  }}
+                >
+                  <MapPin size={12} /> {locationRaw ? 'Pinned' : 'GPS'}
                 </button>
-              )}
+                {(locationRaw || placeText) && (
+                  <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} aria-label="Clear location" className="w-[40px] h-[40px] rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--tt-surface-2)' }}>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Card 3: Merchant & Note */}
         <div className="tt-entry-sg-card space-y-2.5">
-          <div>
-            <label className="text-[11px] font-bold uppercase tracking-wider block mb-1" style={{ color: 'var(--tt-text-3)' }}>Merchant</label>
-            <input type="text" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="e.g. Cilantro, Mobil" className="w-full px-3 border text-[14px]" style={{ color: 'var(--tt-text)' }} />
-          </div>
+          {!hideMerchantAndLocation && (
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider block mb-1" style={{ color: 'var(--tt-text-3)' }}>Merchant</label>
+              <input type="text" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="e.g. Cilantro, Mobil" className="w-full px-3 border text-[14px]" style={{ color: 'var(--tt-text)' }} />
+            </div>
+          )}
           <div>
             <label className="text-[11px] font-bold uppercase tracking-wider block mb-1" style={{ color: 'var(--tt-text-3)' }}>Note</label>
             <input type="text" value={note} onChange={(e) => { setNote(e.target.value); setNoteEdited(true); }} placeholder="Optional note" className="w-full px-3 border text-[14px]" style={{ color: 'var(--tt-text)' }} />
@@ -1117,7 +1138,8 @@ export function RedesignEntryDetails({
               ))}
               <button
                 type="button"
-                onClick={() => setMode('calendar')}
+                data-testid="details-date-btn"
+                onClick={triggerCalendar}
                 className="h-[40px] flex-1 min-w-0 px-2 rounded-[8px] border tt-mono text-[11px] font-bold inline-flex items-center justify-center gap-1 truncate"
                 style={{
                   backgroundColor: date !== today && date !== yesterday ? 'var(--tt-accent)' : 'var(--tt-surface)',
@@ -1130,9 +1152,9 @@ export function RedesignEntryDetails({
             </div>
           </div>
 
-          {/* Row 2: Category | Sub-category (expenses only) */}
-          {txType === 'expense' && (
-            <>
+          {/* Row 2: Category | Sub-category (purchases only) */}
+          {showCategories && (
+            <div data-testid="entry-category-section" className="contents">
               <div className="tt-entry-sl-field">
                 <span className="tt-entry-sl-label">CATEGORY</span>
                 <div className="flex items-center gap-1.5">
@@ -1192,12 +1214,12 @@ export function RedesignEntryDetails({
                   </div>
                 )}
               </div>
-            </>
+            </div>
           )}
 
           {/* Row 3: Account | Merchant */}
           {accounts.length > 1 && (
-            <div className="tt-entry-sl-field">
+            <div className={`tt-entry-sl-field ${hideMerchantAndLocation ? 'sm:col-span-2' : ''}`}>
               <span className="tt-entry-sl-label">ACCOUNT</span>
               <RedesignSelect
                 value={account}
@@ -1209,20 +1231,22 @@ export function RedesignEntryDetails({
             </div>
           )}
 
-          <div className={`tt-entry-sl-field ${accounts.length <= 1 ? 'sm:col-span-2' : ''}`}>
-            <span className="tt-entry-sl-label">MERCHANT</span>
-            <input
-              type="text"
-              value={seller}
-              onChange={(e) => setSeller(e.target.value)}
-              placeholder="e.g. Mobil, Cilantro"
-              className="w-full px-2.5 border tt-mono text-[13px]"
-              style={{ color: 'var(--tt-text)' }}
-            />
-          </div>
+          {!hideMerchantAndLocation && (
+            <div className={`tt-entry-sl-field ${accounts.length <= 1 ? 'sm:col-span-2' : ''}`}>
+              <span className="tt-entry-sl-label">MERCHANT</span>
+              <input
+                type="text"
+                value={seller}
+                onChange={(e) => setSeller(e.target.value)}
+                placeholder="e.g. Mobil, Cilantro"
+                className="w-full px-2.5 border tt-mono text-[13px]"
+                style={{ color: 'var(--tt-text)' }}
+              />
+            </div>
+          )}
 
           {/* Row 4: Note | Location */}
-          <div className="tt-entry-sl-field">
+          <div className={`tt-entry-sl-field ${hideMerchantAndLocation ? 'sm:col-span-2' : ''}`}>
             <span className="tt-entry-sl-label">NOTE</span>
             <input
               type="text"
@@ -1235,36 +1259,38 @@ export function RedesignEntryDetails({
             {suggestedReason && <span className="tt-mono text-[10px]" style={{ color: 'var(--tt-accent)' }}>SUG: {suggestedReason}</span>}
           </div>
 
-          <div className="tt-entry-sl-field">
-            <span className="tt-entry-sl-label">LOCATION</span>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={placeText}
-                onChange={(e) => handlePlaceChange(e.target.value)}
-                placeholder="Place"
-                className="flex-1 min-w-0 px-2.5 border text-[13px]"
-                style={{ color: 'var(--tt-text)' }}
-              />
-              <button
-                type="button"
-                onClick={handleUseMyLocation}
-                className="h-[40px] px-2.5 rounded-[8px] border tt-mono text-[10.5px] font-bold shrink-0"
-                style={{
-                  backgroundColor: locationRaw ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)',
-                  borderColor: locationRaw ? 'var(--tt-accent)' : 'var(--tt-border-strong)',
-                  color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text)',
-                }}
-              >
-                {locationRaw ? 'PIN' : 'GPS'}
-              </button>
-              {(locationRaw || placeText) && (
-                <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} aria-label="Clear location" className="h-[40px] w-[36px] rounded-[8px] border shrink-0 flex items-center justify-center" style={{ borderColor: 'var(--tt-border-strong)', backgroundColor: 'var(--tt-surface-2)' }}>
-                  <X size={13} />
+          {!hideMerchantAndLocation && (
+            <div className="tt-entry-sl-field">
+              <span className="tt-entry-sl-label">LOCATION</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={placeText}
+                  onChange={(e) => handlePlaceChange(e.target.value)}
+                  placeholder="Place"
+                  className="flex-1 min-w-0 px-2.5 border text-[13px]"
+                  style={{ color: 'var(--tt-text)' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleUseMyLocation}
+                  className="h-[40px] px-2.5 rounded-[8px] border tt-mono text-[10.5px] font-bold shrink-0"
+                  style={{
+                    backgroundColor: locationRaw ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)',
+                    borderColor: locationRaw ? 'var(--tt-accent)' : 'var(--tt-border-strong)',
+                    color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text)',
+                  }}
+                >
+                  {locationRaw ? 'PIN' : 'GPS'}
                 </button>
-              )}
+                {(locationRaw || placeText) && (
+                  <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} aria-label="Clear location" className="h-[40px] w-[36px] rounded-[8px] border shrink-0 flex items-center justify-center" style={{ borderColor: 'var(--tt-border-strong)', backgroundColor: 'var(--tt-surface-2)' }}>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {activeEditTarget && (
@@ -1301,120 +1327,126 @@ export function RedesignEntryDetails({
           </span>
         </button>
 
-        <div className="flex items-center gap-1.5">
-          {convertChip(true)}
-          <button
-            type="button"
-            onClick={() => handleTypeSwitch(txType === 'expense' ? 'income' : 'expense')}
-            className="px-3 py-1.5 rounded-full text-[11.5px] font-bold"
-            style={{
-              backgroundColor: txType === 'income' ? 'var(--tt-ok-soft)' : 'var(--tt-surface-2)',
-              color: txType === 'income' ? 'var(--tt-ok)' : 'var(--tt-text)',
-            }}
-          >
-            {txType === 'income' ? 'Income' : 'Expense'}
-          </button>
-        </div>
-      </div>
-
-      {/* Inset Group 1: Classification */}
-      <div className="tt-entry-db-group">
-        {txType === 'expense' && (
-          <>
-            <div className="p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>Category</span>
-                {!category && <span className="text-[10.5px] font-semibold" style={{ color: '#F59E0B' }}>Select one</span>}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {catNames.map((cat) => {
-                  const active = category === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => handleSelectCat(cat)}
-                      className="px-3 py-1.5 rounded-full text-[12px] font-semibold transition-colors"
-                      style={{
-                        backgroundColor: active ? 'var(--tt-accent)' : 'var(--tt-surface-2)',
-                        color: active ? 'var(--tt-accent-fg)' : 'var(--tt-text)',
-                      }}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-                <button type="button" onClick={() => setAddingCat((v) => !v)} className="inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-full text-[11px] font-bold border" style={{ borderColor: 'var(--tt-border-strong)', color: 'var(--tt-text-2)' }}>
-                  <Plus size={11} /> New
-                </button>
-              </div>
-              {addingCat && (
-                <div className="flex gap-1.5">
-                  <input type="text" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="New category…" className="flex-1 px-3 border text-[14px]" />
-                  <button type="button" onClick={handleAddCatSubmit} className="px-3.5 rounded-xl text-[12px] font-bold" style={{ backgroundColor: 'var(--tt-accent)', color: 'var(--tt-accent-fg)' }}>Add</button>
-                </div>
-              )}
-            </div>
-
-            <div className="p-3 border-t space-y-2" style={{ borderColor: 'var(--tt-divider)' }}>
-              <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: 'var(--tt-text-3)' }}>Sub-category</span>
-              <div className="flex flex-wrap gap-1.5">
-                {subList.map((sub) => {
-                  const active = subCategory === sub;
-                  return (
-                    <button
-                      key={sub}
-                      type="button"
-                      onClick={() => setSubCategory(sub)}
-                      className="px-2.5 py-1 rounded-full text-[11.5px] font-semibold"
-                      style={{
-                        backgroundColor: active ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)',
-                        color: active ? 'var(--tt-accent)' : 'var(--tt-text-2)',
-                      }}
-                    >
-                      {sub}
-                    </button>
-                  );
-                })}
-                <button type="button" onClick={() => setAddingSub((v) => !v)} className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-[11px] font-bold border" style={{ borderColor: 'var(--tt-border-strong)', color: 'var(--tt-text-2)' }}>
-                  <Plus size={11} /> New
-                </button>
-              </div>
-              {addingSub && (
-                <div className="flex gap-1.5">
-                  <input type="text" value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="Custom sub-category…" className="flex-1 px-3 border text-[14px]" />
-                  <button type="button" onClick={handleAddSubSubmit} className="px-3.5 rounded-xl text-[12px] font-bold" style={{ backgroundColor: 'var(--tt-accent)', color: 'var(--tt-accent-fg)' }}>Add</button>
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {accounts.length > 1 && (
-          <div className={`p-3 space-y-2 ${txType === 'expense' ? 'border-t' : ''}`} style={{ borderColor: 'var(--tt-divider)' }}>
-            <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: 'var(--tt-text-3)' }}>Account</span>
-            <div className="flex flex-wrap gap-1.5">
-              {accounts.map((acc) => {
-                const active = account === acc.name;
-                return (
-                  <button
-                    key={acc.name}
-                    type="button"
-                    onClick={() => setAccount(acc.name)}
-                    className="py-1.5 px-3 rounded-xl text-[11.5px] font-bold"
-                    style={{
-                      backgroundColor: active ? acc.color : 'var(--tt-surface-2)',
-                      color: active ? '#FFFFFF' : 'var(--tt-text)',
-                    }}
-                  >
-                    {acc.name}
-                  </button>
-                );
-              })}
-            </div>
+        {(!hideTypeToggle || Boolean(convertChip(true))) && (
+          <div className="flex items-center gap-1.5">
+            {convertChip(true)}
+            {!hideTypeToggle && (
+              <button
+                type="button"
+                onClick={() => handleTypeSwitch(txType === 'expense' ? 'income' : 'expense')}
+                className="px-3 py-1.5 rounded-full text-[11.5px] font-bold"
+                style={{
+                  backgroundColor: txType === 'income' ? 'var(--tt-ok-soft)' : 'var(--tt-surface-2)',
+                  color: txType === 'income' ? 'var(--tt-ok)' : 'var(--tt-text)',
+                }}
+              >
+                {txType === 'income' ? 'Income' : 'Expense'}
+              </button>
+            )}
           </div>
         )}
       </div>
+
+      {/* Inset Group 1: Classification */}
+      {(showCategories || accounts.length > 1) && (
+        <div className="tt-entry-db-group">
+          {showCategories && (
+            <div data-testid="entry-category-section">
+              <div className="p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>Category</span>
+                  {!category && <span className="text-[10.5px] font-semibold" style={{ color: '#F59E0B' }}>Select one</span>}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {catNames.map((cat) => {
+                    const active = category === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => handleSelectCat(cat)}
+                        className="px-3 py-1.5 rounded-full text-[12px] font-semibold transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--tt-accent)' : 'var(--tt-surface-2)',
+                          color: active ? 'var(--tt-accent-fg)' : 'var(--tt-text)',
+                        }}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                  <button type="button" onClick={() => setAddingCat((v) => !v)} className="inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-full text-[11px] font-bold border" style={{ borderColor: 'var(--tt-border-strong)', color: 'var(--tt-text-2)' }}>
+                    <Plus size={11} /> New
+                  </button>
+                </div>
+                {addingCat && (
+                  <div className="flex gap-1.5">
+                    <input type="text" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="New category…" className="flex-1 px-3 border text-[14px]" />
+                    <button type="button" onClick={handleAddCatSubmit} className="px-3.5 rounded-xl text-[12px] font-bold" style={{ backgroundColor: 'var(--tt-accent)', color: 'var(--tt-accent-fg)' }}>Add</button>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3 border-t space-y-2" style={{ borderColor: 'var(--tt-divider)' }}>
+                <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: 'var(--tt-text-3)' }}>Sub-category</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {subList.map((sub) => {
+                    const active = subCategory === sub;
+                    return (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => setSubCategory(sub)}
+                        className="px-2.5 py-1 rounded-full text-[11.5px] font-semibold"
+                        style={{
+                          backgroundColor: active ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)',
+                          color: active ? 'var(--tt-accent)' : 'var(--tt-text-2)',
+                        }}
+                      >
+                        {sub}
+                      </button>
+                    );
+                  })}
+                  <button type="button" onClick={() => setAddingSub((v) => !v)} className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-[11px] font-bold border" style={{ borderColor: 'var(--tt-border-strong)', color: 'var(--tt-text-2)' }}>
+                    <Plus size={11} /> New
+                  </button>
+                </div>
+                {addingSub && (
+                  <div className="flex gap-1.5">
+                    <input type="text" value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="Custom sub-category…" className="flex-1 px-3 border text-[14px]" />
+                    <button type="button" onClick={handleAddSubSubmit} className="px-3.5 rounded-xl text-[12px] font-bold" style={{ backgroundColor: 'var(--tt-accent)', color: 'var(--tt-accent-fg)' }}>Add</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {accounts.length > 1 && (
+            <div className={`p-3 space-y-2 ${showCategories ? 'border-t' : ''}`} style={{ borderColor: 'var(--tt-divider)' }}>
+              <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: 'var(--tt-text-3)' }}>Account</span>
+              <div className="flex flex-wrap gap-1.5">
+                {accounts.map((acc) => {
+                  const active = account === acc.name;
+                  return (
+                    <button
+                      key={acc.name}
+                      type="button"
+                      onClick={() => setAccount(acc.name)}
+                      className="py-1.5 px-3 rounded-xl text-[11.5px] font-bold"
+                      style={{
+                        backgroundColor: active ? acc.color : 'var(--tt-surface-2)',
+                        color: active ? '#FFFFFF' : 'var(--tt-text)',
+                      }}
+                    >
+                      {acc.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Inset Group 2: Details iOS Rows */}
       <div className="tt-entry-db-group">
@@ -1437,7 +1469,8 @@ export function RedesignEntryDetails({
             ))}
             <button
               type="button"
-              onClick={() => setMode('calendar')}
+              data-testid="details-date-btn"
+              onClick={triggerCalendar}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold"
               style={{
                 backgroundColor: date !== today && date !== yesterday ? 'var(--tt-accent)' : 'var(--tt-surface-2)',
@@ -1449,10 +1482,12 @@ export function RedesignEntryDetails({
           </div>
         </div>
 
-        <div className="tt-entry-db-row">
-          <label className="tt-entry-db-label">Seller</label>
-          <input type="text" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="e.g. Mobil, Cilantro" className="flex-1 min-w-0 text-right bg-transparent outline-none text-[14px]" style={{ border: 0, height: 'auto', minHeight: 0, color: 'var(--tt-text)' }} />
-        </div>
+        {!hideMerchantAndLocation && (
+          <div className="tt-entry-db-row">
+            <label className="tt-entry-db-label">Seller</label>
+            <input type="text" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="e.g. Mobil, Cilantro" className="flex-1 min-w-0 text-right bg-transparent outline-none text-[14px]" style={{ border: 0, height: 'auto', minHeight: 0, color: 'var(--tt-text)' }} />
+          </div>
+        )}
 
         <div className="tt-entry-db-row">
           <label className="tt-entry-db-label">Note</label>
@@ -1462,20 +1497,22 @@ export function RedesignEntryDetails({
           </div>
         </div>
 
-        <div className="tt-entry-db-row">
-          <span className="tt-entry-db-label inline-flex items-center gap-1"><MapPin size={12} /> Place</span>
-          <div className="flex items-center gap-1.5 flex-1 min-w-0 justify-end">
-            <input type="text" value={placeText} onChange={(e) => handlePlaceChange(e.target.value)} placeholder="Optional" className="flex-1 min-w-0 text-right bg-transparent outline-none text-[14px]" style={{ border: 0, height: 'auto', minHeight: 0, color: 'var(--tt-text)' }} />
-            <button type="button" onClick={handleUseMyLocation} className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0" style={{ backgroundColor: locationRaw ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)', color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text)' }}>
-              {locationRaw ? 'Pinned' : 'GPS'}
-            </button>
-            {(locationRaw || placeText) && (
-              <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} aria-label="Clear location" className="w-6 h-6 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--tt-surface-2)' }}>
-                <X size={12} />
+        {!hideMerchantAndLocation && (
+          <div className="tt-entry-db-row">
+            <span className="tt-entry-db-label inline-flex items-center gap-1"><MapPin size={12} /> Place</span>
+            <div className="flex items-center gap-1.5 flex-1 min-w-0 justify-end">
+              <input type="text" value={placeText} onChange={(e) => handlePlaceChange(e.target.value)} placeholder="Optional" className="flex-1 min-w-0 text-right bg-transparent outline-none text-[14px]" style={{ border: 0, height: 'auto', minHeight: 0, color: 'var(--tt-text)' }} />
+              <button type="button" onClick={handleUseMyLocation} className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0" style={{ backgroundColor: locationRaw ? 'var(--tt-accent-soft)' : 'var(--tt-surface-2)', color: locationRaw ? 'var(--tt-accent)' : 'var(--tt-text)' }}>
+                {locationRaw ? 'Pinned' : 'GPS'}
               </button>
-            )}
+              {(locationRaw || placeText) && (
+                <button type="button" onClick={() => { setLocationRaw(''); setPlaceText(''); }} aria-label="Clear location" className="w-6 h-6 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--tt-surface-2)' }}>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Inset Group 3: Edit Actions */}
@@ -1513,11 +1550,12 @@ export function RedesignEntryFooter({
   addSelectedBtnRef,
   onQuickCommit,
   setEditingQuickIdx,
+  requiresCategory = txType === 'expense',
 }) {
-  const isReady = evaluatedAmount > 0 && (txType === 'income' || Boolean(category && subCategory));
+  const isReady = evaluatedAmount > 0 && (!requiresCategory || Boolean(category && subCategory));
   const missingParts = [];
   if (evaluatedAmount <= 0) missingParts.push('AMOUNT');
-  if (txType === 'expense' && (!category || !subCategory)) missingParts.push('CATEGORY');
+  if (requiresCategory && (!category || !subCategory)) missingParts.push('CATEGORY');
 
   if (concept === 'atelier') {
     const label = isEditingLatched ? 'Update Ledger' : mode === 'details' ? 'Post to Ledger' : primaryLabel;
