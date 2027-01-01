@@ -222,13 +222,13 @@ export function PaymentSimulatorFields({
       {/* Presets */}
       <div>
         <div className="text-[10.5px] font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--bl-text-3)' }}>
-          Payment preset
+          Payment preset · {card.name || card.accountName}
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           {[
             { id: 'minimumDue', label: 'Minimum due', val: presetValues.minimumDue, met: presetValues.minimumMet, origVal: presetValues.originalMinimumDue },
             { id: 'statementInFull', label: 'Statement in full', sub: 'no interest', val: presetValues.statementInFull },
-            { id: 'totalOwed', label: 'Total owed', val: presetValues.totalOwed },
+            { id: 'totalOwed', label: 'Card total owed', sub: card.name || card.accountName, val: presetValues.totalOwed },
             { id: 'custom', label: 'Custom', val: null },
           ].map((p) => {
             const active = preset === p.id;

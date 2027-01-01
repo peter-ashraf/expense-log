@@ -175,34 +175,59 @@ export function homeStrip(fmt) {
 // the person said not to suggest (`ignored`: the group keys) is left out.
 const SUBLIKE_RE = /subscri|streaming|membership|netflix|spotify|youtube|premium|cloud|services/i;
 const EVERYDAY_RE = /food|grocer|dining|restaurant|coffee|fuel|gas|petrol|transport|taxi|transit|metro|uber\s*ride|shopping|clothes|electronic|household|travel|flight|hotel|pharmacy|doctor|income|transfer/i;
-const NOT_SUB_RE = /\b(rent|salary|loan|installment|tuition|school|insurance)\b|ايجار|إيجار/i;
+const NOT_SUB_RE = /\b(rent|salary|loan|installment|tuition|school|insurance|tax|fine|penalty|fee|settlement|recharge|top\s*up|bundle|donation|charity|gift|voucher|deposit|down\s*payment|repair|maintenance|clinic|hospital|doctor|medical|pharmacy|grocery|groceries|market|supermarket|hypermarket|mall|restaurant|cafe|coffee|hotel|flight|ticket|booking|car|fuel|gas|petrol|parking|toll)\b|ايجار|إيجار|فاتورة|شحن|باقة|قسط|تبرع/i;
+const AGGREGATOR_RE = /^(apple\.?com|apple\s*bill|app\s*store|itunes|google\s*\*|google\s*play|paypal)/i;
 const mkNext = (k) => { const [y, m] = k.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
+const dayDist = (a, b) => { const d = Math.abs(Number(a) - Number(b)); return Math.min(d, 31 - d); };
 export function spotCandidates(v, ignored = []) {
   const skip = new Set(ignored || []);
   const recent = v.months.slice(-4);
+  const activeSubs = (v.subs || []).filter((s) => !stateOf(s).ended);
   const seen = new Map();
   recent.forEach((k) => (v.by[k] ? v.by[k].entries : []).forEach((e) => {
     if (e.type !== 'Expense' || !String(e.description || '').trim()) return;
-    if (v.subs.some((s) => entryMatchesSub(e, s) || (namesMatch(e.description, s.name) && amountClose(e.amount, costs(s).month)))) return;
-    const key = normName(e.description) || e.description.trim().toLowerCase();
-    const g = seen.get(key) || { key, name: e.description.trim(), months: new Set(), amounts: [], days: [], last: e, cat: false, everyday: false };
-    g.months.add(k); g.amounts.push(Number(e.amount)); g.days.push(+String(e.date).slice(8, 10));
+    const desc = String(e.description || '').trim();
+    const eDay = +String(e.date).slice(8, 10);
+    if ((v.subs || []).some((s) => entryMatchesSub(e, s) || (namesMatch(desc, s.name) && amountClose(e.amount, costs(s).month)))) return;
+    if (AGGREGATOR_RE.test(desc) && activeSubs.some((s) => amountClose(e.amount, costs(s).month, 0.1) && dayDist(eDay, s.day) <= 5)) return;
+    const key = normName(desc) || desc.toLowerCase();
+    const g = seen.get(key) || { key, name: desc, months: new Set(), amounts: [], days: [], last: e, cat: false, everyday: false, agg: AGGREGATOR_RE.test(desc), brandIdx: brandRow(desc) };
+    g.months.add(k); g.amounts.push(Number(e.amount)); g.days.push(eDay);
     if (String(e.category).toLowerCase() === 'subscriptions' || SUBLIKE_RE.test(e.sub || '')) g.cat = true;
     if (EVERYDAY_RE.test(`${e.category} ${e.sub || ''}`)) g.everyday = true;
     if (e.date > g.last.date) g.last = e;
     seen.set(key, g);
   }));
-  const all = [...seen.values()].filter((g) => {
+  const surviving = [...seen.values()].filter((g) => {
     if (NOT_SUB_RE.test(g.name)) return false;
-    if (g.cat || brandRow(g.name) >= 0) return true;
+    const lo = Math.min(...g.amounts), hi = Math.max(...g.amounts);
+    if (g.cat || g.brandIdx >= 0) {
+      return g.months.size >= 2 && hi <= lo * 1.25 && g.amounts.length <= g.months.size * 2;
+    }
     if (g.everyday) return false;
     const ks = [...g.months].sort();
     let run = 1, best = 1;
     for (let i = 1; i < ks.length; i++) { run = ks[i] === mkNext(ks[i - 1]) ? run + 1 : 1; best = Math.max(best, run); }
-    const lo = Math.min(...g.amounts), hi = Math.max(...g.amounts);
     const dLo = Math.min(...g.days), dHi = Math.max(...g.days);
     return best >= 3 && g.amounts.length <= ks.length + 1 && hi <= lo * 1.05 && dHi - dLo <= 5;
   });
+  // Prefer specific non-aggregator candidates; dedupe by known brand and drop aggregator entries duplicating another candidate
+  const sorted = surviving.sort((a, b) => (a.agg ? 1 : 0) - (b.agg ? 1 : 0) || b.months.size - a.months.size);
+  const all = [];
+  const usedBrands = new Set();
+  for (const g of sorted) {
+    if (g.agg) {
+      const avgAmt = g.amounts.reduce((n, x) => n + x, 0) / g.amounts.length;
+      const gDay = g.days[g.days.length - 1];
+      if (all.some((o) => !o.agg && amountClose(avgAmt, o.amounts.reduce((n, x) => n + x, 0) / o.amounts.length, 0.1) && dayDist(gDay, o.days[o.days.length - 1]) <= 5)) {
+        continue;
+      }
+    } else if (g.brandIdx >= 0) {
+      if (usedBrands.has(g.brandIdx)) continue;
+      usedBrands.add(g.brandIdx);
+    }
+    all.push(g);
+  }
   return { list: all.filter((g) => !skip.has(g.key)).slice(0, 4), hidden: all.filter((g) => skip.has(g.key)) };
 }
 function spotted() {

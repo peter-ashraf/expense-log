@@ -392,15 +392,17 @@ export default function App() {
   ]);
 
   // All normalized UI entries & active-month scoped data
+  const activeLedgerMeta = (state.cfg?.viewer ? state.vbilling : state.billing)?.ledgerMeta || {};
   const allEntriesUi = useMemo(() => {
     const out = [];
+    const opts = { accounts: view.accounts || [], ledgerMeta: activeLedgerMeta };
     for (const mk of view.months || []) {
       for (const e of (view.by?.[mk]?.entries || [])) {
-        out.push(mapEntryToUi(e, view.pending));
+        out.push(mapEntryToUi(e, view.pending, opts));
       }
     }
     return out.sort((a, b) => b.date.localeCompare(a.date));
-  }, [view]);
+  }, [view, activeLedgerMeta]);
 
   const setAccountPersisted = (next) => {
     setAccount(next);
@@ -424,10 +426,10 @@ export default function App() {
     [view, activeMonthKey, account]
   );
 
-  const scopedEntriesUi = useMemo(
-    () => (scoped.entries || []).map((e) => mapEntryToUi(e, view.pending)),
-    [scoped, view.pending]
-  );
+  const scopedEntriesUi = useMemo(() => {
+    const opts = { accounts: view.accounts || [], ledgerMeta: activeLedgerMeta };
+    return (scoped.entries || []).map((e) => mapEntryToUi(e, view.pending, opts));
+  }, [scoped, view.pending, view.accounts, activeLedgerMeta]);
 
   const enrichedScopedEntriesUi = useMemo(
     () => scopedEntriesUi.map(billingCtx.enrichEntry),
@@ -509,7 +511,6 @@ export default function App() {
       }, `update "${toastLabel}"`);
       if (res.ok) {
         toast.success(`Updated "${toastLabel}"`);
-        setMonth(util.monthKeyOf(payload.date));
       }
       return res.ok;
     } else {
@@ -523,7 +524,7 @@ export default function App() {
         const hit = v.by[util.monthKeyOf(payload.date)]?.entries.find((x) => x.id === newId);
         if (hit) setInstTarget({ tx: mapEntryToUi(hit, v.pending) });
       }
-      if (payload.shouldAutoLocate) {
+      if (payload.shouldAutoLocate && !util.isNonPhysicalOrOnlineEntry(data, billingOpts)) {
         util.currentLoc(6000).then((fix) => {
           if (!fix) return;
           const loc = util.fmtLoc(fix);
@@ -573,7 +574,7 @@ export default function App() {
         sub: (isFeeCopy || isCaCopy) ? '' : (raw.sub || tx.subCategory),
         account: raw.account,
         seller: isFeeCopy ? undefined : raw.seller,
-        location: isFeeCopy ? undefined : raw.location,
+        location: (isFeeCopy || util.isNonPhysicalOrOnlineEntry(raw)) ? undefined : raw.location,
       }, copyMeta);
     }, `copy "${tx.title}"`);
     if (res.ok) toast.success(`Copied "${tx.title}" to today`);
@@ -585,14 +586,17 @@ export default function App() {
     const trashId = res.result;
     util.haptic(16);
     toast(`Deleted "${tx.title}"`, {
+      duration: 7000,
       action: trashId
         ? {
             label: 'Undo',
             onClick: () => {
               const r = billingCtx.runWithLockGuard(() => store.restoreTrash(trashId), `restore "${tx.title}"`);
-              if (r.ok) {
+              if (r.ok && r.result) {
                 util.haptic(10);
                 toast.success(`Restored "${tx.title}"`);
+              } else if (r.ok && !r.result) {
+                toast.error('Entry was already restored or removed');
               }
             },
           }
@@ -606,13 +610,19 @@ export default function App() {
     const trashIds = res.result;
     util.haptic(18);
     toast(`Deleted ${trashIds.length} entries`, {
+      duration: 7000,
       action: {
         label: 'Undo',
         onClick: () => {
-          const r = billingCtx.runWithLockGuard(() => trashIds.forEach((tid) => store.restoreTrash(tid)), 'restore deleted entries');
-          if (r.ok) {
+          const r = billingCtx.runWithLockGuard(
+            () => trashIds.map((tid) => store.restoreTrash(tid)).filter(Boolean),
+            'restore deleted entries'
+          );
+          if (r.ok && r.result.length > 0) {
             util.haptic(10);
-            toast.success(`Restored ${trashIds.length} entries`);
+            toast.success(`Restored ${r.result.length} ${r.result.length === 1 ? 'entry' : 'entries'}`);
+          } else if (r.ok) {
+            toast.error('Entries were already restored or removed');
           }
         },
       },
@@ -663,6 +673,34 @@ export default function App() {
       }
     }, `update category for ${ids.length} entries`);
     if (res.ok) toast.success(`Updated category for ${count} expenses`);
+  };
+
+  const handleBulkClearLocation = (ids) => {
+    let count = 0;
+    const res = billingCtx.runWithLockGuard(() => {
+      for (const id of ids) {
+        const hit = allEntriesUi.find((e) => e.id === id);
+        if (!hit) continue;
+        const r = hit.raw || hit;
+        if (!r.location && !hit.locationRaw) continue;
+        store.updateEntry(id, {
+          date: r.date,
+          description: r.description,
+          amount: r.amount,
+          type: r.type,
+          category: r.category,
+          sub: r.sub,
+          account: r.account,
+          seller: r.seller,
+          location: '',
+        });
+        count++;
+      }
+    }, `remove location from ${ids.length} entries`);
+    if (res.ok) {
+      if (count > 0) toast.success(`Removed location from ${count} ${count === 1 ? 'entry' : 'entries'}`);
+      else toast.info('Selected entries have no location');
+    }
   };
 
   // Real Subscription Actions
@@ -892,7 +930,9 @@ export default function App() {
                   monthEntries={enrichedScopedEntriesUi}
                   monthStart={scoped.start || 0}
                   monthAvailable={scoped.available || 0}
-                  monthIncome={scoped.income || 0}
+                  monthIncome={scoped.realIncome ?? 0}
+                  monthCardPayments={scoped.cardPayments ?? 0}
+                  monthRefunds={scoped.refunds ?? 0}
                   monthSpent={purchaseMonthSpent}
                   effectiveBudget={effectiveBudget}
                   subscriptions={mappedSubs}
@@ -965,6 +1005,7 @@ export default function App() {
                   onBulkDelete={handleBulkDelete}
                   onBulkMoveAccount={handleBulkMoveAccount}
                   onBulkChangeCategory={handleBulkChangeCategory}
+                  onBulkClearLocation={handleBulkClearLocation}
                   hasSwipedHint={hasSwipedHint}
                   onFirstSwipe={() => setHasSwipedHint(true)}
                   isViewer={isViewer}

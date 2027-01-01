@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CalendarClock, CreditCard, Layers, Trash2, X, Zap } from 'lucide-react';
-import { toast } from 'sonner';
+import { appToast as toast } from '../lib/motionConfig';
 import { formatAmt } from '../lib/helpers';
 import { billing, inst, mapPlanUi, store, util } from '../lib/bridge';
 import { useIsRedesign } from '../lib/styles';

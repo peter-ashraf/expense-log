@@ -56,7 +56,7 @@ function pointsToSmoothPath(pts) {
 
 export default function HomeView(props) {
   const { billingCtx } = props;
-  if (billingCtx?.billingActive && !billingCtx?.isCashSelected) {
+  if (billingCtx?.billingActive) {
     return (
       <div className="bl-home-screen px-3.5 pt-1.5">
         <BillingHomeCards
@@ -67,6 +67,8 @@ export default function HomeView(props) {
           monthStart={props.monthStart}
           monthAvailable={props.monthAvailable}
           monthIncome={props.monthIncome}
+          monthCardPayments={props.monthCardPayments}
+          monthRefunds={props.monthRefunds}
           monthSpent={props.monthSpent}
           effectiveBudget={props.effectiveBudget}
           monthEntries={props.monthEntries}

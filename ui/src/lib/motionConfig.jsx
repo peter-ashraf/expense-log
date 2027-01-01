@@ -2,7 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
-import { Toaster, toast as sonnerToast } from 'sonner';
 import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
 
 const SPEED_KEY = 'el_anim_speed';
@@ -170,8 +169,11 @@ const islandListeners = new Set();
 
 function emitIsland(type, message, opts = {}) {
   const action = opts && typeof opts === 'object' && opts.action ? opts.action : null;
+  const duration = typeof opts?.duration === 'number' && opts.duration > 0
+    ? opts.duration
+    : (action ? 6500 : 2800);
   islandListeners.forEach((fn) =>
-    fn({ id: Date.now() + Math.random(), type, message: String(message || ''), action })
+    fn({ id: Date.now() + Math.random(), type, message: String(message || ''), action, duration })
   );
 }
 
@@ -191,20 +193,30 @@ export const appToast = Object.assign(
 /**
  * DynamicIslandToaster — Apple Dynamic Island morphing pill with inline Undo action support.
  */
-export function DynamicIslandToaster({ resolvedTheme, isRedesign = false }) {
+export function DynamicIslandToaster({ isRedesign = false }) {
   const { speedNum, prefersReducedMotion } = useAnimSpeed();
   const [island, setIsland] = useState(null);
   const timerRef = useRef(null);
+  const handledIdRef = useRef(null);
 
   useEffect(() => {
     const handler = (evt) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       if (!evt) {
         setIsland(null);
         return;
       }
       setIsland(evt);
-      timerRef.current = setTimeout(() => setIsland(null), evt.action ? 4200 : 2600);
+      const ms = typeof evt.duration === 'number' && evt.duration > 0
+        ? evt.duration
+        : (evt.action ? 6500 : 2800);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        setIsland(null);
+      }, ms);
     };
     islandListeners.add(handler);
     return () => {
@@ -214,79 +226,81 @@ export function DynamicIslandToaster({ resolvedTheme, isRedesign = false }) {
   }, []);
 
   const content = (
-    <>
-      <Toaster
-        position="top-center"
-        theme={resolvedTheme}
-        offset="var(--toast-top)"
-        mobileOffset="var(--toast-top)"
-      />
-      <div
-        data-testid="toast-layer"
-        className="fixed inset-x-0 top-0 z-[9999] flex justify-center px-4 pointer-events-none"
-        style={{ paddingTop: 'var(--toast-top, max(12px, var(--safe-t, env(safe-area-inset-top, 0px))))' }}
-      >
-        <AnimatePresence>
-          {island && (
-            <motion.div
-              key={island.id}
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.72 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16, scale: 0.78 }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0.15 }
-                  : scaleSpring({ type: 'spring', stiffness: 460, damping: 28 }, speedNum)
+    <div
+      data-testid="toast-layer"
+      className="fixed inset-x-0 top-0 z-[9999] flex justify-center px-4 pointer-events-none"
+      style={{ paddingTop: 'var(--toast-top, max(12px, var(--safe-t, env(safe-area-inset-top, 0px))))' }}
+    >
+      <AnimatePresence>
+        {island && (
+          <motion.div
+            key={island.id}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.72 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16, scale: 0.78 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0.15 }
+                : scaleSpring({ type: 'spring', stiffness: 460, damping: 28 }, speedNum)
+            }
+            className="pointer-events-auto max-w-full"
+          >
+            <div
+              className={
+                isRedesign
+                  ? 'tt-toast-pill px-3.5 py-2 flex items-center gap-2 max-w-full'
+                  : 'px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border max-w-full'
               }
-              className="pointer-events-auto max-w-full"
-            >
-              <div
-                className={
-                  isRedesign
-                    ? 'tt-toast-pill px-3.5 py-2 flex items-center gap-2 max-w-full'
-                    : 'px-3.5 py-2 rounded-full flex items-center gap-2 shadow-2xl border max-w-full'
-                }
-                style={
-                  isRedesign
-                    ? undefined
-                    : {
-                        backgroundColor: '#0B0D14',
-                        borderColor: 'rgba(255,255,255,0.14)',
-                        color: '#F8FAFC',
-                        boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
-                      }
-                }
-              >
-                {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
-                {island.type === 'error' && <AlertCircle size={15} className="text-rose-500 shrink-0" />}
-                {island.type === 'info' && <Info size={15} className="text-sky-500 shrink-0" />}
-                <span className="text-[12px] font-semibold tracking-tight truncate min-w-0">{island.message}</span>
-                {island.action && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      try {
-                        island.action.onClick?.();
-                      } finally {
-                        setIsland(null);
-                      }
-                    }}
-                    className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors shrink-0 whitespace-nowrap"
-                    style={
-                      isRedesign
-                        ? { backgroundColor: 'var(--tt-accent-soft)', color: 'var(--tt-accent)' }
-                        : { backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFFFFF' }
+              style={
+                isRedesign
+                  ? undefined
+                  : {
+                      backgroundColor: '#0B0D14',
+                      borderColor: 'rgba(255,255,255,0.14)',
+                      color: '#F8FAFC',
+                      boxShadow: '0 14px 36px rgba(0,0,0,0.48)',
                     }
-                  >
-                    {island.action.label}
-                  </button>
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    </>
+              }
+            >
+              {island.type === 'success' && <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />}
+              {island.type === 'error' && <AlertCircle size={15} className="text-rose-500 shrink-0" />}
+              {island.type === 'info' && <Info size={15} className="text-sky-500 shrink-0" />}
+              <span className="text-[12px] font-semibold tracking-tight truncate min-w-0">{island.message}</span>
+              {island.action && (
+                <button
+                  type="button"
+                  data-testid="toast-undo-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const clickedId = island.id;
+                    if (handledIdRef.current === clickedId) return;
+                    handledIdRef.current = clickedId;
+                    if (timerRef.current) {
+                      clearTimeout(timerRef.current);
+                      timerRef.current = null;
+                    }
+                    try {
+                      island.action.onClick?.();
+                    } finally {
+                      // Only dismiss if onClick did NOT replace the toast with a new one (e.g. "Restored ...")
+                      setIsland((cur) => (cur && cur.id === clickedId ? null : cur));
+                    }
+                  }}
+                  className="ml-1 min-h-[30px] px-3 py-1 rounded-full text-[12px] font-bold transition-colors shrink-0 whitespace-nowrap touch-manipulation cursor-pointer"
+                  style={
+                    isRedesign
+                      ? { backgroundColor: 'var(--tt-accent-soft)', color: 'var(--tt-accent)' }
+                      : { backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFFFFF' }
+                  }
+                >
+                  {island.action.label}
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 
   return typeof document !== 'undefined' ? createPortal(content, document.body) : content;

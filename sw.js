@@ -1,5 +1,5 @@
-// app v3.31.2
-const CACHE = 'expense-log-v103';
+// app v3.31.3
+const CACHE = 'expense-log-v104';
 const ICONS = 'expense-log-favicons';   // website icons the person chose for a subscription (kept across updates)
 const SHELL = [
   './', 'classic.html', 'manifest.webmanifest',

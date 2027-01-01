@@ -414,14 +414,19 @@ export default function TopBar({
                         {active && <Check size={13} />}
                       </div>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {m.count} {m.count === 1 ? 'entry' : 'entries'}
+                        {m.count} {m.count === 1 ? 'entry' : 'entries'} · Spent <Priv on={privacyBlur} mask="••••">{formatEGP(m.spent || 0)}</Priv>
                       </div>
                     </div>
-                    <div
-                      className="text-[12px] font-bold tabular-nums"
-                      style={{ color: m.available >= 0 ? 'var(--positive)' : 'var(--negative)' }}
-                    >
-                      <Priv on={privacyBlur} mask="••••">{`${formatEGP(m.available)} ${currency}`}</Priv>
+                    <div className="text-right shrink-0">
+                      <div className="text-[9.5px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                        Balance
+                      </div>
+                      <div
+                        className="text-[12px] font-bold tabular-nums"
+                        style={{ color: m.available >= 0 ? 'var(--positive)' : 'var(--negative)' }}
+                      >
+                        <Priv on={privacyBlur} mask="••••">{`${formatEGP(m.available)} ${currency}`}</Priv>
+                      </div>
                     </div>
                   </motion.button>
                 );
