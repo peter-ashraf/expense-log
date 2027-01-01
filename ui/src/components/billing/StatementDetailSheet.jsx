@@ -129,10 +129,10 @@ export default function StatementDetailSheet({
             animate={{ y: 0 }}
             exit={{ y: '105%' }}
             transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
-            className="tt-modal-sheet relative z-10 w-full max-w-[480px] max-h-[90%] rounded-t-[28px] border-t flex flex-col overflow-hidden shadow-2xl"
+            className="tt-modal-sheet bl-fixed-sheet relative z-10 w-full max-w-[480px] rounded-t-[28px] border-t shadow-2xl"
             style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--bl-border-strong)' }}
           >
-            <div className="px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--bl-border)' }}>
+            <div className="bl-fixed-sheet-head tt-modal-header px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--bl-border)', backgroundColor: 'var(--bg-sheet)' }}>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-[15px] font-bold" style={{ color: 'var(--bl-text)' }}>
@@ -163,10 +163,7 @@ export default function StatementDetailSheet({
               </button>
             </div>
 
-            <div
-              className="overflow-y-auto overflow-x-hidden scroll-fade-y scroll-fade-compact px-4 py-3 space-y-3"
-              style={{ paddingBottom: 'calc(18px + var(--safe-b, 0px))' }}
-            >
+            <div className="bl-fixed-sheet-body tt-modal-body scroll-fade-y scroll-fade-compact px-4 py-3 space-y-3">
               {/* Dates */}
               <div className="bl-card p-3 flex items-center justify-between gap-2 text-[11.5px]">
                 <div>
@@ -311,18 +308,33 @@ export default function StatementDetailSheet({
                     </div>
                   )}
 
-                  {!statement.locked && !statement.isSeed && (
-                    <button
-                      type="button"
-                      onClick={handleSaveReconcile}
-                      className="w-full py-2.5 rounded-xl text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
-                      style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
-                    >
-                      <Lock size={13} />
-                      <span>Reconcile &amp; Lock</span>
-                    </button>
-                  )}
                 </div>
+              )}
+            </div>
+
+            <div
+              className="bl-fixed-sheet-foot tt-modal-footer px-4 pt-2.5 border-t flex items-center gap-2"
+              style={{ borderColor: 'var(--bl-border)', backgroundColor: 'var(--bg-sheet)' }}
+            >
+              {!isReadOnly && !statement.locked && !statement.isSeed ? (
+                <button
+                  type="button"
+                  onClick={handleSaveReconcile}
+                  className="flex-1 py-3 rounded-2xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5"
+                  style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+                >
+                  <Lock size={14} />
+                  <span>Reconcile &amp; Lock</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="flex-1 py-3 rounded-2xl text-[13.5px] font-bold border"
+                  style={{ borderColor: 'var(--bl-border-strong)', backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-text)' }}
+                >
+                  Close
+                </button>
               )}
             </div>
           </motion.div>

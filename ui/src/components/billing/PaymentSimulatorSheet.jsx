@@ -6,19 +6,14 @@ import { appToast as toast } from '../../lib/motionConfig';
 import { billing, store, util } from '../../lib/bridge';
 import Priv from '../Priv';
 
-export function PaymentSimulatorBody({
+export function usePaymentSimulator({
   billingCtx,
   initialCardId = null,
-  currency = 'EGP',
-  privacyBlur = false,
-  onSuccess,
-  embedded = false,
   initialAmount = '',
-  onChangeAmount,
   initialDate = '',
-  onChangeDate,
+  onSuccess,
 }) {
-  const { cards, byCardId, fmtMoney, fmtShortDate, runWithLockGuard } = billingCtx;
+  const { cards = [], byCardId = {}, fmtMoney, runWithLockGuard } = billingCtx || {};
   const [pickedCardId, setPickedCardId] = useState(() => (initialCardId && initialCardId !== 'all' ? initialCardId : ''));
   const [preset, setPreset] = useState('statementInFull');
   const [customAmt, setCustomAmt] = useState(initialAmount || '');
@@ -73,6 +68,14 @@ export function PaymentSimulatorBody({
     }
   }, [card, summary, preset, customPiasters, effDate, usingRefund]);
 
+  const reset = (nextCardId = initialCardId, nextAmt = initialAmount, nextDate = initialDate) => {
+    setPickedCardId(nextCardId && nextCardId !== 'all' ? nextCardId : '');
+    setPreset('statementInFull');
+    setCustomAmt(nextAmt || '');
+    setEffDate(nextDate || billing.cairoTodayStr());
+    setUsingRefund(false);
+  };
+
   const handleConfirm = () => {
     if (!card || !sim) return;
     const payPiasters = sim.paymentAmount;
@@ -106,6 +109,51 @@ export function PaymentSimulatorBody({
       onSuccess?.(res);
     }
   };
+
+  return {
+    pickedCardId,
+    setPickedCardId,
+    card,
+    summary,
+    preset,
+    setPreset,
+    presetValues,
+    customAmt,
+    setCustomAmt,
+    effDate,
+    setEffDate,
+    usingRefund,
+    setUsingRefund,
+    sim,
+    handleConfirm,
+    reset,
+  };
+}
+
+export function PaymentSimulatorFields({
+  simState,
+  billingCtx,
+  currency = 'EGP',
+  privacyBlur = false,
+  onChangeAmount,
+  onChangeDate,
+}) {
+  const { cards = [], byCardId = {}, fmtMoney, fmtShortDate } = billingCtx;
+  const {
+    setPickedCardId,
+    card,
+    summary,
+    preset,
+    setPreset,
+    presetValues,
+    customAmt,
+    setCustomAmt,
+    effDate,
+    setEffDate,
+    usingRefund,
+    setUsingRefund,
+    sim,
+  } = simState;
 
   if (!card) {
     return (
@@ -240,6 +288,7 @@ export function PaymentSimulatorBody({
           <input
             type="text"
             inputMode="decimal"
+            data-testid="pay-custom-amount-input"
             value={customAmt}
             onChange={(e) => {
               setCustomAmt(e.target.value);
@@ -259,6 +308,7 @@ export function PaymentSimulatorBody({
           </label>
           <input
             type="date"
+            data-testid="pay-effective-date-input"
             value={effDate}
             onChange={(e) => {
               setEffDate(e.target.value);
@@ -378,19 +428,99 @@ export function PaymentSimulatorBody({
           )}
         </div>
       )}
+    </div>
+  );
+}
 
+export function PaymentSimulatorFooter({ simState, billingCtx, privacyBlur = false, onCancel }) {
+  const { fmtMoney } = billingCtx;
+  const { card, sim, handleConfirm } = simState;
+  const ready = Boolean(card && sim && sim.paymentAmount > 0);
+
+  return (
+    <div
+      className="bl-fixed-sheet-foot tt-modal-footer px-4 pt-2.5 border-t flex items-center gap-2"
+      style={{ borderColor: 'var(--bl-border, var(--border-subtle))', backgroundColor: 'var(--bg-sheet)' }}
+    >
+      {onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-4 py-3 rounded-2xl text-[13px] font-semibold border shrink-0"
+          style={{
+            borderColor: 'var(--bl-border, var(--border-subtle))',
+            color: 'var(--bl-text-2, var(--text-secondary))',
+            backgroundColor: 'var(--bl-surface-2, var(--bg-pill))',
+          }}
+        >
+          Cancel
+        </button>
+      )}
+      <button
+        type="button"
+        data-testid="confirm-payment-btn"
+        disabled={!ready}
+        onClick={handleConfirm}
+        className="flex-1 py-3 rounded-2xl text-[14px] font-bold disabled:opacity-45 active:scale-[0.99] transition-transform"
+        style={{ backgroundColor: 'var(--bl-accent, var(--accent))', color: 'var(--bl-accent-fg, var(--accent-fg))' }}
+      >
+        {!card
+          ? 'Select a card to continue'
+          : (
+            <>
+              Confirm payment{' '}
+              {sim && sim.paymentAmount > 0 ? (
+                <>· <Priv on={privacyBlur} mask="••••">{fmtMoney(sim.paymentAmount)}</Priv></>
+              ) : ''}
+            </>
+          )}
+      </button>
+    </div>
+  );
+}
+
+export function PaymentSimulatorBody({
+  billingCtx,
+  initialCardId = null,
+  currency = 'EGP',
+  privacyBlur = false,
+  onSuccess,
+  embedded = false,
+  initialAmount = '',
+  onChangeAmount,
+  initialDate = '',
+  onChangeDate,
+}) {
+  const simState = usePaymentSimulator({
+    billingCtx,
+    initialCardId,
+    initialAmount,
+    initialDate,
+    onSuccess,
+  });
+
+  return (
+    <div className="space-y-3">
+      <PaymentSimulatorFields
+        simState={simState}
+        billingCtx={billingCtx}
+        currency={currency}
+        privacyBlur={privacyBlur}
+        onChangeAmount={onChangeAmount}
+        onChangeDate={onChangeDate}
+      />
       {!embedded && (
         <button
           type="button"
           data-testid="confirm-payment-btn"
-          disabled={!sim || !(sim.paymentAmount > 0)}
-          onClick={handleConfirm}
+          disabled={!simState.sim || !(simState.sim.paymentAmount > 0)}
+          onClick={simState.handleConfirm}
           className="w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-45 active:scale-[0.99] transition-transform"
           style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
         >
           Confirm payment{' '}
-          {sim && sim.paymentAmount > 0 ? (
-            <>· <Priv on={privacyBlur} mask="••••">{fmtMoney(sim.paymentAmount)}</Priv></>
+          {simState.sim && simState.sim.paymentAmount > 0 ? (
+            <>· <Priv on={privacyBlur} mask="••••">{billingCtx.fmtMoney(simState.sim.paymentAmount)}</Priv></>
           ) : ''}
         </button>
       )}
@@ -406,6 +536,16 @@ export default function PaymentSimulatorSheet({
   privacyBlur = false,
   onClose,
 }) {
+  const simState = usePaymentSimulator({
+    billingCtx,
+    initialCardId: cardId,
+    onSuccess: onClose,
+  });
+
+  useEffect(() => {
+    if (open) simState.reset(cardId, '', '');
+  }, [open, cardId]);
+
   const modal = (
     <AnimatePresence>
       {open && (
@@ -430,10 +570,13 @@ export default function PaymentSimulatorSheet({
             animate={{ y: 0 }}
             exit={{ y: '105%' }}
             transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
-            className="tt-modal-sheet relative z-10 w-full max-w-[480px] max-h-[90%] rounded-t-[28px] border-t flex flex-col overflow-hidden shadow-2xl"
+            className="tt-modal-sheet bl-fixed-sheet relative z-10 w-full max-w-[480px] rounded-t-[28px] border-t shadow-2xl"
             style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--bl-border-strong)' }}
           >
-            <div className="px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--bl-border)' }}>
+            <div
+              className="bl-fixed-sheet-head tt-modal-header px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2"
+              style={{ borderColor: 'var(--bl-border)', backgroundColor: 'var(--bg-sheet)' }}
+            >
               <div>
                 <h3 className="text-[15px] font-bold" style={{ color: 'var(--bl-text)' }}>Payment simulator</h3>
                 <div className="text-[11px]" style={{ color: 'var(--bl-text-3)' }}>Live interest &amp; FIFO allocation preview</div>
@@ -448,18 +591,19 @@ export default function PaymentSimulatorSheet({
                 <X size={15} />
               </button>
             </div>
-            <div
-              className="overflow-y-auto overflow-x-hidden scroll-fade-y scroll-fade-compact px-4 py-3"
-              style={{ paddingBottom: 'calc(18px + var(--safe-b, 0px))' }}
-            >
-              <PaymentSimulatorBody
+            <div className="bl-fixed-sheet-body tt-modal-body px-4 py-3 scroll-fade-y scroll-fade-compact">
+              <PaymentSimulatorFields
+                simState={simState}
                 billingCtx={billingCtx}
-                initialCardId={cardId}
                 currency={currency}
                 privacyBlur={privacyBlur}
-                onSuccess={onClose}
               />
             </div>
+            <PaymentSimulatorFooter
+              simState={simState}
+              billingCtx={billingCtx}
+              privacyBlur={privacyBlur}
+            />
           </motion.div>
         </motion.div>
       )}

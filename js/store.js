@@ -63,6 +63,7 @@ const S = {
   readOnlySchema: false,
   billing: emptyBilling(),
   vbilling: null,
+  lastReviewUndo: null,
 };
 const subs = new Set();
 let transport = null;
@@ -148,6 +149,7 @@ export async function init() {
   checkSchemaGuard();
   const cutoff = Date.now() - 60 * 86400000;
   S.trash = ((await db.get('trash')) || []).filter((t) => t.deletedAt > cutoff);
+  S.lastReviewUndo = null;
   transport = S.cfg ? makeTransport(S.cfg) : null;
   emit();
 }
@@ -242,6 +244,7 @@ export async function disconnect() {
   S.lastSync = 0;
   S.billing = emptyBilling();
   S.vbilling = null;
+  S.lastReviewUndo = null;
   S.schemaVersion = 1;
   S.remoteSchemaVersion = 1;
   S.scriptVersion = undefined;
@@ -475,7 +478,14 @@ export function updateEntry(id, data, billingOpts = {}) {
   if (newCard) {
     const dateChanged = Boolean(old && old.date !== cleaned.date);
     const accChanged = Boolean(old && effectiveAccountName(old.account).toLowerCase() !== effectiveAccountName(cleaned.account).toLowerCase());
-    const preserveManual = !dateChanged && !accChanged && Boolean(oldMeta && oldMeta.manualStatementOverride) && !billingOpts.statementKey;
+    const preserveManual = !dateChanged && !accChanged && Boolean(oldMeta && oldMeta.manualStatementOverride) && !billingOpts.statementKey && billingOpts.manualStatementOverride !== false;
+    const nextTxType = billingOpts.txType || (oldMeta && oldMeta.txType) || defaultTxTypeForEntry(id, cleaned);
+    const txTypeChanged = Boolean(oldMeta && oldMeta.txType !== nextTxType);
+    const effDatePatch = billingOpts.effectiveDate !== undefined
+      ? { effectiveDate: billingOpts.effectiveDate }
+      : (nextTxType === 'payment'
+        ? ((dateChanged || txTypeChanged || !(oldMeta && oldMeta.effectiveDate)) ? { effectiveDate: cleaned.date } : {})
+        : (oldMeta && oldMeta.txType === 'payment' ? { effectiveDate: '' } : {}));
     const mergedOpts = {
       ...(oldMeta ? {
         txType: oldMeta.txType,
@@ -492,7 +502,7 @@ export function updateEntry(id, data, billingOpts = {}) {
       cardId: newCard.id,
       ...(preserveManual ? { statementKey: oldMeta.statementKey, manualStatementOverride: true } : {}),
       ...((dateChanged || accChanged) && !billingOpts.statementKey ? { manualStatementOverride: false } : {}),
-      ...(dateChanged && !billingOpts.effectiveDate && (billingOpts.txType || (oldMeta && oldMeta.txType)) === 'payment' ? { effectiveDate: cleaned.date } : {}),
+      ...effDatePatch,
       skipLockCheck: false,
       skipEnqueue: true,
       dryRun: true,
@@ -1385,6 +1395,7 @@ export function billingView(asOfDate = null) {
     feeTemplates: b.feeTemplates || [],
     statements: b.statements || {},
     ledgerMeta: b.ledgerMeta || {},
+    lastReviewUndo: isViewer() ? null : (S.lastReviewUndo || null),
     combined: {
       totalOwed,
       closedUnpaidTotal,
@@ -1757,6 +1768,9 @@ function resolveReviewPatch(e, oldMeta, card, resolution = {}) {
   if (res.moveToPreviousStatement) {
     stmtKey = billing.addMonthsKey(oldKey || computedKey, -1);
     keepManual = true;
+  } else if (res.moveToNextStatement) {
+    stmtKey = billing.addMonthsKey(oldKey || computedKey, 1);
+    keepManual = true;
   } else if (explicitKey) {
     stmtKey = explicitKey;
     keepManual = res.manualStatementOverride === false
@@ -1770,10 +1784,18 @@ function resolveReviewPatch(e, oldMeta, card, resolution = {}) {
     // Editing transaction date recomputes statementKey from the edited date.
     stmtKey = computedKey;
     keepManual = false;
+  } else if (res.manualStatementOverride === false) {
+    stmtKey = computedKey;
+    keepManual = false;
   } else {
     stmtKey = oldKey || computedKey;
     keepManual = Boolean(oldMeta && oldMeta.manualStatementOverride === true);
   }
+
+  const hasExplicitAmount = res.amount !== undefined && res.amount !== null && res.amount !== ''
+    && Number.isFinite(Number(res.amount)) && Number(res.amount) >= 0;
+  const nextAmountPiasters = hasExplicitAmount ? billing.toPiasters(res.amount) : null;
+  const nextNeedsReview = typeof res.needsReview === 'boolean' ? res.needsReview : false;
 
   return {
     oldKey,
@@ -1782,9 +1804,11 @@ function resolveReviewPatch(e, oldMeta, card, resolution = {}) {
     txType,
     nextTxDate,
     nextEffDate,
+    nextAmountPiasters,
     stmtKey,
     computedKey,
     manualStatementOverride: keepManual,
+    needsReview: nextNeedsReview,
     updateEntryDate: Boolean(explicitTxDate && explicitTxDate !== e.date && res.updateEntryDate !== false),
   };
 }
@@ -1810,7 +1834,7 @@ export function confirmReviewItem(entryId, resolution = {}) {
     transactionDate: patch.nextTxDate,
     effectiveDate: patch.nextEffDate,
     manualStatementOverride: patch.manualStatementOverride,
-    needsReview: false,
+    needsReview: patch.needsReview,
     skipLockCheck: true,
   };
   if (patch.updateEntryDate) {
@@ -1820,7 +1844,7 @@ export function confirmReviewItem(entryId, resolution = {}) {
       transactionDate: patch.nextTxDate,
       effectiveDate: patch.nextEffDate,
       manualStatementOverride: patch.manualStatementOverride,
-      needsReview: false,
+      needsReview: patch.needsReview,
     });
     return S.billing.ledgerMeta[entryId];
   }
@@ -1859,7 +1883,7 @@ export function previewReviewResolutions(resolutionsById = {}, asOfDate = null) 
       cardId: card.id,
       cardName: card.name || card.accountName,
       description: e.description || e.seller || '',
-      amountPiasters: billing.toPiasters(e.amount),
+      amountPiasters: patch.nextAmountPiasters !== null ? patch.nextAmountPiasters : billing.toPiasters(e.amount),
       oldTxType: patch.oldTxType,
       nextTxType: patch.txType,
       oldStatementKey: patch.oldKey,
@@ -1901,13 +1925,17 @@ export function previewReviewResolutions(resolutionsById = {}, asOfDate = null) 
       if (!p) return t;
       return {
         ...t,
+        ...(p.nextAmountPiasters !== null ? {
+          amountPiasters: p.nextAmountPiasters,
+          amount: billing.fromPiasters(p.nextAmountPiasters),
+        } : {}),
         date: p.updateEntryDate ? p.nextTxDate : t.date,
         transactionDate: p.nextTxDate,
         effectiveDate: p.nextEffDate || p.nextTxDate,
         txType: p.txType,
         statementKey: p.stmtKey,
         manualStatementOverride: p.manualStatementOverride,
-        needsReview: false,
+        needsReview: p.needsReview,
       };
     });
     const afterSum = billing.computeCardBilling({
@@ -1999,27 +2027,98 @@ export function applyReviewResolutions(resolutionsById = {}) {
   guard();
   const v = view();
   const pairs = Object.entries(resolutionsById || {}).filter(([, r]) => r && typeof r === 'object');
-  if (!pairs.length) return { appliedCount: 0, results: [] };
+  if (!pairs.length) return { appliedCount: 0, results: [], undoBatch: null };
 
   // Atomic lock pre-check across all staged items before mutating anything.
+  const undoItems = [];
   for (const [entryId, resolution] of pairs) {
     const e = findEntry(v, entryId);
     if (!e) throw new Error(`Entry ${entryId} not found.`);
     const oldMeta = S.billing.ledgerMeta[entryId] || null;
-    const { card } = resolveExistingEntryBilling(e, oldMeta);
+    const { card, statementKey: resolvedOldKey } = resolveExistingEntryBilling(e, oldMeta);
     if (!card) throw new Error('Entry does not belong to a billing card.');
     const patch = resolveReviewPatch(e, oldMeta, card, resolution);
     assertStatementUnlocked(card.id, patch.stmtKey);
     if (patch.oldKey && patch.oldKey !== patch.stmtKey) {
       assertStatementUnlocked(card.id, patch.oldKey);
     }
+    undoItems.push({
+      entryId,
+      cardId: card.id,
+      hadMeta: Boolean(oldMeta),
+      oldMeta: oldMeta ? { ...oldMeta } : null,
+      oldDate: e.date,
+      oldStatementKey: patch.oldKey || resolvedOldKey || '',
+      appliedStatementKey: patch.stmtKey,
+      oldTxType: patch.oldTxType,
+      appliedTxType: patch.txType,
+      description: e.description || e.seller || '',
+      amountPiasters: billing.toPiasters(e.amount),
+    });
   }
 
   const results = [];
   for (const [entryId, resolution] of pairs) {
     results.push(confirmReviewItem(entryId, resolution));
   }
-  return { appliedCount: results.length, results };
+  const undoBatch = {
+    id: uid(),
+    appliedAt: Date.now(),
+    count: undoItems.length,
+    items: undoItems,
+  };
+  S.lastReviewUndo = undoBatch;
+  emit();
+  return { appliedCount: results.length, results, undoBatch };
+}
+
+export function clearLastReviewUndo() {
+  if (!S.lastReviewUndo) return;
+  S.lastReviewUndo = null;
+  emit();
+}
+
+export function undoReviewBatch(batchId = null) {
+  guard();
+  const batch = S.lastReviewUndo;
+  if (!batch || !Array.isArray(batch.items) || !batch.items.length) {
+    return { restored: false, restoredCount: 0 };
+  }
+  if (batchId && batch.id !== batchId) {
+    return { restored: false, restoredCount: 0 };
+  }
+  const v = view();
+  // Atomic pre-check across every entry and both old/current statement keys before mutating.
+  const plan = [];
+  for (const item of batch.items) {
+    const e = findEntry(v, item.entryId);
+    if (!e) throw new Error(`Cannot undo: entry ${item.entryId} is no longer available.`);
+    const curMeta = S.billing.ledgerMeta[item.entryId] || null;
+    const { card, statementKey: curKey } = resolveExistingEntryBilling(e, curMeta);
+    const targetCardId = (card && card.id) || (item.oldMeta && item.oldMeta.cardId) || item.cardId;
+    if (targetCardId && curKey) assertStatementUnlocked(targetCardId, curKey);
+    if (targetCardId && item.oldStatementKey && item.oldStatementKey !== curKey) {
+      assertStatementUnlocked(targetCardId, item.oldStatementKey);
+    }
+    plan.push({ item, e });
+  }
+
+  for (const { item, e } of plan) {
+    if (item.oldDate && e.date !== item.oldDate) {
+      enqueue({ type: 'update', id: item.entryId, data: clean({ ...e, date: item.oldDate }) });
+    }
+    if (item.hadMeta && item.oldMeta) {
+      const restored = { ...item.oldMeta };
+      S.billing.ledgerMeta[item.entryId] = restored;
+      enqueue({ type: 'saveBillingLedgerMeta', id: item.entryId, data: restored });
+    } else {
+      delete S.billing.ledgerMeta[item.entryId];
+      enqueue({ type: 'deleteBillingLedgerMeta', id: item.entryId, entryId: item.entryId });
+    }
+  }
+  S.lastReviewUndo = null;
+  emit();
+  return { restored: true, restoredCount: plan.length, batchId: batch.id };
 }
 
 export function detectSameDayDuplicateCharges(cardId = null) {

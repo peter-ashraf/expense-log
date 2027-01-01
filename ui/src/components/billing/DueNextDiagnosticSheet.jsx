@@ -582,6 +582,31 @@ export default function DueNextDiagnosticSheet({
                 </>
               )}
             </div>
+
+            <div
+              className="bl-fixed-sheet-foot tt-modal-footer px-4 pt-2.5 border-t flex items-center gap-2"
+              style={{ borderColor: 'var(--bl-border)', backgroundColor: 'var(--bg-sheet)' }}
+            >
+              {diag && (
+                <button
+                  type="button"
+                  onClick={handleCopyLog}
+                  className="px-4 py-2.5 rounded-2xl text-[12.5px] font-bold border inline-flex items-center justify-center gap-1.5 shrink-0"
+                  style={{ borderColor: 'var(--bl-border-strong)', backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-text)' }}
+                >
+                  <Copy size={13} />
+                  <span>Copy log</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 py-2.5 rounded-2xl text-[13px] font-bold"
+                style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+              >
+                Done
+              </button>
+            </div>
           </motion.div>
         </motion.div>
       )}

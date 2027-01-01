@@ -1190,7 +1190,7 @@ input[type="date"].set-input::-webkit-date-and-time-value {
   display: flex;
   flex-direction: column;
   max-height: min(92dvh, 780px);
-  max-height: min(calc(100dvh - max(12px, var(--safe-t, env(safe-area-inset-top, 0px)))), 92dvh, 780px);
+  max-height: min(calc(var(--vvh, 100dvh) - max(12px, var(--safe-t, env(safe-area-inset-top, 0px)))), 92dvh, 780px);
   overflow: hidden;
   background: var(--bg-sheet);
   border-top: 1px solid var(--border-strong);
@@ -1210,11 +1210,21 @@ input[type="date"].set-input::-webkit-date-and-time-value {
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
 }
 
 .bl-fixed-sheet-foot {
   flex-shrink: 0;
   padding-bottom: max(12px, calc(12px + var(--safe-b, env(safe-area-inset-bottom, 0px))));
+}
+
+@media (max-width: 768px) {
+  .tt-modal-overlay {
+    top: var(--vv-top, 0px);
+    height: var(--vvh, 100dvh);
+    bottom: auto;
+  }
 }
 
 .bl-fixed-sheet .surface-card {

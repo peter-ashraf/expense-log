@@ -2708,5 +2708,222 @@ await check('26. Missing-entry / duplicate-charge check: two identical same-day 
   }
 });
 
+await check('27. BUG 1: refund -> payment -> refund round-trip via store.updateEntry() updates Due Next, FIFO, effectiveDate, and syncs', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-rt', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'p-oct', date: '2026-10-05', description: 'Closed purchase', amount: 5000, type: 'Expense', category: 'Shopping', sub: 'Other', account: 'CIB Platinum' },
+      { id: 'cr-1', date: '2026-10-12', description: 'Settlement transfer', amount: 3895, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'p-oct', cardId: 'c-rt', txType: 'purchase', statementKey: '2026-10', transactionDate: '2026-10-05' },
+      { entryId: 'cr-1', cardId: 'c-rt', txType: 'refund', statementKey: '2026-11', transactionDate: '2026-10-12', needsReview: false },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const before = store.getBillingSummary('c-rt', '2026-10-20');
+    assert.equal(before.closedUnpaidTotal, 500000, 'as refund, closed 2026-10 due remains 5000.00');
+    assert.equal(before.currentCycleNet, -389500, 'refund only lowers open cycle 2026-11');
+
+    // Reclassify refund -> payment via updateEntry
+    const entry = store.view().by['2026-10'].entries.find((e) => e.id === 'cr-1');
+    store.updateEntry('cr-1', { ...entry }, {
+      txType: 'payment',
+      statementKey: '2026-11',
+      manualStatementOverride: false,
+      transactionDate: '2026-10-12',
+      effectiveDate: '2026-10-12',
+      needsReview: false,
+    });
+    const afterPay = store.getBillingSummary('c-rt', '2026-10-20');
+    assert.equal(afterPay.closedUnpaidTotal, 110500, 'as payment, 3895 allocates FIFO to 2026-10 (5000 - 3895 = 1105)');
+    assert.equal(afterPay.currentCycleNet, 0, 'open cycle no longer carries refund');
+    assert.equal(store.getState().billing.ledgerMeta['cr-1'].effectiveDate, '2026-10-12');
+    const qMeta = store.getState().queue.filter((o) => o.type === 'saveBillingLedgerMeta' && o.id === 'cr-1');
+    assert.ok(qMeta.length >= 1, 'saveBillingLedgerMeta queued for Sheet sync');
+    assert.equal(qMeta[qMeta.length - 1].data.txType, 'payment');
+
+    await store.sync();
+    // Re-init from persisted storage to prove reload persistence
+    await store.init();
+    const afterSync = store.getBillingSummary('c-rt', '2026-10-20');
+    assert.equal(afterSync.closedUnpaidTotal, 110500, 'payment persisted across sync + reload');
+    assert.equal(store.getState().billing.ledgerMeta['cr-1'].txType, 'payment');
+
+    // Flip payment -> refund via updateEntry (without explicit effectiveDate: must clear it)
+    const entry2 = store.view().by['2026-10'].entries.find((e) => e.id === 'cr-1');
+    store.updateEntry('cr-1', { ...entry2 }, {
+      txType: 'refund',
+      statementKey: '2026-11',
+      manualStatementOverride: false,
+      needsReview: false,
+    });
+    const afterBack = store.getBillingSummary('c-rt', '2026-10-20');
+    assert.equal(afterBack.closedUnpaidTotal, 500000, 'switching back to refund restores 5000.00 closed due');
+    assert.equal(store.getState().billing.ledgerMeta['cr-1'].effectiveDate, '', 'effectiveDate cleared when moving payment -> refund');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('28. BUG 1: manualStatementOverride honored on payments/refunds, moveToNextStatement, and preview amount', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-mv', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'buy-1', date: '2026-10-05', description: 'Laptop', amount: 2000, type: 'Expense', category: 'Shopping', sub: 'Tech', account: 'CIB Platinum' },
+      { id: 'ref-1', date: '2026-10-12', description: 'Merchant refund', amount: 500, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'pay-1', date: '2026-10-15', description: 'Card payment', amount: 400, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'buy-1', cardId: 'c-mv', txType: 'purchase', statementKey: '2026-10', transactionDate: '2026-10-05' },
+      { entryId: 'ref-1', cardId: 'c-mv', txType: 'refund', statementKey: '2026-11', transactionDate: '2026-10-12', needsReview: false },
+      { entryId: 'pay-1', cardId: 'c-mv', txType: 'payment', statementKey: '2026-11', transactionDate: '2026-10-15', effectiveDate: '2026-10-15', needsReview: false },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    // Move refund to next statement (2026-12)
+    store.confirmReviewItem('ref-1', { txType: 'refund', moveToNextStatement: true });
+    assert.equal(store.getState().billing.ledgerMeta['ref-1'].statementKey, '2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['ref-1'].manualStatementOverride, true);
+
+    // Explicitly clearing manualStatementOverride in updateEntry without statementKey recomputes from date
+    const refEntry = store.view().by['2026-10'].entries.find((e) => e.id === 'ref-1');
+    store.updateEntry('ref-1', { ...refEntry }, { txType: 'refund', manualStatementOverride: false });
+    assert.equal(store.getState().billing.ledgerMeta['ref-1'].statementKey, '2026-11');
+    assert.equal(store.getState().billing.ledgerMeta['ref-1'].manualStatementOverride, false);
+
+    // Payment manualStatementOverride honored in computeCardBilling
+    store.confirmReviewItem('pay-1', { txType: 'payment', statementKey: '2026-12', manualStatementOverride: true });
+    assert.equal(store.getState().billing.ledgerMeta['pay-1'].statementKey, '2026-12');
+    assert.equal(store.getState().billing.ledgerMeta['pay-1'].manualStatementOverride, true);
+    const sum = store.getBillingSummary('c-mv', '2026-12-20');
+    const decStmt = sum.statements.find((s) => s.key === '2026-12');
+    assert.ok(decStmt && decStmt.cyclePaymentsTotal === 40000, 'payment placed in manually overridden 2026-12 cycle');
+
+    // Preview supports optional edited amount
+    const prev = store.previewReviewResolution('ref-1', {
+      txType: 'payment',
+      statementKey: '2026-11',
+      manualStatementOverride: false,
+      amount: 1000,
+      needsReview: false,
+    }, '2026-10-20');
+    assert.equal(prev.items[0].amountPiasters, 100000);
+    assert.equal(prev.combined.delta.dueNext, -100000, 'preview uses edited 1000 amount when simulating payment');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('29. BUG 1: applyReviewResolutions + undoReviewBatch restores txType/statement/needsReview/date, survives sync, and checks locks', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({ id: 'c-un', name: 'CIB Platinum', accountName: 'CIB Platinum', cutoffDay: 8, dueDay: 5 });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'CIB Platinum', type: 'card', limit: 0, archived: false, closingDay: 8 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'b-1', date: '2026-10-04', description: 'Grocery', amount: 4000, type: 'Expense', category: 'Food', sub: 'Groceries', account: 'CIB Platinum' },
+      { id: 'u-1', date: '2026-10-14', description: 'Settlement', amount: 1500, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+      { id: 'u-2', date: '2026-10-16', description: 'Amazon return', amount: 300, type: 'Income', category: 'Income', sub: 'Income', account: 'CIB Platinum' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingLedgerMeta: [
+      { entryId: 'b-1', cardId: 'c-un', txType: 'purchase', statementKey: '2026-10', transactionDate: '2026-10-04' },
+      { entryId: 'u-1', cardId: 'c-un', txType: 'refund', statementKey: '2026-11', transactionDate: '2026-10-14', needsReview: true },
+      // u-2 intentionally has no ledgerMeta initially
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    const startDue = store.getBillingSummary('c-un', '2026-10-20').closedUnpaidTotal;
+    assert.equal(startDue, 400000);
+
+    const applied = store.applyReviewResolutions({
+      'u-1': { txType: 'payment', effectiveDate: '2026-10-14' },
+      'u-2': { txType: 'refund', transactionDate: '2026-10-06', updateEntryDate: true },
+    });
+    assert.equal(applied.appliedCount, 2);
+    assert.ok(applied.undoBatch && applied.undoBatch.id);
+    assert.equal(store.billingView().lastReviewUndo.id, applied.undoBatch.id);
+    assert.equal(store.getBillingSummary('c-un', '2026-10-20').closedUnpaidTotal, 220000, '4000 - 1500 payment - 300 refund moved to 2026-10');
+
+    // Apply & Sync immediately calls store.sync(): lastReviewUndo MUST survive sync()
+    await store.sync();
+    assert.ok(store.billingView().lastReviewUndo, 'lastReviewUndo survives sync()');
+
+    // Lock target statement -> undoReviewBatch must fail atomically without mutating state
+    store.reconcileStatement('c-un', '2026-10', { bankTotalDue: 370000, lock: true });
+    assert.throws(() => store.undoReviewBatch(applied.undoBatch.id), /locked/i);
+    assert.equal(store.getState().billing.ledgerMeta['u-1'].txType, 'payment', 'u-1 unchanged after blocked undo');
+
+    // Reopen (clearing synthetic bankTotalDue from lock test) and undo cleanly
+    store.reopenStatement('c-un', '2026-10');
+    store.saveStatementMeta('c-un', '2026-10', { locked: false, bankTotalDue: null });
+    const undone = store.undoReviewBatch(applied.undoBatch.id);
+    assert.equal(undone.restored, true);
+    assert.equal(undone.restoredCount, 2);
+    assert.equal(store.billingView().lastReviewUndo, null);
+    assert.equal(store.getState().billing.ledgerMeta['u-1'].txType, 'refund');
+    assert.equal(store.getState().billing.ledgerMeta['u-1'].needsReview, true);
+    assert.equal(store.getState().billing.ledgerMeta['u-2'], undefined, 'u-2 un-meta state restored');
+    assert.equal(store.view().by['2026-10'].entries.find((e) => e.id === 'u-2').date, '2026-10-16', 'u-2 date restored');
+    assert.equal(store.getBillingSummary('c-un', '2026-10-20').closedUnpaidTotal, 400000, 'Due Next restored');
+    await store.sync();
+    assert.equal(store.getBillingSummary('c-un', '2026-10-20').closedUnpaidTotal, 400000, 'restoration synced cleanly');
+  } finally {
+    await store.disconnect();
+  }
+});
+
+await check('30. BUG 1 guardrail: billing.detectCreditHint() distinguishes payments vs refunds and ignores Apple Pay', () => {
+  assert.equal(billing.detectCreditHint({ description: 'Settlement' }), 'payment');
+  assert.equal(billing.detectCreditHint({ description: 'Card payment · CIB' }), 'payment');
+  assert.equal(billing.detectCreditHint({ description: 'سداد بطاقة الائتمان' }), 'payment');
+  assert.equal(billing.detectCreditHint({ description: 'Merchant refund' }), 'refund');
+  assert.equal(billing.detectCreditHint({ description: 'Cashback bonus' }), 'refund');
+  assert.equal(billing.detectCreditHint({ description: 'استرداد مبلغ' }), 'refund');
+  assert.equal(billing.detectCreditHint({ description: 'Apple Pay Coffee' }), null);
+  assert.equal(billing.detectCreditHint({ description: 'Refund Apple Pay' }), 'refund');
+});
+
+await check('31. BUG 3: FEE_TYPES object shape + EntrySheet avoids raw object children + ErrorBoundary wired', () => {
+  assert.ok(Array.isArray(billing.FEE_TYPES) && billing.FEE_TYPES.length > 0);
+  const ids = billing.FEE_TYPES.map((ft) => {
+    assert.equal(typeof ft, 'object');
+    assert.equal(typeof ft.id, 'string');
+    assert.equal(typeof ft.label, 'string');
+    return ft.id;
+  });
+  assert.equal(ids.filter((id) => id === 'interest').length, 1, 'interest appears exactly once in FEE_TYPES');
+  const entrySrc = fs.readFileSync(path.join(rootDir, 'ui/src/components/EntrySheet.jsx'), 'utf8');
+  assert.ok(!entrySrc.includes('[...billing.FEE_TYPES, \'interest\']'), 'crashy raw FEE_TYPES map removed');
+  assert.ok(entrySrc.includes('ErrorBoundary'), 'EntrySheet wraps billing tab body in ErrorBoundary');
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'ui/src/main.jsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(rootDir, 'ui/src/App.jsx'), 'utf8');
+  assert.ok(mainSrc.includes('ErrorBoundary'), 'main.jsx wraps App in ErrorBoundary');
+  assert.ok(appSrc.includes('ErrorBoundary'), 'App.jsx wraps tab views in ErrorBoundary');
+  const ebSrc = fs.readFileSync(path.join(rootDir, 'ui/src/components/ErrorBoundary.jsx'), 'utf8');
+  assert.ok(ebSrc.includes('getDerivedStateFromError'), 'ErrorBoundary implements getDerivedStateFromError');
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

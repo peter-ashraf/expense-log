@@ -306,7 +306,9 @@ export function useBilling({
     const isPayment = txType === 'payment' && !needsReview;
     const effDate = (meta && !movedCard && billing.isValidIsoDate(meta.effectiveDate)) ? meta.effectiveDate : txDate;
     const statementKey = isPayment
-      ? billing.statementFor(effDate, card, bv.statements).key
+      ? ((meta && !movedCard && meta.manualStatementOverride && billing.isValidStatementKey(meta.statementKey))
+        ? meta.statementKey
+        : billing.statementFor(effDate, card, bv.statements).key)
       : (meta && !movedCard && billing.isValidStatementKey(meta.statementKey))
         ? meta.statementKey
         : billing.statementFor(txDate, card, bv.statements).key;
@@ -452,29 +454,43 @@ export function useBilling({
     [bv.feeTemplates, view?.subs]
   );
 
+  const buildCreditItem = useCallback((tx) => {
+    const amtP = billing.toPiasters(tx.origAmount ?? tx.amount);
+    const curKey = tx.statementKey || billing.statementFor(tx.txDate || tx.date, tx.billingCard, bv.statements).key;
+    return {
+      ...tx,
+      cardId: tx.billingCard.id,
+      cardName: tx.billingCard.name || tx.billingCard.accountName,
+      amountPiasters: amtP,
+      prevStatementKey: billing.addMonthsKey(curKey, -1),
+      nextStatementKey: billing.addMonthsKey(curKey, 1),
+      creditHint: billing.detectCreditHint(tx),
+      sourceLabel: tx.seller || tx.subCategory || tx.category || (tx.rawType === 'Income' ? 'Credit / Income' : 'Charge'),
+    };
+  }, [bv.statements]);
+
+  const sortCreditsNewest = (a, b2) => {
+    const da = a.txDate || a.date || '';
+    const db = b2.txDate || b2.date || '';
+    if (db !== da) return db.localeCompare(da);
+    return b2.amountPiasters - a.amountPiasters;
+  };
+
   const needsReviewItems = useMemo(() => {
     if (!billingActive) return [];
     return enrichedEntries
       .filter((tx) => tx.isCardEntry && tx.needsReview && tx.billingCard)
-      .map((tx) => {
-        const amtP = billing.toPiasters(tx.origAmount ?? tx.amount);
-        const curKey = tx.statementKey || billing.statementFor(tx.txDate || tx.date, tx.billingCard, bv.statements).key;
-        return {
-          ...tx,
-          cardId: tx.billingCard.id,
-          cardName: tx.billingCard.name || tx.billingCard.accountName,
-          amountPiasters: amtP,
-          prevStatementKey: billing.addMonthsKey(curKey, -1),
-          sourceLabel: tx.seller || tx.subCategory || tx.category || (tx.rawType === 'Income' ? 'Credit / Income' : 'Charge'),
-        };
-      })
-      .sort((a, b2) => {
-        const da = a.txDate || a.date || '';
-        const db = b2.txDate || b2.date || '';
-        if (db !== da) return db.localeCompare(da);
-        return b2.amountPiasters - a.amountPiasters;
-      });
-  }, [billingActive, enrichedEntries, bv.statements]);
+      .map(buildCreditItem)
+      .sort(sortCreditsNewest);
+  }, [billingActive, enrichedEntries, buildCreditItem]);
+
+  const reclassifiableCredits = useMemo(() => {
+    if (!billingActive) return [];
+    return enrichedEntries
+      .filter((tx) => tx.isCardEntry && (tx.isRefund || tx.isPayment) && tx.billingCard)
+      .map(buildCreditItem)
+      .sort(sortCreditsNewest);
+  }, [billingActive, enrichedEntries, buildCreditItem]);
 
   const sameDayDuplicates = useMemo(() => {
     if (!billingActive) return [];
@@ -549,8 +565,10 @@ export function useBilling({
     feeTemplates: bv.feeTemplates,
     statements: bv.statements,
     ledgerMeta: bv.ledgerMeta,
+    lastReviewUndo: bv.lastReviewUndo || null,
     combined: bv.combined,
     selectedCard,
+    selectedCardId: selectedCard ? selectedCard.id : 'all',
     isAllCards,
     isCashSelected,
     activeSummary,
@@ -562,6 +580,7 @@ export function useBilling({
     logDueNextDiagnostic,
     needsReviewItems,
     needsReviewCount: needsReviewItems.length,
+    reclassifiableCredits,
     sameDayDuplicates,
     enrichEntry,
     enrichedEntries,

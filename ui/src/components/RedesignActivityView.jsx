@@ -55,6 +55,9 @@ export default function RedesignActivityView({
   onBulkMoveAccount,
   onBulkChangeCategory,
   isViewer = false,
+  isReadOnly = false,
+  billingCtx = null,
+  onOpenReview,
 }) {
   const isPresent = useIsPresent();
   const [typeFilter, setTypeFilter] = useState('all');
@@ -197,9 +200,33 @@ export default function RedesignActivityView({
       </span>
     );
 
+  const canReclassifyTx = (tx) => {
+    if (!billingCtx?.billingActive || isReadOnly || !onOpenReview || tx.type !== 'income') return false;
+    const accKey = String(tx.account || '').toLowerCase();
+    return (billingCtx.cards || []).some((c) => String(c.accountName || c.name || '').toLowerCase() === accKey);
+  };
+
   const renderRowActions = (tx) =>
     !isViewer && !selectMode && (
       <div className="inline-flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+        {canReclassifyTx(tx) && (
+          <button
+            type="button"
+            data-testid={`reclassify-chrono-${tx.id}`}
+            title="Reclassify refund / payment"
+            aria-label={`Reclassify ${tx.title}`}
+            onClick={() => onOpenReview({ tab: 'review', entryId: tx.id })}
+            className="px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 border mr-0.5"
+            style={{
+              backgroundColor: 'var(--bl-accent-soft, var(--tt-accent-soft))',
+              borderColor: 'color-mix(in srgb, var(--bl-accent, var(--tt-accent)) 35%, var(--tt-border))',
+              color: 'var(--bl-accent, var(--tt-accent))',
+            }}
+          >
+            <ArrowRightLeft size={10} />
+            <span>Reclassify</span>
+          </button>
+        )}
         {canInstallmentTx(tx) && (
           <button type="button" className="tt-entry-act" title="Installments" aria-label={`Installments for ${tx.title}`} onClick={() => onInstallmentsTx(tx)}>
             <Layers size={12} />

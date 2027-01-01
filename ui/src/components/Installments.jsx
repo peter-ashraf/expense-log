@@ -209,10 +209,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
             animate={{ y: 0 }}
             exit={{ y: '105%' }}
             transition={{ duration: 0.34, ease: [0.32, 0.72, 0, 1] }}
-            className="tt-modal-sheet relative z-10 w-full max-w-[480px] max-h-[92%] rounded-t-[30px] border-t flex flex-col overflow-hidden shadow-2xl"
+            className="tt-modal-sheet bl-fixed-sheet relative z-10 w-full max-w-[480px] rounded-t-[30px] border-t shadow-2xl"
             style={{ backgroundColor: 'var(--bg-sheet)', borderColor: 'var(--border-strong)' }}
           >
-            <div className="tt-modal-header px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="tt-modal-header bl-fixed-sheet-head px-4 pt-3 pb-2.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-sheet)' }}>
               <div className="min-w-0">
                 <h3 className="font-display text-[15px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
                   {existing ? 'Installment plan' : 'Convert to installments'}
@@ -226,7 +226,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
               </button>
             </div>
 
-            <div className="tt-modal-body overflow-y-auto overflow-x-hidden scroll-fade-y scroll-fade-compact px-4 py-3 space-y-3.5" style={{ paddingBottom: 'calc(16px + var(--safe-b, 0px))' }}>
+            <div className="tt-modal-body bl-fixed-sheet-body scroll-fade-y scroll-fade-compact px-4 py-3 space-y-3.5">
               {status && (
                 <div className="p-3 rounded-2xl border text-[12px]" style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--text-primary)' }}>
                   {status.closed
@@ -406,12 +406,6 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
                 )}
               </div>
 
-              {!(existing && existing.closed) && (
-                <button type="button" onClick={save} disabled={!math || !math.ok} className="tt-modal-primary-btn w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
-                  {existing ? 'Save plan' : 'Convert to installments'}
-                </button>
-              )}
-
               {existing && (
                 <div className="grid grid-cols-2 gap-2">
                   {!status?.done ? (
@@ -428,6 +422,21 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
               )}
               {existing && confirm === 'delete' && (
                 <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Removes the plan and its installment entries; the purchase counts in full again.</div>
+              )}
+            </div>
+
+            <div
+              className="bl-fixed-sheet-foot tt-modal-footer px-4 pt-2.5 border-t flex items-center gap-2"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-sheet)' }}
+            >
+              {!(existing && existing.closed) ? (
+                <button type="button" onClick={save} disabled={!math || !math.ok} className="tt-modal-primary-btn w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                  {existing ? 'Save plan' : 'Convert to installments'}
+                </button>
+              ) : (
+                <button type="button" onClick={onClose} className="w-full py-3 rounded-2xl text-[14px] font-bold border" style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-pill)', color: 'var(--text-primary)' }}>
+                  Close
+                </button>
               )}
             </div>
           </motion.div>

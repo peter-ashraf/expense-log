@@ -67,6 +67,9 @@ function LegacyActivityView({
   hasSwipedHint,
   onFirstSwipe,
   isViewer = false,
+  isReadOnly = false,
+  billingCtx = null,
+  onOpenReview,
 }) {
   const isPresent = useIsPresent();
   const { speedNum, prefersReducedMotion } = useAnimSpeed();
@@ -406,6 +409,12 @@ function LegacyActivityView({
                       onEdit={onEditTx}
                       onDelete={onDeleteTx}
                       onInstallments={onInstallmentsTx}
+                      onReclassify={
+                        billingCtx?.billingActive && !isReadOnly && onOpenReview && tx.type === 'income' &&
+                        (billingCtx.cards || []).some((c) => String(c.accountName || c.name || '').toLowerCase() === String(tx.account || '').toLowerCase())
+                          ? (item) => onOpenReview({ tab: 'review', entryId: item.id })
+                          : undefined
+                      }
                       privacyBlur={privacyBlur}
                       selectMode={selectMode}
                       isSelected={selectedSet.has(tx.id)}
@@ -460,6 +469,12 @@ function LegacyActivityView({
                       onEdit={onEditTx}
                       onDelete={onDeleteTx}
                       onInstallments={onInstallmentsTx}
+                      onReclassify={
+                        billingCtx?.billingActive && !isReadOnly && onOpenReview && tx.type === 'income' &&
+                        (billingCtx.cards || []).some((c) => String(c.accountName || c.name || '').toLowerCase() === String(tx.account || '').toLowerCase())
+                          ? (item) => onOpenReview({ tab: 'review', entryId: item.id })
+                          : undefined
+                      }
                       privacyBlur={privacyBlur}
                       selectMode={selectMode}
                       isSelected={selectedSet.has(tx.id)}

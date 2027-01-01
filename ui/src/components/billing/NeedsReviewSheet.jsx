@@ -9,10 +9,12 @@ import {
   Calendar,
   CreditCard,
   CornerUpLeft,
+  CornerUpRight,
   RotateCcw,
   CopyCheck,
   Plus,
   Lock,
+  Undo2,
 } from 'lucide-react';
 import { appToast as toast } from '../../lib/motionConfig';
 import { billing, store } from '../../lib/bridge';
@@ -21,6 +23,7 @@ import Priv from '../Priv';
 export default function NeedsReviewSheet({
   open,
   initialTab = 'review', // 'review' | 'missing'
+  focusEntryId = null,
   billingCtx,
   currency = 'EGP',
   privacyBlur = false,
@@ -29,11 +32,15 @@ export default function NeedsReviewSheet({
   onClose,
 }) {
   const [tab, setTab] = useState(initialTab);
-  const [staged, setStaged] = useState({}); // { [entryId]: { action, txType, moveToPreviousStatement, transactionDate, effectiveDate } }
+  const [staged, setStaged] = useState({}); // { [entryId]: { action, txType, moveToPreviousStatement, moveToNextStatement, transactionDate, effectiveDate, autoStaged } }
   const [editingDateId, setEditingDateId] = useState(null);
+  const [showAllCredits, setShowAllCredits] = useState(false);
+  const [confirmMismatchOpen, setConfirmMismatchOpen] = useState(false);
 
   const {
     needsReviewItems = [],
+    reclassifiableCredits = [],
+    lastReviewUndo = null,
     sameDayDuplicates = [],
     fmtMoney,
     fmtShortDate,
@@ -41,17 +48,54 @@ export default function NeedsReviewSheet({
     today,
   } = billingCtx || {};
 
-  useEffect(() => {
-    if (!open) return;
-    setTab(initialTab || (needsReviewItems.length > 0 ? 'review' : 'missing'));
-    setStaged({});
-    setEditingDateId(null);
-  }, [open, initialTab]);
+  const visibleItems = useMemo(() => {
+    if (showAllCredits) {
+      return [...reclassifiableCredits].sort((a, b) => {
+        if (focusEntryId) {
+          if (a.id === focusEntryId && b.id !== focusEntryId) return -1;
+          if (b.id === focusEntryId && a.id !== focusEntryId) return 1;
+        }
+        if (Boolean(a.needsReview) !== Boolean(b.needsReview)) {
+          return a.needsReview ? -1 : 1;
+        }
+        return 0;
+      });
+    }
+    const base = [...needsReviewItems];
+    if (focusEntryId && !base.some((it) => it.id === focusEntryId)) {
+      const focused = reclassifiableCredits.find((it) => it.id === focusEntryId);
+      if (focused) base.unshift(focused);
+    }
+    return base;
+  }, [showAllCredits, needsReviewItems, reclassifiableCredits, focusEntryId]);
 
-  // Drop staged entries that were already resolved/removed externally.
   useEffect(() => {
     if (!open) return;
-    const validIds = new Set(needsReviewItems.map((it) => it.id));
+    setTab(initialTab || (needsReviewItems.length > 0 || focusEntryId ? 'review' : 'missing'));
+    setEditingDateId(null);
+    setShowAllCredits(false);
+    setConfirmMismatchOpen(false);
+    const autoStaged = {};
+    if (!isReadOnly) {
+      for (const item of needsReviewItems) {
+        const hint = item.creditHint || billing.detectCreditHint(item);
+        if (hint === 'payment') {
+          autoStaged[item.id] = {
+            action: 'payment',
+            txType: 'payment',
+            effectiveDate: item.txDate || item.date,
+            autoStaged: true,
+          };
+        }
+      }
+    }
+    setStaged(autoStaged);
+  }, [open, initialTab, focusEntryId]);
+
+  // Drop staged entries that were removed externally while keeping focused/reclassifiable items.
+  useEffect(() => {
+    if (!open) return;
+    const validIds = new Set(visibleItems.map((it) => it.id));
     setStaged((prev) => {
       const next = {};
       let changed = false;
@@ -61,7 +105,7 @@ export default function NeedsReviewSheet({
       }
       return changed ? next : prev;
     });
-  }, [open, needsReviewItems]);
+  }, [open, visibleItems]);
 
   const stagedCount = Object.keys(staged).length;
 
@@ -80,8 +124,29 @@ export default function NeedsReviewSheet({
     return map;
   }, [preview]);
 
+  const mismatches = useMemo(() => {
+    const out = [];
+    for (const item of visibleItems) {
+      const sel = staged[item.id];
+      if (!sel) continue;
+      const hint = item.creditHint || billing.detectCreditHint(item);
+      if (!hint) continue;
+      if ((sel.txType === 'refund' && hint === 'payment') || (sel.txType === 'payment' && hint === 'refund')) {
+        out.push({ item, selected: sel.txType, suggested: hint });
+      }
+    }
+    return out;
+  }, [visibleItems, staged]);
+
+  const mismatchById = useMemo(() => {
+    const m = {};
+    for (const hit of mismatches) m[hit.item.id] = hit;
+    return m;
+  }, [mismatches]);
+
   const stageAction = (item, action, extra = {}) => {
     if (isReadOnly) return;
+    setConfirmMismatchOpen(false);
     setStaged((prev) => {
       const cur = prev[item.id];
       // Tapping an already-active non-date pill toggles it off for easy 1-tap undo.
@@ -90,6 +155,7 @@ export default function NeedsReviewSheet({
         delete next[item.id];
         return next;
       }
+      const preservedType = cur?.txType || (item.needsReview ? 'refund' : item.txType || 'refund');
       if (action === 'refund') {
         return { ...prev, [item.id]: { action: 'refund', txType: 'refund' } };
       }
@@ -102,8 +168,18 @@ export default function NeedsReviewSheet({
           ...prev,
           [item.id]: {
             action: 'movePrev',
-            txType: item.txType === 'payment' ? 'refund' : (item.txType || 'refund'),
+            txType: preservedType,
             moveToPreviousStatement: true,
+          },
+        };
+      }
+      if (action === 'moveNext') {
+        return {
+          ...prev,
+          [item.id]: {
+            action: 'moveNext',
+            txType: preservedType,
+            moveToNextStatement: true,
           },
         };
       }
@@ -113,7 +189,7 @@ export default function NeedsReviewSheet({
           ...prev,
           [item.id]: {
             action: 'editDate',
-            txType: item.txType === 'payment' ? 'refund' : (item.txType || 'refund'),
+            txType: preservedType,
             transactionDate: nextDate,
             updateEntryDate: true,
           },
@@ -126,11 +202,38 @@ export default function NeedsReviewSheet({
     }
   };
 
-  const handleApply = () => {
+  const handleFixMismatches = () => {
+    if (!mismatches.length) return;
+    setStaged((prev) => {
+      const next = { ...prev };
+      for (const hit of mismatches) {
+        const cur = next[hit.item.id] || {};
+        next[hit.item.id] = {
+          ...cur,
+          action: hit.suggested === 'payment' ? 'payment' : 'refund',
+          txType: hit.suggested,
+          ...(hit.suggested === 'payment' ? { effectiveDate: hit.item.txDate || hit.item.date } : {}),
+          autoStaged: false,
+        };
+      }
+      return next;
+    });
+    setConfirmMismatchOpen(false);
+  };
+
+  const handleUndoBatch = (batchId = null) => {
+    if (isReadOnly) return;
+    const res = runWithLockGuard(() => store.undoReviewBatch(batchId), 'undo review batch');
+    if (res.ok && res.result?.restored) {
+      toast.success(`Restored ${res.result.restoredCount} ${res.result.restoredCount === 1 ? 'entry' : 'entries'}`);
+    }
+  };
+
+  const executeApply = () => {
     if (isReadOnly || stagedCount === 0) return;
     const payload = {};
     for (const [id, val] of Object.entries(staged)) {
-      const { action: _ignore, ...resolution } = val;
+      const { action: _ignore, autoStaged: _auto, ...resolution } = val;
       payload[id] = resolution;
     }
     const label = stagedCount === 1
@@ -139,13 +242,30 @@ export default function NeedsReviewSheet({
     const res = runWithLockGuard(() => store.applyReviewResolutions(payload), label);
     if (res.ok) {
       const n = res.result?.appliedCount || stagedCount;
+      const batchId = res.result?.undoBatch?.id || null;
       setStaged({});
       setEditingDateId(null);
-      toast.success(`Resolved ${n} ${n === 1 ? 'entry' : 'entries'} & queued Sheet sync`);
-      if (needsReviewItems.length <= n) {
+      setConfirmMismatchOpen(false);
+      toast.success(`Resolved ${n} ${n === 1 ? 'entry' : 'entries'} & queued Sheet sync`, {
+        duration: 12000,
+        action: {
+          label: 'Undo',
+          onClick: () => handleUndoBatch(batchId),
+        },
+      });
+      if (needsReviewItems.length <= n && !showAllCredits) {
         onClose?.();
       }
     }
+  };
+
+  const handleApplyClick = () => {
+    if (isReadOnly || stagedCount === 0) return;
+    if (mismatches.length > 0 && !confirmMismatchOpen) {
+      setConfirmMismatchOpen(true);
+      return;
+    }
+    executeApply();
   };
 
   const formatDelta = (piasters) => {
@@ -214,7 +334,7 @@ export default function NeedsReviewSheet({
 
             {/* Fixed Tabs */}
             <div
-              className="bl-fixed-sheet-tabs px-4 py-2 border-b"
+              className="bl-fixed-sheet-tabs px-4 py-2 border-b space-y-2"
               style={{ borderColor: 'var(--bl-border)', background: 'var(--bg-sheet)' }}
             >
               <div className="bl-seg grid-cols-2" role="tablist" aria-label="Review tabs">
@@ -239,13 +359,68 @@ export default function NeedsReviewSheet({
                   Missing / dup check ({sameDayDuplicates.length})
                 </button>
               </div>
+              {tab === 'review' && reclassifiableCredits.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px]" style={{ color: 'var(--bl-text-3)' }}>
+                    {showAllCredits
+                      ? `Showing all ${reclassifiableCredits.length} credits & payments`
+                      : `${needsReviewItems.length} pending${focusEntryId && !needsReviewItems.some((it) => it.id === focusEntryId) ? ' + 1 selected' : ''}`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="toggle-show-all-credits"
+                    aria-pressed={showAllCredits}
+                    onClick={() => setShowAllCredits((v) => !v)}
+                    className={`bl-pill text-[10.5px] font-bold ${showAllCredits ? 'is-active' : ''}`}
+                    style={{ padding: '3px 9px' }}
+                  >
+                    Show all credits &amp; payments
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Compact Scrollable Body */}
             <div className="bl-fixed-sheet-body px-4 py-2.5 space-y-2 scroll-fade-y scroll-fade-compact">
+              {/* In-sheet Undo banner for most recent Apply & Sync batch */}
+              {tab === 'review' && lastReviewUndo && !isReadOnly && (
+                <div
+                  data-testid="review-undo-banner"
+                  className="rounded-xl px-3 py-2 border flex items-center justify-between gap-2"
+                  style={{
+                    backgroundColor: 'var(--bl-accent-soft)',
+                    borderColor: 'var(--bl-accent)',
+                  }}
+                >
+                  <div className="min-w-0 text-[11px]" style={{ color: 'var(--bl-text)' }}>
+                    Last batch applied (<b>{lastReviewUndo.count}</b> {lastReviewUndo.count === 1 ? 'entry' : 'entries'}).
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="btn-sheet-undo-review"
+                      onClick={() => handleUndoBatch(lastReviewUndo.id)}
+                      className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold inline-flex items-center gap-1"
+                      style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
+                    >
+                      <Undo2 size={11} /> Undo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => store.clearLastReviewUndo()}
+                      aria-label="Dismiss undo"
+                      className="p-1 rounded-full"
+                      style={{ color: 'var(--bl-text-2)' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {tab === 'review' && (
                 <>
-                  {needsReviewItems.length === 0 ? (
+                  {visibleItems.length === 0 ? (
                     <div className="bl-card p-5 text-center space-y-1.5" data-testid="review-empty-state">
                       <CheckCircle2 size={22} className="mx-auto" style={{ color: 'var(--bl-ok)' }} />
                       <div className="text-[13px] font-bold">All entries reviewed</div>
@@ -254,20 +429,33 @@ export default function NeedsReviewSheet({
                       </div>
                     </div>
                   ) : (
-                    needsReviewItems.map((item) => {
+                    visibleItems.map((item) => {
                       const sel = staged[item.id] || null;
                       const prevInfo = previewById[item.id] || null;
+                      const mismatch = mismatchById[item.id] || null;
+                      const hint = item.creditHint || billing.detectCreditHint(item);
                       const isDateOpen = editingDateId === item.id || sel?.action === 'editDate';
                       const activeDate = sel?.transactionDate || item.txDate || item.date;
+                      const stagedLabel = sel
+                        ? (sel.action === 'payment'
+                            ? (sel.autoStaged ? 'Auto: Payment' : 'Staged: Payment')
+                            : sel.action === 'refund'
+                              ? 'Staged: Refund'
+                              : sel.action === 'movePrev'
+                                ? `→ ${item.prevStatementKey}`
+                                : sel.action === 'moveNext'
+                                  ? `→ ${item.nextStatementKey}`
+                                  : 'Date edit')
+                        : (item.needsReview ? 'Provisional refund' : (item.isPayment ? 'Current: Payment' : 'Current: Refund'));
 
                       return (
                         <div
                           key={item.id}
                           data-testid={`review-row-${item.id}`}
                           className="bl-card p-2.5 space-y-2"
-                          style={sel ? { borderColor: 'var(--bl-accent)' } : undefined}
+                          style={mismatch ? { borderColor: 'var(--bl-warn)' } : sel ? { borderColor: 'var(--bl-accent)' } : undefined}
                         >
-                          {/* Compact Item Header: Title/Source + Date/Key + Amount */}
+                          {/* Compact Item Header */}
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="text-[12.5px] font-bold truncate" style={{ color: 'var(--bl-text)' }}>
@@ -282,19 +470,46 @@ export default function NeedsReviewSheet({
                                 <span className="bl-chip bl-chip-neutral" style={{ padding: '0 5px', fontSize: 9 }}>
                                   {item.statementKey}
                                 </span>
+                                {!item.needsReview && (
+                                  <span className="bl-chip bl-chip-accent" style={{ padding: '0 5px', fontSize: 9 }}>
+                                    Resolved
+                                  </span>
+                                )}
                               </div>
                             </div>
                             <div className="text-right shrink-0">
                               <div className="bl-num text-[13px] font-extrabold whitespace-nowrap" style={{ color: 'var(--bl-ok)' }}>
                                 <Priv on={privacyBlur} mask="••••">{`−${fmtMoney(item.amountPiasters)}`}</Priv>
                               </div>
-                              <div className="text-[9.5px] font-semibold" style={{ color: 'var(--bl-warn)' }}>
-                                {sel ? `Staged: ${sel.action === 'payment' ? 'Payment' : sel.action === 'refund' ? 'Refund' : sel.action === 'movePrev' ? `→ ${item.prevStatementKey}` : 'Date edit'}` : 'Provisional refund'}
+                              <div
+                                className="text-[9.5px] font-semibold"
+                                style={{ color: item.needsReview || mismatch ? 'var(--bl-warn)' : 'var(--bl-accent)' }}
+                              >
+                                {stagedLabel}
                               </div>
                             </div>
                           </div>
 
-                          {/* 1-Tap Action Grid (2x2 for zero truncation on 390px phones) */}
+                          {hint === 'payment' && sel?.autoStaged && (
+                            <div className="text-[10px] font-semibold" style={{ color: 'var(--bl-accent)' }}>
+                              Auto-staged as card payment based on description.
+                            </div>
+                          )}
+
+                          {mismatch && (
+                            <div
+                              data-testid={`review-mismatch-warn-${item.id}`}
+                              className="rounded-lg px-2 py-1 text-[10px] font-semibold flex items-center gap-1"
+                              style={{ backgroundColor: 'var(--bl-warn-soft)', color: 'var(--bl-warn)' }}
+                            >
+                              <AlertTriangle size={11} className="shrink-0" />
+                              <span>
+                                Description looks like a <b>{mismatch.suggested === 'payment' ? 'card payment' : 'refund'}</b>, staged as <b>{mismatch.selected}</b>.
+                              </span>
+                            </div>
+                          )}
+
+                          {/* 1-Tap Action Grid */}
                           {!isReadOnly && (
                             <div className="grid grid-cols-2 gap-1.5">
                               <button
@@ -345,6 +560,22 @@ export default function NeedsReviewSheet({
 
                               <button
                                 type="button"
+                                data-testid={`action-next-${item.id}`}
+                                onClick={() => stageAction(item, 'moveNext')}
+                                title={`Move to next statement (${item.nextStatementKey})`}
+                                className="px-2 py-1.5 rounded-xl text-[11px] font-bold border inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+                                style={{
+                                  backgroundColor: sel?.action === 'moveNext' ? 'var(--bl-warn)' : 'var(--bl-surface-2)',
+                                  borderColor: sel?.action === 'moveNext' ? 'var(--bl-warn)' : 'var(--bl-border)',
+                                  color: sel?.action === 'moveNext' ? '#111827' : 'var(--bl-text)',
+                                }}
+                              >
+                                <CornerUpRight size={11} className="shrink-0" />
+                                <span>Move to {item.nextStatementKey}</span>
+                              </button>
+
+                              <button
+                                type="button"
                                 data-testid={`action-date-${item.id}`}
                                 onClick={() => {
                                   if (isDateOpen) {
@@ -361,7 +592,7 @@ export default function NeedsReviewSheet({
                                     stageAction(item, 'editDate', { transactionDate: activeDate });
                                   }
                                 }}
-                                className="px-2 py-1.5 rounded-xl text-[11px] font-bold border inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+                                className="col-span-2 px-2 py-1.5 rounded-xl text-[11px] font-bold border inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
                                 style={{
                                   backgroundColor: isDateOpen ? 'var(--bl-accent-soft)' : 'var(--bl-surface-2)',
                                   borderColor: isDateOpen ? 'var(--bl-accent)' : 'var(--bl-border)',
@@ -498,13 +729,52 @@ export default function NeedsReviewSheet({
               )}
             </div>
 
-            {/* Fixed Footer — Live Due Next Preview + Apply & Sync */}
-            {tab === 'review' && needsReviewItems.length > 0 && !isReadOnly && (
+            {/* Fixed Footer — Live Due Next Preview + Mismatch Confirm + Apply & Sync */}
+            {tab === 'review' && visibleItems.length > 0 && !isReadOnly && (
               <div
                 className="bl-fixed-sheet-foot px-4 pt-2.5 border-t space-y-2"
                 style={{ borderColor: 'var(--bl-border)', background: 'var(--bg-sheet)' }}
                 data-testid="review-fixed-footer"
               >
+                {confirmMismatchOpen && mismatches.length > 0 && (
+                  <div
+                    data-testid="review-mismatch-confirm"
+                    className="rounded-xl p-2.5 border space-y-2 text-[11px]"
+                    style={{ backgroundColor: 'var(--bl-warn-soft)', borderColor: 'var(--bl-warn)' }}
+                  >
+                    <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--bl-warn)' }}>
+                      <AlertTriangle size={13} className="shrink-0" />
+                      <span>
+                        {mismatches.length} staged {mismatches.length === 1 ? 'item disagrees' : 'items disagree'} with description hints.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="btn-fix-mismatches"
+                        onClick={handleFixMismatches}
+                        className="flex-1 py-1.5 rounded-xl font-bold"
+                        style={{ backgroundColor: 'var(--bl-warn)', color: '#111827' }}
+                      >
+                        Fix to suggested
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="btn-confirm-apply-anyway"
+                        onClick={executeApply}
+                        className="flex-1 py-1.5 rounded-xl font-bold border"
+                        style={{
+                          backgroundColor: 'var(--bg-sheet)',
+                          borderColor: 'var(--bl-border-strong)',
+                          color: 'var(--bl-text)',
+                        }}
+                      >
+                        Apply anyway
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {preview ? (
                   <div
                     className="rounded-xl px-3 py-2 border space-y-1"
@@ -567,6 +837,7 @@ export default function NeedsReviewSheet({
                       onClick={() => {
                         setStaged({});
                         setEditingDateId(null);
+                        setConfirmMismatchOpen(false);
                       }}
                       className="px-3 py-2.5 rounded-2xl text-[12px] font-bold border inline-flex items-center gap-1"
                       style={{
@@ -582,7 +853,7 @@ export default function NeedsReviewSheet({
                     type="button"
                     data-testid="btn-apply-review-resolutions"
                     disabled={stagedCount === 0}
-                    onClick={handleApply}
+                    onClick={handleApplyClick}
                     className="flex-1 py-2.5 rounded-2xl text-[13px] font-extrabold transition-opacity disabled:opacity-45"
                     style={{ backgroundColor: 'var(--bl-accent)', color: 'var(--bl-accent-fg)' }}
                   >
