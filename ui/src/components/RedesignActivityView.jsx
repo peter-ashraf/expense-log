@@ -10,6 +10,7 @@ import {
   Search,
   X,
   MapPin,
+  MapPinOff,
   CheckSquare,
   Square,
   Copy,
@@ -54,6 +55,7 @@ export default function RedesignActivityView({
   onBulkDelete,
   onBulkMoveAccount,
   onBulkChangeCategory,
+  onBulkClearLocation,
   isViewer = false,
 }) {
   const isPresent = useIsPresent();
@@ -66,7 +68,24 @@ export default function RedesignActivityView({
   const [bulkSubmenu, setBulkSubmenu] = useState(null);
   const [pendingCat, setPendingCat] = useState(categories.order[0] || '');
 
-  const catPills = useMemo(() => ['All', ...(categories.order || [])], [categories.order]);
+  const catPills = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of categories.order || []) {
+      const c = String(raw || '').trim();
+      if (!c || c.toLowerCase() === 'income' || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    for (const tx of entries || []) {
+      if (tx.type === 'income') continue;
+      const c = String(tx.category || '').trim();
+      if (!c || c.toLowerCase() === 'income' || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    return ['All', ...out];
+  }, [categories.order, entries]);
   const catOrder = categories.order || [];
 
   const matchesFilter = (tx) => {
@@ -275,7 +294,7 @@ export default function RedesignActivityView({
                 className="relative px-3 py-1 text-[11.5px] font-semibold rounded-full shrink-0 z-10 transition-colors"
                 style={{ color: catFilter === cat ? 'var(--tt-accent-fg)' : 'var(--tt-text-2)', backgroundColor: catFilter === cat ? 'transparent' : 'var(--tt-surface-2)' }}
               >
-                {cat}
+                {cat === 'All' ? 'All categories' : cat}
               </button>
             ))}
           </SlidingHighlight>
@@ -395,7 +414,7 @@ export default function RedesignActivityView({
                 color: catFilter === cat ? 'var(--tt-accent)' : 'var(--tt-text-3)',
               }}
             >
-              {cat}
+              {cat === 'All' ? 'All categories' : cat}
             </button>
           ))}
         </div>
@@ -507,6 +526,25 @@ export default function RedesignActivityView({
           </button>
         </div>
 
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {placeFilter && (
+            <button type="button" onClick={() => setPlaceFilter('')} className="tt-chip-btn active" style={{ borderRadius: 9999 }}>
+              <MapPin size={11} /> <span>{placeFilter}</span> <X size={11} />
+            </button>
+          )}
+          {catPills.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCatFilter(cat)}
+              className={`tt-chip-btn shrink-0 ${catFilter === cat ? 'active' : ''}`}
+              style={{ borderRadius: 9999 }}
+            >
+              {cat === 'All' ? 'All categories' : cat}
+            </button>
+          ))}
+        </div>
+
         {allFiltered.length === 0 ? (
           <div className="tt-ts-sg-card p-8 text-center text-[13px]" style={{ color: 'var(--tt-text-3)' }}>No entries match your filters.</div>
         ) : (
@@ -540,7 +578,7 @@ export default function RedesignActivityView({
                           </div>
                         </div>
                         <div className="tt-ts-sg-dur-track">
-                          <div className="tt-ts-sg-dur-fill" style={{ width: `${pct}%`, background: color }} />
+                          <div className="tt-ts-sg-dur-fill" style={privacyBlur ? { width: '50%', background: 'var(--tt-border-strong)', opacity: 0.45 } : { width: `${pct}%`, background: color }} />
                         </div>
                         <div className="flex justify-between text-[11px] tt-mono" style={{ color: 'var(--tt-text-3)' }}>
                           <span>{tx.date.slice(5)} · {tx.account}</span>
@@ -730,10 +768,11 @@ export default function RedesignActivityView({
                 )}
 
                 {!isViewer && (
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     <button type="button" disabled={selectedIds.length === 0 || accounts.length < 2} onClick={() => setBulkSubmenu((s) => (s === 'account' ? null : 'account'))} className="tt-btn tt-btn--secondary tt-btn--sm"><ArrowRightLeft size={14} /> <span>Move</span></button>
-                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { if (!pendingCat && categories.order.length) setPendingCat(categories.order[0]); setBulkSubmenu((s) => (s === 'category' ? null : 'category')); }} className="tt-btn tt-btn--secondary tt-btn--sm"><Tag size={14} /> <span>Category</span></button>
-                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { onBulkDelete(selectedIds); exitSelectMode(); }} className="tt-btn tt-btn--danger tt-btn--sm"><Trash2 size={14} /> <span>Delete</span></button>
+                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { if (!pendingCat && categories.order.length) setPendingCat(categories.order[0]); setBulkSubmenu((s) => (s === 'category' ? null : 'category')); }} className="tt-btn tt-btn--secondary tt-btn--sm"><Tag size={14} /> <span>Cat</span></button>
+                    <button type="button" data-testid="bulk-clear-location" disabled={!entries.some((tx) => selectedSet.has(tx.id) && tx.locationRaw)} onClick={() => { onBulkClearLocation?.(selectedIds); exitSelectMode(); }} className="tt-btn tt-btn--secondary tt-btn--sm" title="Remove location from selected"><MapPinOff size={14} /> <span>Loc</span></button>
+                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { onBulkDelete(selectedIds); exitSelectMode(); }} className="tt-btn tt-btn--danger tt-btn--sm"><Trash2 size={14} /> <span>Del</span></button>
                   </div>
                 )}
               </motion.div>

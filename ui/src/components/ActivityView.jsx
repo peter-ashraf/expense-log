@@ -9,7 +9,7 @@ import {
   scaleSpring,
   useAnimSpeed,
 } from '../lib/motionConfig';
-import { Search, X, MapPin, CheckSquare, Square, Copy, Trash2, ArrowRightLeft, Tag, Calendar } from 'lucide-react';
+import { Search, X, MapPin, MapPinOff, CheckSquare, Square, Copy, Trash2, ArrowRightLeft, Tag, Calendar } from 'lucide-react';
 import { getDayLabel, getMonthKey } from '../lib/helpers';
 import { plainTotal, formatTotal, copyText } from '../lib/copyTotal';
 import SwipeableTxRow from './SwipeableTxRow';
@@ -27,6 +27,13 @@ export default function ActivityView(props) {
       <div className="tt-screen-inner px-4 pt-2 pb-28">
         <BillingActivitySection
           billingCtx={props.billingCtx}
+          categories={props.categories}
+          searchQuery={props.searchQuery}
+          setSearchQuery={props.setSearchQuery}
+          catFilter={props.catFilter}
+          setCatFilter={props.setCatFilter}
+          placeFilter={props.placeFilter}
+          setPlaceFilter={props.setPlaceFilter}
           currency={props.currency}
           privacyBlur={props.privacyBlur}
           isViewer={props.isViewer}
@@ -64,6 +71,7 @@ function LegacyActivityView({
   onBulkDelete,
   onBulkMoveAccount,
   onBulkChangeCategory,
+  onBulkClearLocation,
   hasSwipedHint,
   onFirstSwipe,
   isViewer = false,
@@ -79,7 +87,24 @@ function LegacyActivityView({
   const [bulkSubmenu, setBulkSubmenu] = useState(null); // null | 'account' | 'category'
   const [pendingCat, setPendingCat] = useState(categories.order[0] || '');
 
-  const catPills = useMemo(() => ['All', ...(categories.order || [])], [categories.order]);
+  const catPills = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of categories.order || []) {
+      const c = String(raw || '').trim();
+      if (!c || c.toLowerCase() === 'income' || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    for (const tx of entries || []) {
+      if (tx.type === 'income') continue;
+      const c = String(tx.category || '').trim();
+      if (!c || c.toLowerCase() === 'income' || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    return ['All', ...out];
+  }, [categories.order, entries]);
 
   const matchesFilter = (tx) => {
     if (account !== 'all' && tx.account !== account) return false;
@@ -340,7 +365,7 @@ function LegacyActivityView({
                   backgroundColor: active ? 'transparent' : 'var(--bg-pill)',
                 }}
               >
-                {cat}
+                {cat === 'All' ? 'All categories' : cat}
               </button>
             );
           })}
@@ -620,7 +645,7 @@ function LegacyActivityView({
                 )}
 
                 {!isViewer && (
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     <button
                       type="button"
                       disabled={selectedIds.length === 0 || accounts.length < 2}
@@ -656,6 +681,26 @@ function LegacyActivityView({
                       }}
                     >
                       <Tag size={16} />
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="bulk-clear-location"
+                      disabled={!entries.some((tx) => selectedSet.has(tx.id) && tx.locationRaw)}
+                      aria-label="Clear location"
+                      title="Remove location from selected"
+                      onClick={() => {
+                        onBulkClearLocation?.(selectedIds);
+                        exitSelectMode();
+                      }}
+                      className="min-h-[40px] py-2 rounded-xl inline-flex items-center justify-center border disabled:opacity-40"
+                      style={{
+                        backgroundColor: 'var(--bg-pill)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <MapPinOff size={16} />
                     </button>
 
                     <button

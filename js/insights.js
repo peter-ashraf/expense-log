@@ -18,6 +18,18 @@ function groupBy(list, keyFn) {
   return [...m.values()].sort((a, b) => b.amt - a.amt);
 }
 
+const NON_INCOME_PAY_RE = /(?:card|credit card|statement|bill)\s+payment|سداد/i;
+const NON_INCOME_REFUND_RE = /\b(refund|cashback|reversal|chargeback|return(?:ed)?)\b|استرداد|مرتجع/i;
+export function isRealIncomeEntry(e) {
+  if (!e || e.type !== 'Income' || e.converted) return false;
+  if (e._inflowKind === 'cardPayment' || e._inflowKind === 'refund') return false;
+  if (e._inflowKind === 'realIncome') return true;
+  const text = [e.category, e.sub, e.description, e.seller];
+  if (text.some((t) => NON_INCOME_PAY_RE.test(String(t || '')))) return false;
+  if (text.some((t) => NON_INCOME_REFUND_RE.test(String(t || '')))) return false;
+  return true;
+}
+
 /**
  * m     : { key: '2026-10', entries: [...] }          the month being viewed
  * prev  : the previous month (same shape) or null
@@ -28,9 +40,9 @@ function groupBy(list, keyFn) {
  */
 export function computeInsights({ m, prev, today, fmt, monthName, budget = 0, history = [] }) {
   const exp = m.entries.filter((e) => (e.type === 'Expense' && !e.converted));
-  const income = sum(m.entries.filter((e) => e.type === 'Income'));
+  const income = sum(m.entries.filter(isRealIncomeEntry));
   const spent = sum(exp);
-  if (exp.length < 3 || spent <= 0) return { enough: false, items: [] };
+  if (exp.length < 2 || spent <= 0) return { enough: false, items: [] };
 
   const [yy, mm] = m.key.split('-').map(Number);
   const dim = new Date(yy, mm, 0).getDate();
@@ -204,10 +216,10 @@ export function computeInsights({ m, prev, today, fmt, monthName, budget = 0, hi
 export function computeAllTime({ months, today, fmt, monthName }) {
   const all = months.flatMap((mo) => mo.entries);
   const exp = all.filter((e) => (e.type === 'Expense' && !e.converted));
-  const income = sum(all.filter((e) => e.type === 'Income'));
+  const income = sum(all.filter(isRealIncomeEntry));
   const spent = sum(exp);
   const active = months.filter((mo) => mo.entries.some((e) => (e.type === 'Expense' && !e.converted)));
-  if (exp.length < 5 || spent <= 0) return { enough: false, items: [] };
+  if (exp.length < 3 || spent <= 0) return { enough: false, items: [] };
 
   const cur = today.slice(0, 7);
   const nm = (k) => `${monthName(k)} ${k.slice(0, 4)}`;

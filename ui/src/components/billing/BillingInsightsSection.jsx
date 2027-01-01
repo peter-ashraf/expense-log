@@ -16,17 +16,25 @@ export default function BillingInsightsSection({
   const [mode, setMode] = useState('cycle'); // 'cycle' | 'calendar'
   const [detailStmtKey, setDetailStmtKey] = useState(null);
 
-  const { cards, insightsCard, selectCard, statementBars, calendarSplit, fmtMoney } = billingCtx;
+  const { cards, insightsCard, selectCard, statementBars, calendarSplit, fmtMoney, fmtShortDate } = billingCtx;
   const maxVal = Math.max(100, ...statementBars.map((s) => Math.max(0, s.totalDue || 0)));
   const activeStatement = detailStmtKey ? statementBars.find((s) => s.key === detailStmtKey) || null : null;
 
+  const fmtRangeLabel = (rawLabel) => {
+    if (!rawLabel) return '—';
+    const parts = String(rawLabel).split('..');
+    if (parts.length !== 2) return rawLabel;
+    const fmt = (iso) => (fmtShortDate ? fmtShortDate(iso) : iso.slice(5));
+    return `${fmt(parts[0])} – ${fmt(parts[1])}`;
+  };
+  const beforeGross = calendarSplit ? (calendarSplit.beforeCutoff.gross ?? Math.max(0, calendarSplit.beforeCutoff.total)) : 0;
+  const afterGross = calendarSplit ? (calendarSplit.afterCutoff.gross ?? Math.max(0, calendarSplit.afterCutoff.total)) : 0;
+  const beforeRefunds = calendarSplit ? (calendarSplit.beforeCutoff.refunds || 0) : 0;
+  const afterRefunds = calendarSplit ? (calendarSplit.afterCutoff.refunds || 0) : 0;
+
   const splitBeforePct =
-    calendarSplit && (Math.abs(calendarSplit.beforeCutoff.total) + Math.abs(calendarSplit.afterCutoff.total) > 0)
-      ? Math.round(
-          (Math.abs(calendarSplit.beforeCutoff.total) /
-            (Math.abs(calendarSplit.beforeCutoff.total) + Math.abs(calendarSplit.afterCutoff.total))) *
-            100
-        )
+    calendarSplit && (beforeGross + afterGross > 0)
+      ? Math.round((beforeGross / (beforeGross + afterGross)) * 100)
       : 50;
 
   return (
@@ -111,7 +119,7 @@ export default function BillingInsightsSection({
                       onClick={() => setDetailStmtKey(s.key)}
                       className="flex flex-col items-center gap-1.5 group min-w-0"
                     >
-                      <span className="bl-num text-[10px] font-bold truncate max-w-full" style={{ color: 'var(--bl-text-2)' }}>
+                      <span className="bl-num text-[9.5px] font-bold leading-tight text-center break-words" style={{ color: 'var(--bl-text-2)' }}>
                         <Priv on={privacyBlur} mask="•••">{fmtMoney(Math.max(0, s.totalDue || 0))}</Priv>
                       </span>
                       <div className="w-full h-24 rounded-xl flex items-end p-1" style={{ backgroundColor: 'var(--bl-surface-2)' }}>
@@ -124,7 +132,7 @@ export default function BillingInsightsSection({
                           }
                         />
                       </div>
-                      <span className="text-[10px] font-bold truncate max-w-full" style={{ color: 'var(--bl-text)' }}>
+                      <span className="text-[10px] font-bold leading-tight text-center" style={{ color: 'var(--bl-text)' }}>
                         {s.label}
                       </span>
                       <div className="flex items-center gap-1 min-h-[14px]">
@@ -201,24 +209,34 @@ export default function BillingInsightsSection({
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[10.5px]">
-                  <div>
-                    <div style={{ color: 'var(--bl-text-3)' }}>
-                      Before cutoff ({calendarSplit.beforeCutoff.label.slice(8) || '—'})
+                  <div className="min-w-0">
+                    <div className="leading-snug" style={{ color: 'var(--bl-text-3)' }}>
+                      Before cutoff ({fmtRangeLabel(calendarSplit.beforeCutoff.label)})
                     </div>
                     <div className="bl-num font-bold" style={{ color: 'var(--bl-accent)' }}>
-                      <Priv on={privacyBlur} mask="••••">{fmtMoney(calendarSplit.beforeCutoff.total)}</Priv>
+                      <Priv on={privacyBlur} mask="••••">{fmtMoney(beforeGross)}</Priv>
                     </div>
+                    {beforeRefunds > 0 && (
+                      <div className="bl-num text-[10px]" style={{ color: 'var(--bl-ok)' }}>
+                        −<Priv on={privacyBlur} mask="•••">{fmtMoney(beforeRefunds)}</Priv> refunds
+                      </div>
+                    )}
                     <div style={{ color: 'var(--bl-text-3)' }}>
                       → {calendarSplit.beforeCutoff.statementKey} ({calendarSplit.beforeCutoff.count})
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div style={{ color: 'var(--bl-text-3)' }}>
-                      After cutoff ({calendarSplit.afterCutoff.label.slice(8) || '—'})
+                  <div className="text-right min-w-0">
+                    <div className="leading-snug" style={{ color: 'var(--bl-text-3)' }}>
+                      After cutoff ({fmtRangeLabel(calendarSplit.afterCutoff.label)})
                     </div>
                     <div className="bl-num font-bold" style={{ color: 'var(--bl-warn)' }}>
-                      <Priv on={privacyBlur} mask="••••">{fmtMoney(calendarSplit.afterCutoff.total)}</Priv>
+                      <Priv on={privacyBlur} mask="••••">{fmtMoney(afterGross)}</Priv>
                     </div>
+                    {afterRefunds > 0 && (
+                      <div className="bl-num text-[10px]" style={{ color: 'var(--bl-ok)' }}>
+                        −<Priv on={privacyBlur} mask="•••">{fmtMoney(afterRefunds)}</Priv> refunds
+                      </div>
+                    )}
                     <div style={{ color: 'var(--bl-text-3)' }}>
                       → {calendarSplit.afterCutoff.statementKey} ({calendarSplit.afterCutoff.count})
                     </div>

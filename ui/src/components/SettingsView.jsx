@@ -33,6 +33,7 @@ import {
   Pencil,
   CalendarDays,
   AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import { formatAmt, formatEGP } from '../lib/helpers';
 import {
@@ -42,7 +43,6 @@ import {
   cashStartFor,
   decodeText,
   FUEL_BIG_FILL,
-  getFitInfo,
   hardReload,
   isPreviewIsolatedEnv,
   lk,
@@ -152,8 +152,12 @@ export default function SettingsView({
 
   // Import/Export & Lock & Vault states
   const fileInputRef = useRef(null);
+  const jsonInputRef = useRef(null);
   const [importKind, setImportKind] = useState('xlsx');
   const [importPreview, setImportPreview] = useState(null);
+  const [jsonRestorePreview, setJsonRestorePreview] = useState(null);
+  const [jsonRestoreConfirmed, setJsonRestoreConfirmed] = useState(false);
+  const [jsonRestoreBusy, setJsonRestoreBusy] = useState(false);
   const [hasV1Backup, setHasV1Backup] = useState(false);
   const [pinModal, setPinModal] = useState(null); // null | { mode: 'ask'|'set'|'change', resolve }
   const [pinValue, setPinValue] = useState('');
@@ -225,10 +229,16 @@ export default function SettingsView({
   const unignoreSuggestion = (key) => store.setIgnoredSuggestions(ignoredSugg.filter((k) => k !== key));
 
   // vehicle names typed often in Transport > Fuel entries, offered as one-tap adds
-  const vehicleSuggestions = useMemo(
-    () => suggestVehicles(viewData.months.flatMap((k) => viewData.by[k].entries), fuelVehicles),
-    [viewData, fuelVehicles.join('\u0001')]
-  );
+  const vehicleSuggestions = useMemo(() => {
+    const raw = suggestVehicles(viewData.months.flatMap((k) => viewData.by[k].entries), fuelVehicles);
+    const seen = new Set();
+    return raw.filter((x) => {
+      const k = String(x.name || '').trim().toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [viewData, fuelVehicles.join('\u0001')]);
   const addVehicle = (raw) => {
     const name = String(raw || '').replace(/\s+/g, ' ').trim();
     if (!name) return;
@@ -699,6 +709,7 @@ export default function SettingsView({
   const cashCount = liveAccs.length - cardCount;
   const nextSub = stackSubs.filter((s) => !s.paused && !s.noMoreRenewals).sort((a, b) => a.daysLeft - b.daysLeft)[0];
   const activeSubs = subscriptions.filter((s) => !s.paused && !s.ended).length;
+  const pausedSubs = subscriptions.filter((s) => s.paused && !s.ended).length;
   const canShare = isDemo || scriptVersion === undefined || scriptVersion >= 10;
   const scriptOutdated = !isDemo && scriptVersion && scriptVersion < SCRIPT_LATEST;
   const isRedesign = isRedesignStyle(concept);
@@ -735,33 +746,15 @@ export default function SettingsView({
         label={isDemo ? 'Demo data' : isViewer ? 'View-only link' : 'Google Sheet sync'}
         sub={`${state.error && (syncStatus === 'error' || syncStatus === 'retrying') ? state.error : `${hostLabel} · ${relTime(state.lastSync)}`}`}
         onClick={() => setSettingsPage('about')}
-        chevron={false}
+        chevron={true}
         testId="sync-row"
         right={
-          <span className="flex items-center gap-2 shrink-0">
-            <span
-              className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[12px] font-semibold"
-              style={{ backgroundColor: `color-mix(in srgb, ${syncTone} 14%, transparent)`, color: syncTone }}
-            >
-              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: syncTone }} />
-              {syncWord}
-            </span>
-            <span
-              role="button"
-              tabIndex={0}
-              aria-label={isViewer ? 'Refresh' : 'Sync now'}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (syncStatus !== 'syncing') onSyncNow?.();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.stopPropagation(); onSyncNow?.(); }
-              }}
-              className="w-8 h-8 rounded-full inline-flex items-center justify-center active:scale-90 transition-transform"
-              style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
-            >
-              <RefreshCw size={15} className={syncStatus === 'syncing' ? 'animate-spin' : ''} />
-            </span>
+          <span
+            className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[12px] font-semibold shrink-0"
+            style={{ backgroundColor: `color-mix(in srgb, ${syncTone} 14%, transparent)`, color: syncTone }}
+          >
+            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: syncTone }} />
+            {syncWord}
           </span>
         }
       />
@@ -816,6 +809,26 @@ export default function SettingsView({
             : '.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12'
         }
         onChange={handleFileChange}
+      />
+      <input
+        ref={jsonInputRef}
+        type="file"
+        hidden
+        data-testid="json-restore-file-input"
+        accept=".json,application/json"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          try {
+            const text = await f.text();
+            const preview = store.previewJsonSnapshotRestore(text);
+            setJsonRestoreConfirmed(false);
+            setJsonRestorePreview(preview);
+          } catch (err) {
+            toast.error(err?.message || 'Could not read JSON backup');
+          }
+        }}
       />
 
       <AnimatePresence mode="wait" initial={false}>
@@ -901,9 +914,10 @@ export default function SettingsView({
                           icon={Repeat}
                           color="#8B5CF6"
                           label="Subscriptions"
-                          sub={`${activeSubs} active${nextSub ? ` · next: ${nextSub.name}` : ''}`}
-                          value={subscriptions.length ? String(subscriptions.length) : null}
+                          sub={`${activeSubs} active${pausedSubs ? ` · ${pausedSubs} paused` : ''}${nextSub ? ` · next: ${nextSub.name}` : ''}`}
+                          value={activeSubs ? String(activeSubs) : null}
                           onClick={() => setSettingsPage('subscriptions')}
+                          testId="row-subscriptions"
                         />
                         {billingCtx?.billingActive || (state.schemaVersion || 1) >= 2 ? (
                           <>
@@ -1520,7 +1534,7 @@ export default function SettingsView({
                             style={{ border: '1px dashed var(--accent)', color: 'var(--accent)' }}
                           >
                             <Plus size={13} />
-                            Add vehicle {x.name}
+                            <span>{x.name}</span>
                           </button>
                         ))}
                       </div>
@@ -2090,7 +2104,7 @@ export default function SettingsView({
           {/* EXPORT & IMPORT */}
           {settingsPage === 'data' && (
             <div className="space-y-6" data-testid="settings-data-page">
-              <PageHeader title="Export & import" subtitle="JSON saves a backup-only v2 snapshot (restore UI coming in a separate update). Excel and CSV export or import monthly transaction rows only." />
+              <PageHeader title="Export & import" subtitle="JSON saves and restores a full v2 snapshot (entries, cards, statements, locks, EPP & templates). Excel and CSV handle monthly transaction rows." />
 
               <Section title="Schema & billing v2">
                 <Row
@@ -2127,14 +2141,14 @@ export default function SettingsView({
               </Section>
 
               <Section
-                title="Backup-only export (JSON)"
-                footer="Backup-only export including all entries, billing card rules, statements, locks, EPP plans, and recurring fee templates. In-app JSON restore is coming in a separate update."
+                title="Full JSON backup & restore"
+                footer="Exports and restores entries, billing card rules, statements, locks, EPP plans, and recurring fee templates. An automatic safety copy is saved before every restore."
               >
                 <Row
                   icon={Download}
                   color="#6366F1"
                   label="Export JSON backup (.json)"
-                  sub="Backup-only v2 snapshot (restore UI coming in a separate update)"
+                  sub="Full v2 snapshot including cards, statements & locks"
                   testId="export-json-backup"
                   onClick={async () => {
                     try {
@@ -2147,11 +2161,24 @@ export default function SettingsView({
                   }}
                   chevron={false}
                 />
+                <Row
+                  icon={Upload}
+                  color="#0EA5E9"
+                  label="Restore JSON backup (.json)"
+                  sub="Preview diff & confirm before restoring"
+                  testId="restore-json-backup"
+                  disabled={isReadOnly}
+                  onClick={() => {
+                    if (isReadOnly) return;
+                    setTimeout(() => jsonInputRef.current?.click(), 10);
+                  }}
+                  chevron={false}
+                />
               </Section>
 
               <Section
                 title="Spreadsheet export (not a full backup)"
-                footer="Excel and CSV export transaction rows only — use Export JSON backup above to save a backup-only v2 snapshot."
+                footer="Excel and CSV export transaction rows only — use Full JSON backup above to save or restore billing rules, statements, and locks."
               >
                 <Row
                   icon={Download}
@@ -2316,7 +2343,7 @@ export default function SettingsView({
             <div className="space-y-6">
               <PageHeader title="About & updates" />
 
-              <Section footer={getFitInfo() || `${window.innerWidth}×${window.innerHeight}`}>
+              <Section>
                 <Row
                   icon={Smartphone}
                   color="#6366F1"
@@ -2818,6 +2845,171 @@ export default function SettingsView({
               </div>
             </form>
           </div>
+        )}
+
+        {jsonRestorePreview && (
+          <motion.div
+            key="json-restore-modal"
+            className="tt-modal-overlay fixed inset-0 z-[70] flex items-end sm:items-center justify-center"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+          >
+            <button
+              type="button"
+              aria-label="Close"
+              className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+              onClick={() => !jsonRestoreBusy && setJsonRestorePreview(null)}
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Restore JSON backup"
+              data-testid="json-restore-modal"
+              className="tt-modal-sheet bl-fixed-sheet relative z-10 w-full max-w-[460px] rounded-t-[26px] sm:rounded-[26px] shadow-2xl"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 420, damping: 40 }}
+            >
+              <div className="tt-modal-header bl-fixed-sheet-head pt-2.5 pb-2.5 px-4 border-b flex items-center justify-between gap-3" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
+                <div className="min-w-0">
+                  <h3 className="text-[16px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                    Restore JSON backup
+                  </h3>
+                  <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                    {jsonRestorePreview.exportedAt ? new Date(jsonRestorePreview.exportedAt).toLocaleString() : 'Snapshot'} · Schema v{jsonRestorePreview.backupSchemaVersion}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  disabled={jsonRestoreBusy}
+                  onClick={() => setJsonRestorePreview(null)}
+                  className="shrink-0 w-8 h-8 rounded-full inline-flex items-center justify-center"
+                  style={{ backgroundColor: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="tt-modal-body bl-fixed-sheet-body px-4 py-3 space-y-3 scroll-fade-y scroll-fade-compact text-[12px]">
+                {jsonRestorePreview.dateRange?.earliest && (
+                  <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                    Date span: <b>{jsonRestorePreview.dateRange.earliest}</b> – <b>{jsonRestorePreview.dateRange.latest}</b>
+                  </div>
+                )}
+
+                <div className="bl-card p-3 space-y-1.5" data-testid="json-restore-diff">
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Entries</span>
+                    <b className="bl-num">
+                      {jsonRestorePreview.counts.entriesBefore} → {jsonRestorePreview.counts.entriesAfter}
+                      <span className="ml-1.5 font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        (+{jsonRestorePreview.counts.entriesAdded} / ~{jsonRestorePreview.counts.entriesChanged} / −{jsonRestorePreview.counts.entriesRemoved})
+                      </span>
+                    </b>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Accounts &amp; cards</span>
+                    <b className="bl-num">
+                      {jsonRestorePreview.counts.accountsBefore} ({jsonRestorePreview.counts.cardsBefore}) → {jsonRestorePreview.counts.accountsAfter} ({jsonRestorePreview.counts.cardsAfter})
+                    </b>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Statements</span>
+                    <b className="bl-num">
+                      {jsonRestorePreview.counts.statementsBefore} → {jsonRestorePreview.counts.statementsAfter}
+                    </b>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Subscriptions</span>
+                    <b className="bl-num">
+                      {jsonRestorePreview.counts.subsBefore} → {jsonRestorePreview.counts.subsAfter}
+                    </b>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Installment plans</span>
+                    <b className="bl-num">
+                      {jsonRestorePreview.counts.plansBefore} → {jsonRestorePreview.counts.plansAfter}
+                    </b>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Fee templates</span>
+                    <b className="bl-num">
+                      {jsonRestorePreview.counts.feeTemplatesBefore} → {jsonRestorePreview.counts.feeTemplatesAfter}
+                    </b>
+                  </div>
+                </div>
+
+                {jsonRestorePreview.warnings?.length > 0 && (
+                  <div
+                    className="rounded-xl p-3 border space-y-1 text-[11.5px]"
+                    style={{
+                      backgroundColor: 'var(--bl-warn-soft)',
+                      borderColor: 'color-mix(in srgb, var(--bl-warn) 40%, transparent)',
+                      color: 'var(--bl-text)',
+                    }}
+                  >
+                    {jsonRestorePreview.warnings.map((w, i) => (
+                      <div key={i} className="flex items-start gap-1.5">
+                        <AlertTriangle size={13} className="shrink-0 mt-0.5" style={{ color: 'var(--bl-warn)' }} />
+                        <span>{w}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <label className="flex items-start gap-2 text-[11.5px] cursor-pointer pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={jsonRestoreConfirmed}
+                    onChange={(e) => setJsonRestoreConfirmed(e.target.checked)}
+                    data-testid="json-restore-confirm-checkbox"
+                    className="mt-0.5"
+                  />
+                  <span>Replace current data with this backup (an automatic local safety backup will be saved first).</span>
+                </label>
+              </div>
+
+              <div className="tt-modal-footer bl-fixed-sheet-foot px-4 pt-2.5 border-t flex gap-2" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
+                <button
+                  type="button"
+                  disabled={jsonRestoreBusy}
+                  onClick={() => setJsonRestorePreview(null)}
+                  className="flex-1 h-11 rounded-xl text-[13.5px] font-semibold border"
+                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!jsonRestoreConfirmed || jsonRestoreBusy || isReadOnly}
+                  data-testid="btn-confirm-json-restore"
+                  onClick={async () => {
+                    if (!jsonRestorePreview || !jsonRestoreConfirmed) return;
+                    setJsonRestoreBusy(true);
+                    try {
+                      await store.applyJsonSnapshotRestore(jsonRestorePreview.parsed, { confirmed: true });
+                      setJsonRestorePreview(null);
+                      setJsonRestoreConfirmed(false);
+                      toast.success('JSON backup restored');
+                    } catch (err) {
+                      toast.error(err?.message || 'Restore failed');
+                    } finally {
+                      setJsonRestoreBusy(false);
+                    }
+                  }}
+                  className="tt-modal-primary-btn flex-1 h-11 rounded-xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-45"
+                  style={{ backgroundColor: 'var(--bl-accent, var(--accent))', color: 'var(--bl-accent-fg, var(--accent-fg))' }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{jsonRestoreBusy ? 'Restoring…' : 'Restore backup'}</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
           </>,

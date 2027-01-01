@@ -13,7 +13,7 @@ import * as inst from '../../../js/installments.js';
 import * as billing from '../../../js/billing.js';
 import { brandOf, stateOf as subStateOf, resolveLogo, costs as subCosts, cycleOf, spotCandidates, BUNDLED_LOGOS, cleanDomain, faviconUrl, normName, entryMatchesSub } from '../../../js/subs.js';
 
-export const APP_VERSION = '3.31.1';
+export const APP_VERSION = '3.31.2';
 export const SCRIPT_LATEST = 20;
 let smsCheckRef = null;
 export const checkSms = (force = false) => (smsCheckRef ? smsCheckRef(force) : undefined);
@@ -228,11 +228,24 @@ export function cashStartFor(v, a, nowAmt) {
 }
 
 export function scopedMonth(v, monthKey, accountFilter) {
-  const m = v.by[monthKey] || { key: monthKey, entries: [], spent: 0, income: 0, start: 0, available: 0 };
+  const m = v.by[monthKey] || { key: monthKey, entries: [], spent: 0, income: 0, realIncome: 0, cardPayments: 0, refunds: 0, start: 0, available: 0 };
   if (!accountFilter || accountFilter === 'all') return m;
   const entries = m.entries.filter((e) => e.account === accountFilter);
-  const t = inst.monthTotals(entries, v.plans || []);
-  return { key: m.key, entries, spent: t.spent, income: t.income, outflow: t.outflow, start: 0, available: Math.round((t.income - t.outflow) * 100) / 100, scoped: true };
+  const ledgerMeta = store.billingView()?.ledgerMeta || {};
+  const t = inst.monthTotals(entries, v.plans || [], { accounts: v.accounts || [], ledgerMeta });
+  return {
+    key: m.key,
+    entries,
+    spent: t.spent,
+    income: t.income,
+    realIncome: t.realIncome,
+    cardPayments: t.cardPayments,
+    refunds: t.refunds,
+    outflow: t.outflow,
+    start: 0,
+    available: Math.round((t.income - t.outflow) * 100) / 100,
+    scoped: true,
+  };
 }
 
 export function budgetForAccount(v, settings, accountFilter) {
@@ -300,10 +313,14 @@ export function mapAccountUi(a, idx, v, monthKey) {
   };
 }
 
-export function mapEntryToUi(e, pendingSet) {
+export function mapEntryToUi(e, pendingSet, opts = {}) {
   const loc = util.parseLoc(e.location);
   const isInc = e.type === 'Income';
   const title = e.description || (isInc ? 'Income' : e.sub || e.category);
+  const accounts = opts && Array.isArray(opts.accounts) ? opts.accounts : null;
+  const accObj = accounts ? accounts.find((a) => String(a.name || '').toLowerCase() === String(e.account || '').toLowerCase()) : null;
+  const ledgerMeta = (opts && opts.ledgerMeta) || null;
+  const inflowKind = isInc ? inst.classifyInflow(e, { accountType: accObj?.type || '', meta: ledgerMeta?.[e.id] || null }) : null;
   return {
     ...e,
     raw: e,
@@ -313,6 +330,7 @@ export function mapEntryToUi(e, pendingSet) {
     origAmount: e.amount,
     type: isInc ? 'income' : 'expense',
     rawType: e.type,
+    inflowKind,
     title,
     subCategory: e.sub,
     note: e.description,
@@ -452,7 +470,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
       const logged = [];
       const review = [];
       const defAcc = (v.accounts[0] || {}).name || '';
-      const toData = (r, msgLoc = '') => ({
+      const toData = (r) => ({
         date: r.date,
         description: r.description || r.seller || '',
         seller: r.seller || '',
@@ -461,7 +479,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         category: r.type === 'Income' ? 'Income' : r.category,
         sub: r.type === 'Income' ? 'Income' : r.sub,
         account: r.account || defAcc,
-        location: r.location || msgLoc || '',
+        location: (r.source === 'sms' || util.isNonPhysicalOrOnlineEntry(r)) ? '' : (r.location || ''),
       });
       const instMsgs = [];
       for (const m of list) {
@@ -470,7 +488,6 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         const info = parseInstallmentSms(m.text, msgToday);
         if (info) { instMsgs.push({ m, info, msgToday }); continue; }   // converts a logged entry; handled after this batch is logged
         const rows = parseMessages(m.text, msgCtx).filter((r) => r.source === 'sms');
-        if (m.location) rows.forEach((r) => { r.location = m.location; });
         if (shouldRouteSmsToReview(rows)) {
           review.push(m);
           continue;
@@ -478,7 +495,7 @@ export function initAppRuntime({ onSmsReview, onToast, onOpenUrlConnect, onInsta
         const fresh = rows.filter((r) => !r.dup);
         if (fresh.length) {
           logged.push(...fresh);
-          ctx.history = ctx.history.concat(fresh.map((r) => toData(r, m.location)));
+          ctx.history = ctx.history.concat(fresh.map((r) => toData(r)));
         }
         done.push(m.id);
       }

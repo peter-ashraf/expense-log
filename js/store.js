@@ -1169,12 +1169,16 @@ export function view() {
   const serverFirst = [...S.snap.months].sort()[0];
   const months = {};
   let prev = null;
+  const bLedgerMeta = (activeBilling() && activeBilling().ledgerMeta) || {};
   sorted.forEach((mk) => {
     const m = by[mk] || { key: mk, entries: [] };
     m.entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    const t = inst.monthTotals(m.entries, plansById);
+    const t = inst.monthTotals(m.entries, plansById, { accounts, ledgerMeta: bLedgerMeta });
     m.spent = t.spent;
     m.income = t.income;
+    m.realIncome = t.realIncome;
+    m.cardPayments = t.cardPayments;
+    m.refunds = t.refunds;
     m.outflow = t.outflow;
     m.start = prev === null ? (serverFirst && mk >= serverFirst ? S.snap.firstStart : 0) : prev;
     m.available = round2(m.start - m.outflow + m.income);
@@ -1424,7 +1428,7 @@ function primaryDueDateOf(sum) {
   return (cur && (cur.effectivePayByDate || cur.dueDate)) || '';
 }
 
-export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null) {
+export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null, opts = {}) {
   const b = activeBilling();
   const cards = b.cards || [];
   const card = cards.find((c) => c.id === cardId);
@@ -1442,6 +1446,30 @@ export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null
 
   const beforeInputs = buildBillingInputs(card.id, today);
   const before = billing.computeCardBilling(beforeInputs);
+  const oldLegacyAnchor = beforeInputs.legacyAnchor || null;
+  let afterLegacyAnchor = oldLegacyAnchor;
+  if (opts && Object.prototype.hasOwnProperty.call(opts, 'nextLegacyAnchor')) {
+    const rawAnc = opts.nextLegacyAnchor;
+    if (
+      rawAnc &&
+      typeof rawAnc === 'object' &&
+      rawAnc.amountPiasters !== null &&
+      rawAnc.amountPiasters !== undefined &&
+      Number.isFinite(Number(rawAnc.amountPiasters)) &&
+      billing.isValidIsoDate(rawAnc.date)
+    ) {
+      afterLegacyAnchor = {
+        amountPiasters: Math.round(Number(rawAnc.amountPiasters)),
+        date: rawAnc.date,
+      };
+    } else {
+      afterLegacyAnchor = null;
+    }
+  }
+  const anchorChanged =
+    (oldLegacyAnchor ? oldLegacyAnchor.amountPiasters : null) !== (afterLegacyAnchor ? afterLegacyAnchor.amountPiasters : null) ||
+    (oldLegacyAnchor ? oldLegacyAnchor.date : '') !== (afterLegacyAnchor ? afterLegacyAnchor.date : '');
+
   const cardByAccName = new Map(cards.map((c) => [String(c.accountName || c.name || '').toLowerCase(), c]));
   const v = view();
 
@@ -1578,8 +1606,40 @@ export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null
     installmentPlans: beforeInputs.installmentPlans,
     statementMeta: afterStatements,
     asOfDate: today,
-    legacyAnchor: beforeInputs.legacyAnchor || null,
+    legacyAnchor: afterLegacyAnchor,
   });
+
+  const beforeStmtMap = new Map((before.statements || []).map((s) => [s.key, s]));
+  const afterStmtMap = new Map((after.statements || []).map((s) => [s.key, s]));
+  const allStmtKeys = [...new Set([...beforeStmtMap.keys(), ...afterStmtMap.keys()])].sort((a, b2) => b2.localeCompare(a));
+  const affectedStatements = [];
+  for (const key of allStmtKeys) {
+    const bStmt = beforeStmtMap.get(key) || null;
+    const aStmt = afterStmtMap.get(key) || null;
+    const oldTotalDue = bStmt ? (bStmt.totalDue || 0) : 0;
+    const newTotalDue = aStmt ? (aStmt.totalDue || 0) : 0;
+    const oldPaid = bStmt ? (bStmt.paidAmount || 0) : 0;
+    const newPaid = aStmt ? (aStmt.paidAmount || 0) : 0;
+    const oldUnpaid = bStmt ? Math.max(0, oldTotalDue - oldPaid) : 0;
+    const newUnpaid = aStmt ? Math.max(0, newTotalDue - newPaid) : 0;
+    if (oldTotalDue !== newTotalDue || oldUnpaid !== newUnpaid || oldPaid !== newPaid) {
+      const wasClosed = Boolean(bStmt && !bStmt.isOpen);
+      const wasPaid = Boolean(bStmt && !bStmt.isOpen && oldUnpaid <= 0);
+      affectedStatements.push({
+        key,
+        wasClosed,
+        wasPaid,
+        isOpen: Boolean(aStmt ? aStmt.isOpen : bStmt?.isOpen),
+        oldTotalDue,
+        newTotalDue,
+        deltaTotalDue: newTotalDue - oldTotalDue,
+        oldUnpaid,
+        newUnpaid,
+      });
+    }
+  }
+  const rewritesHistoricalStatements = affectedStatements.some((s) => s.wasClosed);
+  const rewritesPaidStatements = affectedStatements.some((s) => s.wasPaid);
 
   return {
     cardId: card.id,
@@ -1599,11 +1659,19 @@ export function previewCardRulesChange(cardId, nextRules = null, asOfDate = null
     newDueDate: primaryDueDateOf(after),
     dueDayChanged,
     cutoffChanged,
+    anchorChanged,
+    oldLegacyAnchor,
+    newLegacyAnchor: afterLegacyAnchor,
+    affectedStatements,
+    rewritesHistoricalStatements,
+    rewritesPaidStatements,
     before,
     after,
     hasImpact:
       moves.length > 0 ||
       dueDayChanged ||
+      anchorChanged ||
+      affectedStatements.length > 0 ||
       before.closedUnpaidTotal !== after.closedUnpaidTotal ||
       before.currentCycleNet !== after.currentCycleNet ||
       before.totalOwed !== after.totalOwed,
@@ -2145,6 +2213,445 @@ export function exportFullJsonSnapshot() {
   }, null, 2);
 }
 
+function foldSnapshotBundle(raw) {
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : safeClone(raw, null);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Invalid JSON backup file.');
+  }
+  if (parsed.format !== 'expense-log-snapshot') {
+    throw new Error('Unrecognized backup format. Expected an Expense Log JSON snapshot.');
+  }
+  if (!parsed.snap || typeof parsed.snap !== 'object') {
+    throw new Error('Backup file is missing snapshot data.');
+  }
+  if (!Array.isArray(parsed.snap.entries) || !Array.isArray(parsed.snap.accounts) || !parsed.snap.categories || typeof parsed.snap.categories !== 'object') {
+    throw new Error('Backup file is missing entries, accounts, or categories.');
+  }
+
+  const queue = Array.isArray(parsed.queue) ? parsed.queue : [];
+  const snap = safeClone(parsed.snap, EMPTY());
+
+  // Fold entries
+  const entryMap = new Map();
+  for (const e of snap.entries) {
+    if (e && e.id) entryMap.set(String(e.id), { ...e, id: String(e.id), amount: Number(e.amount) });
+  }
+  // Fold categories
+  const catOrder = Array.isArray(snap.categories.order) ? snap.categories.order.slice() : Object.keys(snap.categories.map || {});
+  const catMap = {};
+  for (const c of catOrder) {
+    catMap[c] = Array.isArray(snap.categories.map?.[c]) ? snap.categories.map[c].slice() : [];
+  }
+  const hasLower = (list, n) => list.some((x) => String(x).toLowerCase() === String(n).toLowerCase());
+  // Fold accounts
+  const accList = snap.accounts.map((a) => ({
+    ...a,
+    closingDay: cleanDay(a.closingDay),
+    creditLimit: Number(a.creditLimit) > 0 ? round2(a.creditLimit) : 0,
+    dueDays: cleanDue(a.dueDays),
+    last4: clean4(a.last4),
+    ...cleanAnchor(a.balanceAnchor, a.balanceAnchorDate),
+  }));
+  // Fold subscriptions
+  const subList = Array.isArray(snap.subscriptions) ? snap.subscriptions.map((x) => ({ ...x })) : [];
+  // Fold installments
+  const planList = Array.isArray(snap.installments) ? snap.installments.map((x) => ({ ...x })) : [];
+
+  for (const o of queue) {
+    if (!o || !o.type) continue;
+    if (o.type === 'addCategory' && o.name && !hasLower(catOrder, o.name)) {
+      catOrder.push(o.name);
+      catMap[o.name] = [];
+    } else if (o.type === 'addSub' && o.category && o.name && catMap[o.category] && !hasLower(catMap[o.category], o.name)) {
+      catMap[o.category].push(o.name);
+    } else if (o.type === 'addAccount' && o.name) {
+      if (!accList.some((a) => a.name.toLowerCase() === String(o.name).toLowerCase())) {
+        accList.push({
+          name: String(o.name),
+          type: o.accType === 'cash' ? 'cash' : 'card',
+          limit: Number(o.limit) > 0 ? round2(o.limit) : 0,
+          archived: false,
+          closingDay: 0,
+          creditLimit: 0,
+          dueDays: 0,
+          last4: '',
+          balanceAnchor: null,
+          balanceAnchorDate: '',
+        });
+      }
+    } else if (o.type === 'updateAccount' && o.name) {
+      const a = accList.find((x) => x.name.toLowerCase() === String(o.name).toLowerCase());
+      if (!a) continue;
+      if (o.limit !== undefined) a.limit = Number(o.limit) > 0 ? round2(o.limit) : 0;
+      if (o.archived !== undefined) a.archived = !!o.archived;
+      if (o.accType !== undefined) a.type = o.accType === 'cash' ? 'cash' : 'card';
+      if (o.closingDay !== undefined) a.closingDay = cleanDay(o.closingDay);
+      if (o.creditLimit !== undefined) a.creditLimit = Number(o.creditLimit) > 0 ? round2(o.creditLimit) : 0;
+      if (o.last4 !== undefined) a.last4 = clean4(o.last4);
+      if (o.dueDays !== undefined) a.dueDays = cleanDue(o.dueDays);
+      if (o.balanceAnchor !== undefined || o.balanceAnchorDate !== undefined) Object.assign(a, cleanAnchor(o.balanceAnchor, o.balanceAnchorDate));
+    } else if (o.type === 'deleteAccount' && o.name) {
+      const i = accList.findIndex((x) => x.name.toLowerCase() === String(o.name).toLowerCase());
+      if (i > 0) accList.splice(i, 1);
+    } else if (o.type === 'saveSubscription' && o.id) {
+      const i = subList.findIndex((x) => x.id === o.id);
+      const val = { id: o.id, ...(o.data || {}) };
+      if (i >= 0) subList[i] = val; else subList.push(val);
+    } else if (o.type === 'deleteSubscription' && o.id) {
+      const i = subList.findIndex((x) => x.id === o.id);
+      if (i >= 0) subList.splice(i, 1);
+    } else if (o.type === 'saveInstallment' && o.id) {
+      const i = planList.findIndex((x) => x.id === o.id);
+      const val = { id: o.id, ...(o.data || {}) };
+      if (i >= 0) planList[i] = val; else planList.push(val);
+    } else if (o.type === 'deleteInstallment' && o.id) {
+      const i = planList.findIndex((x) => x.id === o.id);
+      if (i >= 0) planList.splice(i, 1);
+    } else if (!NON_ENTRY_OPS.has(o.type) && o.id) {
+      if (o.type === 'delete') entryMap.delete(String(o.id));
+      else if (o.data) entryMap.set(String(o.id), { ...o.data, id: String(o.id), amount: Number(o.data.amount) });
+    }
+  }
+
+  // Normalize billing from explicit bundle.billing when present, else rebuild from snap + queue
+  const rebuiltBilling = rebuildBillingFromSnapAndQueue(snap, queue);
+  let targetBilling = rebuiltBilling;
+  if (parsed.billing && typeof parsed.billing === 'object') {
+    const rb = parsed.billing;
+    const cards = Array.isArray(rb.cards)
+      ? rb.cards.map((c) => {
+          try { return billing.normalizeCardConfig(c); } catch { return null; }
+        }).filter(Boolean)
+      : rebuiltBilling.cards;
+    const feeTemplates = Array.isArray(rb.feeTemplates) ? safeClone(rb.feeTemplates, []) : rebuiltBilling.feeTemplates;
+    const statements = {};
+    if (rb.statements && typeof rb.statements === 'object' && !Array.isArray(rb.statements)) {
+      for (const [key, st] of Object.entries(rb.statements)) {
+        if (!st || !st.cardId || !st.key) continue;
+        statements[key] = {
+          cardId: String(st.cardId),
+          key: String(st.key),
+          effectivePayByDate: String(st.effectivePayByDate || ''),
+          bankTotalDue: st.bankTotalDue === null || st.bankTotalDue === undefined || st.bankTotalDue === '' ? null : Math.round(Number(st.bankTotalDue)),
+          locked: Boolean(st.locked),
+          needsReconciliation: Boolean(st.needsReconciliation),
+          reconciledAt: String(st.reconciledAt || ''),
+          notes: String(st.notes || ''),
+        };
+      }
+    } else {
+      Object.assign(statements, rebuiltBilling.statements);
+    }
+    const ledgerMeta = {};
+    if (rb.ledgerMeta && typeof rb.ledgerMeta === 'object' && !Array.isArray(rb.ledgerMeta)) {
+      for (const [eid, m] of Object.entries(rb.ledgerMeta)) {
+        if (!m) continue;
+        ledgerMeta[String(eid)] = normalizeMetaRow(eid, m);
+      }
+    } else {
+      Object.assign(ledgerMeta, rebuiltBilling.ledgerMeta);
+    }
+    targetBilling = { cards, feeTemplates, statements, ledgerMeta };
+  }
+
+  return {
+    exportedAt: String(parsed.exportedAt || ''),
+    schemaVersion: Number(parsed.schemaVersion) || (targetBilling.cards.length ? APP_SCHEMA_VERSION : 1),
+    settings: parsed.settings && typeof parsed.settings === 'object' ? safeClone(parsed.settings, {}) : {},
+    trash: Array.isArray(parsed.trash) ? safeClone(parsed.trash, []) : [],
+    entries: [...entryMap.values()],
+    categories: { order: catOrder, map: catMap },
+    accounts: accList,
+    subscriptions: subList,
+    installments: planList,
+    billing: targetBilling,
+  };
+}
+
+function entriesEqual(a, b) {
+  return (
+    String(a.date || '') === String(b.date || '') &&
+    String(a.description || '') === String(b.description || '') &&
+    round2(a.amount) === round2(b.amount) &&
+    String(a.type || '') === String(b.type || '') &&
+    String(a.category || '') === String(b.category || '') &&
+    String(a.sub || '') === String(b.sub || '') &&
+    String(a.account || '') === String(b.account || '') &&
+    String(a.seller || '') === String(b.seller || '') &&
+    String(a.location || '') === String(b.location || '')
+  );
+}
+
+export function previewJsonSnapshotRestore(raw) {
+  const target = foldSnapshotBundle(raw);
+  const v = view();
+  const curBilling = activeBilling();
+
+  const curEntries = new Map();
+  for (const mk of v.months) {
+    for (const e of v.by[mk].entries) curEntries.set(String(e.id), e);
+  }
+  const targetEntries = new Map(target.entries.map((e) => [String(e.id), e]));
+
+  let entriesAdded = 0;
+  let entriesChanged = 0;
+  let entriesRemoved = 0;
+  let earliest = '';
+  let latest = '';
+
+  for (const [id, te] of targetEntries) {
+    if (te.date) {
+      if (!earliest || te.date < earliest) earliest = te.date;
+      if (!latest || te.date > latest) latest = te.date;
+    }
+    const ce = curEntries.get(id);
+    if (!ce) entriesAdded++;
+    else if (!entriesEqual(ce, te)) entriesChanged++;
+  }
+  for (const id of curEntries.keys()) {
+    if (!targetEntries.has(id)) entriesRemoved++;
+  }
+
+  const warnings = [];
+  if (target.entries.length < curEntries.size) {
+    warnings.push(`This backup has ${curEntries.size - target.entries.length} fewer entries than your current ledger.`);
+  }
+  if (target.schemaVersion !== (Number(S.schemaVersion) || 1)) {
+    warnings.push(`Schema version differs: backup v${target.schemaVersion} vs current v${Number(S.schemaVersion) || 1}.`);
+  }
+  if (S.queue.length > 0) {
+    warnings.push(`${S.queue.length} unsynced local ${S.queue.length === 1 ? 'change' : 'changes'} will be replaced by this restore.`);
+  }
+
+  return {
+    exportedAt: target.exportedAt,
+    backupSchemaVersion: target.schemaVersion,
+    currentSchemaVersion: Number(S.schemaVersion) || 1,
+    counts: {
+      entriesBefore: curEntries.size,
+      entriesAfter: target.entries.length,
+      entriesAdded,
+      entriesChanged,
+      entriesRemoved,
+      accountsBefore: v.accounts.length,
+      accountsAfter: target.accounts.length,
+      cardsBefore: (curBilling.cards || []).length,
+      cardsAfter: (target.billing.cards || []).length,
+      statementsBefore: Object.keys(curBilling.statements || {}).length,
+      statementsAfter: Object.keys(target.billing.statements || {}).length,
+      subsBefore: (v.subs || []).length,
+      subsAfter: target.subscriptions.length,
+      plansBefore: (v.plans || []).length,
+      plansAfter: target.installments.length,
+      feeTemplatesBefore: (curBilling.feeTemplates || []).length,
+      feeTemplatesAfter: (target.billing.feeTemplates || []).length,
+    },
+    dateRange: { earliest, latest },
+    warnings,
+    parsed: target,
+  };
+}
+
+export async function applyJsonSnapshotRestore(parsedOrRaw, { confirmed = false } = {}) {
+  guard();
+  if (confirmed !== true) {
+    throw new Error('Explicit confirmation required to restore JSON backup.');
+  }
+  const target = parsedOrRaw && parsedOrRaw.billing && Array.isArray(parsedOrRaw.entries)
+    ? parsedOrRaw
+    : foldSnapshotBundle(parsedOrRaw);
+
+  const v = view();
+  const curBilling = activeBilling();
+  const preview = previewJsonSnapshotRestore({
+    format: 'expense-log-snapshot',
+    exportedAt: target.exportedAt,
+    schemaVersion: target.schemaVersion,
+    snap: {
+      entries: target.entries,
+      accounts: target.accounts,
+      categories: target.categories,
+      subscriptions: target.subscriptions,
+      installments: target.installments,
+      prefs: {},
+      billingStatements: Object.values(target.billing.statements || {}),
+      billingLedgerMeta: Object.values(target.billing.ledgerMeta || {}),
+    },
+    queue: [],
+    billing: target.billing,
+    settings: target.settings,
+    trash: target.trash,
+  });
+
+  // Safety backup before mutating state
+  await db.set('preRestoreBackup', JSON.parse(exportFullJsonSnapshot()));
+
+  const ops = [];
+  const pushOp = (op) => ops.push({ ...op, opId: uid(), ts: Date.now() });
+
+  // 1. Categories & sub-categories (append missing)
+  const curCats = new Map((v.categories.order || []).map((c) => [c.toLowerCase(), c]));
+  for (const cat of target.categories.order || []) {
+    if (!curCats.has(cat.toLowerCase())) {
+      pushOp({ type: 'addCategory', id: uid(), name: cat });
+      curCats.set(cat.toLowerCase(), cat);
+    }
+    const existingSubs = new Set(((v.categories.map && v.categories.map[cat]) || []).map((s) => s.toLowerCase()));
+    for (const sub of (target.categories.map && target.categories.map[cat]) || []) {
+      if (!existingSubs.has(sub.toLowerCase())) {
+        pushOp({ type: 'addSub', id: uid(), category: cat, name: sub });
+        existingSubs.add(sub.toLowerCase());
+      }
+    }
+  }
+
+  // 2. Accounts: add new & update existing before entry ops
+  const curAccs = new Map((v.accounts || []).map((a) => [a.name.toLowerCase(), a]));
+  const targetAccNames = new Set((target.accounts || []).map((a) => a.name.toLowerCase()));
+  for (const ta of target.accounts || []) {
+    const ca = curAccs.get(ta.name.toLowerCase());
+    if (!ca) {
+      pushOp({ type: 'addAccount', id: uid(), name: ta.name, accType: ta.type === 'cash' ? 'cash' : 'card', limit: Number(ta.limit) > 0 ? round2(ta.limit) : 0 });
+      pushOp({
+        type: 'updateAccount',
+        id: uid(),
+        name: ta.name,
+        accType: ta.type === 'cash' ? 'cash' : 'card',
+        limit: Number(ta.limit) > 0 ? round2(ta.limit) : 0,
+        archived: Boolean(ta.archived),
+        closingDay: cleanDay(ta.closingDay),
+        creditLimit: Number(ta.creditLimit) > 0 ? round2(ta.creditLimit) : 0,
+        dueDays: cleanDue(ta.dueDays),
+        last4: clean4(ta.last4),
+        balanceAnchor: ta.balanceAnchorDate && ta.balanceAnchor !== null ? round2(ta.balanceAnchor) : '',
+        balanceAnchorDate: ta.balanceAnchorDate || '',
+      });
+    } else {
+      const patch = {};
+      if (Boolean(ta.archived) !== Boolean(ca.archived)) patch.archived = Boolean(ta.archived);
+      if ((ta.type === 'cash' ? 'cash' : 'card') !== (ca.type === 'cash' ? 'cash' : 'card')) patch.accType = ta.type === 'cash' ? 'cash' : 'card';
+      if ((Number(ta.limit) > 0 ? round2(ta.limit) : 0) !== (Number(ca.limit) > 0 ? round2(ca.limit) : 0)) patch.limit = Number(ta.limit) > 0 ? round2(ta.limit) : 0;
+      if (cleanDay(ta.closingDay) !== cleanDay(ca.closingDay)) patch.closingDay = cleanDay(ta.closingDay);
+      if ((Number(ta.creditLimit) > 0 ? round2(ta.creditLimit) : 0) !== (Number(ca.creditLimit) > 0 ? round2(ca.creditLimit) : 0)) patch.creditLimit = Number(ta.creditLimit) > 0 ? round2(ta.creditLimit) : 0;
+      if (cleanDue(ta.dueDays) !== cleanDue(ca.dueDays)) patch.dueDays = cleanDue(ta.dueDays);
+      if (clean4(ta.last4) !== clean4(ca.last4)) patch.last4 = clean4(ta.last4);
+      const tAnc = ta.balanceAnchorDate && ta.balanceAnchor !== null ? round2(ta.balanceAnchor) : null;
+      const cAnc = ca.balanceAnchorDate && ca.balanceAnchor !== null ? round2(ca.balanceAnchor) : null;
+      if (tAnc !== cAnc || String(ta.balanceAnchorDate || '') !== String(ca.balanceAnchorDate || '')) {
+        patch.balanceAnchor = tAnc === null ? '' : tAnc;
+        patch.balanceAnchorDate = tAnc === null ? '' : String(ta.balanceAnchorDate || '');
+      }
+      if (Object.keys(patch).length > 0) {
+        pushOp({ type: 'updateAccount', id: uid(), name: ca.name, ...patch });
+      }
+    }
+  }
+
+  // 3. Entries (add/update preserving exact ids, then delete removed)
+  const curEntries = new Map();
+  for (const mk of v.months) {
+    for (const e of v.by[mk].entries) curEntries.set(String(e.id), e);
+  }
+  const targetEntries = new Map(target.entries.map((e) => [String(e.id), e]));
+  for (const [id, te] of targetEntries) {
+    const ce = curEntries.get(id);
+    if (!ce) {
+      pushOp({ type: 'add', id, data: clean(te) });
+    } else if (!entriesEqual(ce, te)) {
+      pushOp({ type: 'update', id, data: clean(te) });
+    }
+  }
+  for (const id of curEntries.keys()) {
+    if (!targetEntries.has(id)) pushOp({ type: 'delete', id });
+  }
+
+  // 4. Subscriptions
+  const curSubs = new Map((v.subs || []).map((x) => [String(x.id), x]));
+  const targetSubs = new Map((target.subscriptions || []).map((x) => [String(x.id), x]));
+  for (const [id, ts] of targetSubs) {
+    const cs = curSubs.get(id);
+    if (!cs || JSON.stringify(cs) !== JSON.stringify(ts)) {
+      const { id: _ignore, ...data } = ts;
+      pushOp({ type: 'saveSubscription', id, data });
+    }
+  }
+  for (const id of curSubs.keys()) {
+    if (!targetSubs.has(id)) pushOp({ type: 'deleteSubscription', id });
+  }
+
+  // 5. Installments
+  const curPlans = new Map((v.plans || []).map((x) => [String(x.id), x]));
+  const targetPlans = new Map((target.installments || []).map((x) => [String(x.id), x]));
+  for (const [id, tp] of targetPlans) {
+    const cp = curPlans.get(id);
+    if (!cp || JSON.stringify(cp) !== JSON.stringify(tp)) {
+      const { id: _ignore, ...data } = tp;
+      pushOp({ type: 'saveInstallment', id, data });
+    }
+  }
+  for (const id of curPlans.keys()) {
+    if (!targetPlans.has(id)) pushOp({ type: 'deleteInstallment', id });
+  }
+
+  // 6. Delete removed non-main accounts AFTER entries/subs/installments moved off them
+  const mainAccName = v.accounts[0]?.name ? v.accounts[0].name.toLowerCase() : '';
+  for (const ca of v.accounts || []) {
+    const lower = ca.name.toLowerCase();
+    if (lower !== mainAccName && !targetAccNames.has(lower)) {
+      pushOp({ type: 'deleteAccount', id: uid(), name: ca.name });
+    }
+  }
+
+  // 7. Billing prefs, statements & ledgerMeta (chunked <= 200)
+  pushOp({ type: 'setPref', id: 'pref-billingCards', key: 'billingCards', value: safeClone(target.billing.cards, []) });
+  pushOp({ type: 'setPref', id: 'pref-recurringFeeTemplates', key: 'recurringFeeTemplates', value: safeClone(target.billing.feeTemplates, []) });
+  pushOp({ type: 'setPref', id: 'pref-schemaVersion', key: 'schemaVersion', value: target.schemaVersion });
+
+  const curStmts = curBilling.statements || {};
+  const tgtStmts = target.billing.statements || {};
+  for (const [sk, ts] of Object.entries(tgtStmts)) {
+    if (!curStmts[sk] || JSON.stringify(curStmts[sk]) !== JSON.stringify(ts)) {
+      pushOp({ type: 'saveBillingStatement', id: `${ts.cardId}:${ts.key}`, cardId: ts.cardId, key: ts.key, data: safeClone(ts, {}) });
+    }
+  }
+  for (const [sk, cs] of Object.entries(curStmts)) {
+    if (!tgtStmts[sk]) {
+      pushOp({ type: 'deleteBillingStatement', id: sk, cardId: cs.cardId, key: cs.key });
+    }
+  }
+
+  const curMeta = curBilling.ledgerMeta || {};
+  const tgtMeta = target.billing.ledgerMeta || {};
+  const metaToSave = [];
+  for (const [eid, tm] of Object.entries(tgtMeta)) {
+    if (!curMeta[eid] || JSON.stringify(curMeta[eid]) !== JSON.stringify(tm)) {
+      metaToSave.push(safeClone(tm, {}));
+    }
+  }
+  for (let i = 0; i < metaToSave.length; i += 200) {
+    pushOp({ type: 'saveBillingLedgerMetaBatch', id: `batch-restore-${i}`, items: metaToSave.slice(i, i + 200) });
+  }
+  for (const eid of Object.keys(curMeta)) {
+    if (!tgtMeta[eid]) {
+      pushOp({ type: 'deleteBillingLedgerMeta', id: eid, entryId: eid });
+    }
+  }
+
+  S.queue = ops;
+  S.billing = safeClone(target.billing, emptyBilling());
+  S.schemaVersion = target.schemaVersion;
+  S.rolledBackToV1 = false;
+  S.settings = Object.assign({ currency: '', theme: 'system', glass: true, lock: { method: 'off', delay: 60 } }, S.settings, target.settings);
+  S.trash = safeClone(target.trash, []);
+  checkSchemaGuard();
+  await persist();
+  await db.set('settings', S.settings);
+  await db.set('trash', S.trash);
+  emit();
+  scheduleSync(200);
+  return { restored: true, counts: preview.counts, queuedOps: ops.length };
+}
+
 export function previewStageAMigration() {
   const v = view();
   const cardAccounts = v.accounts.filter((a) => a.type !== 'cash');
@@ -2301,12 +2808,14 @@ export function previewStageBSeedSetup({
   seedEffectivePayByDate,
   seedMinimumDue = null,
   openingBalanceSeed,
+  asOfDate = null,
 }) {
   const card = S.billing.cards.find((c) => c.id === cardId);
   if (!card) throw new Error(`Card ${cardId} not found.`);
   const v = view();
   const acc = v.accounts.find((a) => cardMatchesAccount(card, a.name));
-  const before = getBillingSummary(card.id, seedDate || undefined);
+  const evalDate = billing.isValidIsoDate(asOfDate) ? asOfDate : billing.cairoTodayStr();
+  const before = getBillingSummary(card.id, evalDate);
   const patchedCard = billing.updateCardConfig(card, {
     seedStatementKey,
     seedDate: seedDate || null,
@@ -2315,23 +2824,35 @@ export function previewStageBSeedSetup({
     seedMinimumDue,
     openingBalanceSeed,
   });
-  const inputs = buildBillingInputs(card.id, seedDate || undefined);
+  const inputs = buildBillingInputs(card.id, evalDate);
   const after = billing.computeCardBilling({
     ...inputs,
     card: patchedCard,
-    asOfDate: seedDate || inputs.asOfDate,
+    asOfDate: evalDate,
     legacyAnchor: null,
   });
+  const hadLegacyAnchor = Boolean(
+    acc && acc.balanceAnchorDate && acc.balanceAnchor !== null && acc.balanceAnchor !== ''
+  );
   return {
     cardId,
     before,
     after,
     diff: {
+      asOfDate: evalDate,
       openingBalanceSeedBefore: card.openingBalanceSeed,
       openingBalanceSeedAfter: patchedCard.openingBalanceSeed,
       balanceAnchorBefore: acc ? acc.balanceAnchor : null,
       balanceAnchorDateBefore: acc ? acc.balanceAnchorDate : '',
       balanceAnchorAfter: null,
+      hadLegacyAnchor,
+      dueNextBefore: before.closedUnpaidTotal,
+      dueNextAfter: after.closedUnpaidTotal,
+      currentCycleBefore: before.currentCycleNet,
+      currentCycleAfter: after.currentCycleNet,
+      totalOwedBefore: before.totalOwed,
+      totalOwedAfter: after.totalOwed,
+      totalOwedDelta: after.totalOwed - before.totalOwed,
       seedStatementKey: patchedCard.seedStatementKey,
       seedDate: patchedCard.seedDate,
       excludedHistoricalCount: after.excludedHistoricalIds.length,

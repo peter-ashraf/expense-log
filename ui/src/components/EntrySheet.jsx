@@ -226,12 +226,15 @@ export default function EntrySheet({
       setAccount(editingTx.account || defAcc);
       setDate(editingTx.date || today);
       setCalMonth((editingTx.date || today).slice(0, 7));
-      setSeller(editingTx.seller || '');
+      const initSeller = String(editingTx.seller || '').trim();
+      const initDesc = String(editingTx.note || editingTx.description || '').trim();
+      const noteMatchesSeller = Boolean(initSeller && initDesc && initSeller.toLowerCase() === initDesc.toLowerCase());
+      setSeller(initSeller);
       const parsedL = util.parseLoc(editingTx.locationRaw);
       setPlaceText(parsedL?.place || '');
       setLocationRaw(editingTx.locationRaw || '');
-      setNote(editingTx.note || editingTx.description || '');
-      setNoteEdited(true);
+      setNote(noteMatchesSeller ? '' : initDesc);
+      setNoteEdited(!noteMatchesSeller && Boolean(initDesc));
     } else if (initialQuickText) {
       setMode('quick');
       setTxType('expense');
@@ -440,7 +443,14 @@ export default function EntrySheet({
       date,
       description: note.trim() || seller.trim() || '',
       location: finalLoc || undefined,
-      shouldAutoLocate: !targetTx && !finalLoc && locCapture,
+      shouldAutoLocate:
+        !targetTx &&
+        !finalLoc &&
+        locCapture &&
+        !util.isNonPhysicalOrOnlineEntry(
+          { type: isInc ? 'Income' : 'Expense', category, sub: subCategory, seller: seller.trim(), description: note.trim() || seller.trim() },
+          billingOpts
+        ),
       billingOpts,
     });
     if (saved !== false) onClose();
@@ -614,7 +624,7 @@ export default function EntrySheet({
       category: isInc ? 'Income' : r.category || (allowBlank ? '' : ''),
       sub: isInc ? 'Income' : r.sub || (allowBlank ? '' : ''),
       account: r.account || defAcc,
-      location: r.location || '',
+      location: (r.source === 'sms' || util.isNonPhysicalOrOnlineEntry(r)) ? '' : (r.location || ''),
     };
   };
 
