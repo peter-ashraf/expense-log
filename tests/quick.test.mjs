@@ -290,6 +290,14 @@ ok(rows[0].description.length > 0, 'the note keeps the original (Arabic) words')
   ok(suggestVehicles(hist, ['corolla']).length === 0, 'a vehicle already added is not suggested');
   ok(suggestVehicles([...hist, fe('2026-09-10', 'Yaris', ''), ], []).map((x) => x.name).join() === 'Corolla,Yaris', 'a seller / plain note counts too, most used first');
   ok(suggestVehicles([], []).length === 0 && suggestVehicles(undefined, undefined).length === 0, 'no history: no suggestions');
+  const dupHist = [
+    fe('2026-09-01', 'Fuel Haval', ''),
+    fe('2026-09-05', 'Haval.', ''),
+    fe('2026-09-10', 'Haval', ''),
+  ];
+  const dupRes = suggestVehicles(dupHist, []);
+  ok(dupRes.length === 1 && dupRes[0].name === 'Haval' && dupRes[0].count === 3, 'Fuel Haval / Haval. / Haval dedupe into one Haval suggestion (count 3)');
+  ok(suggestVehicles(dupHist, ['Haval']).length === 0 && suggestVehicles(dupHist, ['Haval.']).length === 0, 'existing Haval or Haval. suppresses normalized duplicate suggestion');
 }
 
 // ---- helpers

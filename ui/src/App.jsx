@@ -253,34 +253,19 @@ export default function App() {
   );
 
   // Sync active month with available store months
-  const monthsList = useMemo(() => {
+  const monthKeys = useMemo(() => {
     const raw = (view.months || []).slice();
     const cur = util.currentKey();
     if (!raw.includes(cur)) raw.push(cur);
-    return raw
-      .sort()
-      .reverse()
-      .map((key) => {
-        const m = view.by?.[key] || { entries: [], spent: 0, income: 0, start: 0, available: 0 };
-        return {
-          key,
-          label: util.keyLabel(key),
-          short: util.keyShort(key),
-          count: m.entries.length,
-          spent: m.spent,
-          income: m.income,
-          start: m.start,
-          available: m.available,
-        };
-      });
+    return raw.sort().reverse();
   }, [view]);
 
   const activeMonthKey = useMemo(() => {
-    if (month && monthsList.some((m) => m.key === month)) return month;
+    if (month && monthKeys.includes(month)) return month;
     const now = util.currentKey();
-    if (monthsList.some((m) => m.key === now)) return now;
-    return monthsList[0]?.key || now;
-  }, [month, monthsList]);
+    if (monthKeys.includes(now)) return now;
+    return monthKeys[0] || now;
+  }, [month, monthKeys]);
 
   useEffect(() => {
     if (account !== 'all' && !liveAccounts.some((a) => a.name === account)) {
@@ -392,15 +377,17 @@ export default function App() {
   ]);
 
   // All normalized UI entries & active-month scoped data
+  const activeLedgerMeta = (state.cfg?.viewer ? state.vbilling : state.billing)?.ledgerMeta || {};
   const allEntriesUi = useMemo(() => {
     const out = [];
+    const opts = { accounts: view.accounts || [], ledgerMeta: activeLedgerMeta };
     for (const mk of view.months || []) {
       for (const e of (view.by?.[mk]?.entries || [])) {
-        out.push(mapEntryToUi(e, view.pending));
+        out.push(mapEntryToUi(e, view.pending, opts));
       }
     }
     return out.sort((a, b) => b.date.localeCompare(a.date));
-  }, [view]);
+  }, [view, activeLedgerMeta]);
 
   const setAccountPersisted = (next) => {
     setAccount(next);
@@ -417,15 +404,69 @@ export default function App() {
     currency,
   });
 
+  const enrichedAllEntriesUi = billingCtx.enrichedEntries;
+
+  const monthsList = useMemo(() => {
+    const byMonthUi = new Map();
+    for (const tx of enrichedAllEntriesUi) {
+      if (account !== 'all' && tx.account !== account) continue;
+      const mk = String(tx.date || '').slice(0, 7);
+      if (!mk) continue;
+      if (!byMonthUi.has(mk)) byMonthUi.set(mk, []);
+      byMonthUi.get(mk).push(tx);
+    }
+    return monthKeys.map((key) => {
+      const sc = scopedMonth(view, key, account);
+      const list = byMonthUi.get(key) || [];
+      const spent = billingCtx.billingActive
+        ? Math.round(
+            list
+              .filter((tx) => tx.type === 'expense' && !tx.isNonPurchase)
+              .reduce((s, tx) => s + (Number(tx.amount) || 0), 0) * 100
+          ) / 100
+        : (sc.spent || 0);
+      const realIncome = sc.realIncome ?? sc.income ?? 0;
+      const net = Math.round((realIncome - spent) * 100) / 100;
+      const count = billingCtx.billingActive
+        ? list.filter((tx) => !tx.isFeeOrInterest).length
+        : (sc.entries?.length || 0);
+      return {
+        key,
+        label: util.keyLabel(key),
+        short: util.keyShort(key),
+        count,
+        spent,
+        income: realIncome,
+        net,
+        start: sc.start || 0,
+        available: sc.available || 0,
+      };
+    });
+  }, [monthKeys, view, account, enrichedAllEntriesUi, billingCtx.billingActive]);
+
   const scoped = useMemo(
     () => scopedMonth(view, activeMonthKey, account),
     [view, activeMonthKey, account]
   );
 
-  const scopedEntriesUi = useMemo(
-    () => (scoped.entries || []).map((e) => mapEntryToUi(e, view.pending)),
-    [scoped, view.pending]
+  const scopedEntriesUi = useMemo(() => {
+    const opts = { accounts: view.accounts || [], ledgerMeta: activeLedgerMeta };
+    return (scoped.entries || []).map((e) => mapEntryToUi(e, view.pending, opts));
+  }, [scoped, view.pending, view.accounts, activeLedgerMeta]);
+
+  const enrichedScopedEntriesUi = useMemo(
+    () => scopedEntriesUi.map(billingCtx.enrichEntry),
+    [scopedEntriesUi, billingCtx.enrichEntry]
   );
+
+  const purchaseMonthSpent = useMemo(() => {
+    if (!billingCtx.billingActive) return scoped.spent || 0;
+    return Math.round(
+      enrichedScopedEntriesUi
+        .filter((tx) => tx.type === 'expense' && !tx.isNonPurchase)
+        .reduce((s, tx) => s + (Number(tx.amount) || 0), 0) * 100
+    ) / 100;
+  }, [billingCtx.billingActive, scoped.spent, enrichedScopedEntriesUi]);
 
   const mappedSubs = useMemo(
     () => (view.subs || []).map((s) => mapSubToUi(s, view)),
@@ -486,17 +527,17 @@ export default function App() {
       location: payload.location,
     };
     const billingOpts = payload.billingOpts || {};
+    const toastLabel = payload.description || payload.sub || payload.feeLabel || 'Entry';
     if (payload.id) {
       const res = billingCtx.runWithLockGuard(() => {
         store.updateEntry(payload.id, data, billingOpts);
-      }, `update "${payload.description || payload.sub}"`);
+      }, `update "${toastLabel}"`);
       if (res.ok) {
-        toast.success(`Updated "${payload.description || payload.sub}"`);
-        setMonth(util.monthKeyOf(payload.date));
+        toast.success(`Updated "${toastLabel}"`);
       }
       return res.ok;
     } else {
-      const res = billingCtx.runWithLockGuard(() => store.addEntry(data, billingOpts), `add "${payload.description || payload.sub}"`);
+      const res = billingCtx.runWithLockGuard(() => store.addEntry(data, billingOpts), `add "${toastLabel}"`);
       if (!res.ok) return false;
       const newId = res.result;
       if (payload.convertAfter) {
@@ -506,7 +547,7 @@ export default function App() {
         const hit = v.by[util.monthKeyOf(payload.date)]?.entries.find((x) => x.id === newId);
         if (hit) setInstTarget({ tx: mapEntryToUi(hit, v.pending) });
       }
-      if (payload.shouldAutoLocate) {
+      if (payload.shouldAutoLocate && !util.isNonPhysicalOrOnlineEntry(data, billingOpts)) {
         util.currentLoc(6000).then((fix) => {
           if (!fix) return;
           const loc = util.fmtLoc(fix);
@@ -520,7 +561,7 @@ export default function App() {
           }
         });
       }
-      if (!payload.convertAfter) toast.success(`Added ${payload.description || payload.sub} (${payload.amount} ${currency})`);
+      if (!payload.convertAfter) toast.success(`Added ${toastLabel} (${payload.amount} ${currency})`);
       setMonth(util.monthKeyOf(payload.date));
       return true;
     }
@@ -537,18 +578,27 @@ export default function App() {
 
   const handleCopyTx = (tx) => {
     const raw = tx.raw || tx;
+    const isFeeCopy = Boolean(tx.isFeeOrInterest);
+    const isCaCopy = Boolean(tx.isCashAdvance);
+    const copyMeta = tx.isCardEntry && (isFeeCopy || isCaCopy)
+      ? {
+          ...(tx.billingCard?.id ? { cardId: tx.billingCard.id } : {}),
+          txType: tx.txType,
+          ...(isFeeCopy && tx.feeType ? { feeType: tx.feeType } : {}),
+        }
+      : undefined;
     const res = billingCtx.runWithLockGuard(() => {
       store.addEntry({
         date: util.todayStr(),
         description: raw.description || tx.title,
         amount: raw.amount,
         type: raw.type || (tx.type === 'income' ? 'Income' : 'Expense'),
-        category: raw.category,
-        sub: raw.sub || tx.subCategory,
+        category: (isFeeCopy || isCaCopy) ? '' : raw.category,
+        sub: (isFeeCopy || isCaCopy) ? '' : (raw.sub || tx.subCategory),
         account: raw.account,
-        seller: raw.seller,
-        location: raw.location,
-      });
+        seller: isFeeCopy ? undefined : raw.seller,
+        location: (isFeeCopy || util.isNonPhysicalOrOnlineEntry(raw)) ? undefined : raw.location,
+      }, copyMeta);
     }, `copy "${tx.title}"`);
     if (res.ok) toast.success(`Copied "${tx.title}" to today`);
   };
@@ -559,14 +609,17 @@ export default function App() {
     const trashId = res.result;
     util.haptic(16);
     toast(`Deleted "${tx.title}"`, {
+      duration: 7000,
       action: trashId
         ? {
             label: 'Undo',
             onClick: () => {
               const r = billingCtx.runWithLockGuard(() => store.restoreTrash(trashId), `restore "${tx.title}"`);
-              if (r.ok) {
+              if (r.ok && r.result) {
                 util.haptic(10);
                 toast.success(`Restored "${tx.title}"`);
+              } else if (r.ok && !r.result) {
+                toast.error('Entry was already restored or removed');
               }
             },
           }
@@ -580,13 +633,19 @@ export default function App() {
     const trashIds = res.result;
     util.haptic(18);
     toast(`Deleted ${trashIds.length} entries`, {
+      duration: 7000,
       action: {
         label: 'Undo',
         onClick: () => {
-          const r = billingCtx.runWithLockGuard(() => trashIds.forEach((tid) => store.restoreTrash(tid)), 'restore deleted entries');
-          if (r.ok) {
+          const r = billingCtx.runWithLockGuard(
+            () => trashIds.map((tid) => store.restoreTrash(tid)).filter(Boolean),
+            'restore deleted entries'
+          );
+          if (r.ok && r.result.length > 0) {
             util.haptic(10);
-            toast.success(`Restored ${trashIds.length} entries`);
+            toast.success(`Restored ${r.result.length} ${r.result.length === 1 ? 'entry' : 'entries'}`);
+          } else if (r.ok) {
+            toast.error('Entries were already restored or removed');
           }
         },
       },
@@ -637,6 +696,34 @@ export default function App() {
       }
     }, `update category for ${ids.length} entries`);
     if (res.ok) toast.success(`Updated category for ${count} expenses`);
+  };
+
+  const handleBulkClearLocation = (ids) => {
+    let count = 0;
+    const res = billingCtx.runWithLockGuard(() => {
+      for (const id of ids) {
+        const hit = allEntriesUi.find((e) => e.id === id);
+        if (!hit) continue;
+        const r = hit.raw || hit;
+        if (!r.location && !hit.locationRaw) continue;
+        store.updateEntry(id, {
+          date: r.date,
+          description: r.description,
+          amount: r.amount,
+          type: r.type,
+          category: r.category,
+          sub: r.sub,
+          account: r.account,
+          seller: r.seller,
+          location: '',
+        });
+        count++;
+      }
+    }, `remove location from ${ids.length} entries`);
+    if (res.ok) {
+      if (count > 0) toast.success(`Removed location from ${count} ${count === 1 ? 'entry' : 'entries'}`);
+      else toast.info('Selected entries have no location');
+    }
   };
 
   // Real Subscription Actions
@@ -816,6 +903,7 @@ export default function App() {
                   month={activeMonthKey}
                   setMonth={setMonth}
                   months={monthsList}
+                  account={account}
                   syncStatus={state.status}
                   pendingCount={state.queue?.length || 0}
                   onSync={() => syncNow()}
@@ -830,8 +918,8 @@ export default function App() {
                   onSetTheme={(m) => store.saveSettings({ theme: m })}
                   userName={userName}
                   onSetUserName={setUserName}
-                  allEntries={allEntriesUi}
-                  monthSpent={scoped.spent || 0}
+                  allEntries={enrichedAllEntriesUi}
+                  monthSpent={purchaseMonthSpent}
                   effectiveBudget={effectiveBudget}
                   nextSub={nextSub}
                   hideMobileSubbar={false}
@@ -862,12 +950,14 @@ export default function App() {
                   month={activeMonthKey}
                   months={monthsList}
                   accounts={mappedAccounts}
-                  allEntries={allEntriesUi}
-                  monthEntries={scopedEntriesUi}
+                  allEntries={enrichedAllEntriesUi}
+                  monthEntries={enrichedScopedEntriesUi}
                   monthStart={scoped.start || 0}
                   monthAvailable={scoped.available || 0}
-                  monthIncome={scoped.income || 0}
-                  monthSpent={scoped.spent || 0}
+                  monthIncome={scoped.realIncome ?? 0}
+                  monthCardPayments={scoped.cardPayments ?? 0}
+                  monthRefunds={scoped.refunds ?? 0}
+                  monthSpent={purchaseMonthSpent}
                   effectiveBudget={effectiveBudget}
                   subscriptions={mappedSubs}
                   catOrder={view.categories?.order || []}
@@ -918,7 +1008,7 @@ export default function App() {
                   account={account}
                   accounts={mappedAccounts}
                   categories={view.categories || { order: [], map: {} }}
-                  entries={allEntriesUi}
+                  entries={enrichedAllEntriesUi}
                   currency={currency}
                   searchQuery={actSearch}
                   setSearchQuery={setActSearch}
@@ -939,6 +1029,7 @@ export default function App() {
                   onBulkDelete={handleBulkDelete}
                   onBulkMoveAccount={handleBulkMoveAccount}
                   onBulkChangeCategory={handleBulkChangeCategory}
+                  onBulkClearLocation={handleBulkClearLocation}
                   hasSwipedHint={hasSwipedHint}
                   onFirstSwipe={() => setHasSwipedHint(true)}
                   isViewer={isViewer}
@@ -962,8 +1053,9 @@ export default function App() {
                   month={activeMonthKey}
                   months={monthsList}
                   account={account}
-                  allEntries={allEntriesUi}
-                  monthEntries={scopedEntriesUi}
+                  accounts={mappedAccounts}
+                  allEntries={enrichedAllEntriesUi}
+                  monthEntries={enrichedScopedEntriesUi}
                   catOrder={view.categories?.order || []}
                   monthlyBudget={effectiveBudget}
                   currency={currency}
@@ -998,7 +1090,7 @@ export default function App() {
                   viewData={view}
                   accounts={mappedAccounts}
                   allAccounts={view.accounts || []}
-                  allEntries={allEntriesUi}
+                  allEntries={enrichedAllEntriesUi}
                   subscriptions={mappedSubs}
                   categories={view.categories || { order: [], map: {} }}
                   currency={currency}
@@ -1083,7 +1175,7 @@ export default function App() {
             activeAccount={account}
             accounts={mappedAccounts}
             categories={view.categories || { order: [], map: {} }}
-            allEntries={allEntriesUi}
+            allEntries={enrichedAllEntriesUi}
             fuelCutoff={fuelCutoff}
             fuelVehicles={fuelVehicles}
             fuelVehiclesKey={fuelVehiclesKey}
@@ -1196,7 +1288,7 @@ export default function App() {
           onClosed={() => setHiddenFlipTile(null)}
           monthLabel={monthObj.label || activeMonthKey}
           accountLabel={account === 'all' ? 'All accounts' : account}
-          entries={scopedEntriesUi}
+          entries={enrichedScopedEntriesUi}
           catOrder={view.categories?.order || []}
           currency={currency}
           privacyBlur={privacyBlur}

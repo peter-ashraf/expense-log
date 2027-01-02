@@ -39,6 +39,7 @@ import {
   util,
 } from '../lib/bridge';
 import { usePaymentSimulator, PaymentSimulatorFields, PaymentSimulatorFooter } from './billing/PaymentSimulatorSheet';
+import { getFeeTypeLabel } from '../hooks/useBilling';
 import ErrorBoundary from './ErrorBoundary';
 import Priv from './Priv';
 import CategoryIcon from './CategoryIcon';
@@ -122,12 +123,15 @@ export default function EntrySheet({
   const [isEditingLatched, setIsEditingLatched] = useState(false);
   const [latchedEditingTx, setLatchedEditingTx] = useState(null);
 
+  const today = billingCtx?.billingActive ? billing.cairoTodayStr() : util.todayStr();
+  const yesterday = billingCtx?.billingActive ? billing.shiftIsoDate(today, -1) : util.shiftDate(today, -1);
+
   const [txType, setTxType] = useState('expense');
   const [expr, setExpr] = useState('0');
   const [category, setCategory] = useState('');
   const [subCategory, setSubCategory] = useState('');
   const [account, setAccount] = useState('');
-  const [date, setDate] = useState(util.todayStr());
+  const [date, setDate] = useState(today);
   const [seller, setSeller] = useState('');
   const [placeText, setPlaceText] = useState('');
   const [locationRaw, setLocationRaw] = useState('');
@@ -151,11 +155,17 @@ export default function EntrySheet({
   const [missingCatModalOpen, setMissingCatModalOpen] = useState(false);
   const [listening, setListening] = useState(false);
 
-  // Calendar month
-  const [calMonth, setCalMonth] = useState(util.currentKey());
+  // Calendar month & return mode
+  const [calMonth, setCalMonth] = useState(today.slice(0, 7));
+  const [calendarReturnMode, setCalendarReturnMode] = useState('details');
+  const initSigRef = useRef('');
 
-  const today = util.todayStr();
-  const yesterday = util.shiftDate(today, -1);
+  const openCalendar = (returnTo = 'details') => {
+    setCalendarReturnMode(returnTo);
+    if (date && /^\d{4}-\d{2}/.test(date)) setCalMonth(date.slice(0, 7));
+    else setCalMonth(today.slice(0, 7));
+    setMode('calendar');
+  };
 
   const stopMic = () => {
     if (recRef.current) {
@@ -168,9 +178,14 @@ export default function EntrySheet({
 
   useEffect(() => {
     if (!open) {
+      initSigRef.current = '';
       stopMic();
       return;
     }
+    const sig = `${editingTx?.id || 'new'}::${initialQuickText ? 'quick' : ''}::${presetBillingType || ''}`;
+    if (initSigRef.current === sig) return;
+    initSigRef.current = sig;
+
     setConfirmDelete(false);
     setAddingCat(false);
     setNewCatName('');
@@ -192,36 +207,18 @@ export default function EntrySheet({
         : billingCtx?.selectedCard?.accountName && accounts.some((a) => a.name === billingCtx.selectedCard.accountName)
           ? billingCtx.selectedCard.accountName
           : accounts[0]?.name || '';
-    let initCat = defCat;
-    let initSub = defSub;
-    if (!editingTx && !initialQuickText && presetBillingType === 'fee') {
-      for (const c of categories.order || []) {
-        const subs = categories.map[c] || [];
-        const feeHit = subs.find((s) => /fee|bank|interest|charge/i.test(s));
-        if (feeHit) {
-          initCat = c;
-          initSub = feeHit;
-          break;
-        }
-        if (/bill|fee|bank|finance/i.test(c)) {
-          initCat = c;
-          initSub = subs[0] || '';
-          break;
-        }
-      }
-      if (!initCat && (categories.order || []).length) {
-        initCat = categories.order[0];
-        initSub = (categories.map[initCat] || [])[0] || '';
-      }
-    }
+    const initCat = defCat;
+    const initSub = defSub;
 
     const liveMeta = editingTx
       ? (billingCtx?.ledgerMeta?.[editingTx.id] || editingTx.meta || null)
       : null;
     const initTxType = editingTx ? (editingTx.type === 'income' ? 'income' : 'expense') : (presetBillingType === 'refund' ? 'income' : 'expense');
-    const initEditBillingType = editingTx
+    const rawEditBillingType = editingTx
       ? (liveMeta?.txType || editingTx.txType || (editingTx.type === 'income' ? 'refund' : 'purchase'))
       : (presetBillingType || 'purchase');
+    const initEditBillingType = rawEditBillingType === 'interest' ? 'fee' : rawEditBillingType;
+    const initFeeType = liveMeta?.feeType || editingTx?.meta?.feeType || (rawEditBillingType === 'interest' ? 'interest' : 'other');
     const initEditDate = (editingTx && editingTx.date) || today;
     const initEditAcc = (editingTx && editingTx.account) || defAcc;
     const initEditCard = billingCtx?.billingActive && editingTx
@@ -246,7 +243,7 @@ export default function EntrySheet({
     setInlineCatPick('');
     setMissingCatModalOpen(false);
     setBillingType(initEditBillingType);
-    setBillingFeeType(liveMeta?.feeType || editingTx?.meta?.feeType || 'other');
+    setBillingFeeType(initFeeType);
     setEditStatementKey(initStmtKey);
     setEditManualOverride(Boolean(liveMeta?.manualStatementOverride));
     editOrigDateAccRef.current = { date: initEditDate, account: initEditAcc };
@@ -260,12 +257,15 @@ export default function EntrySheet({
       setAccount(initEditAcc);
       setDate(initEditDate);
       setCalMonth(initEditDate.slice(0, 7));
-      setSeller(editingTx.seller || '');
+      const initSeller = String(editingTx.seller || '').trim();
+      const initDesc = String(editingTx.note || editingTx.description || '').trim();
+      const noteMatchesSeller = Boolean(initSeller && initDesc && initSeller.toLowerCase() === initDesc.toLowerCase());
+      setSeller(initSeller);
       const parsedL = util.parseLoc(editingTx.locationRaw);
       setPlaceText(parsedL?.place || '');
       setLocationRaw(editingTx.locationRaw || '');
-      setNote(editingTx.note || editingTx.description || '');
-      setNoteEdited(true);
+      setNote(noteMatchesSeller ? '' : initDesc);
+      setNoteEdited(!noteMatchesSeller && Boolean(initDesc));
     } else if (initialQuickText) {
       setMode('quick');
       setTxType('expense');
@@ -373,9 +373,51 @@ export default function EntrySheet({
     }
   }, [isEditingCardIncome, editTargetId, editCreditTxType, activeEditStmtKey, editManualOverride, date, evaluatedAmount, billingCtx?.ledgerMeta]);
 
+  const isFeeEntry = Boolean(billingCtx?.billingActive && (billingType === 'fee' || billingType === 'interest'));
+  const isCashAdvanceEntry = Boolean(billingCtx?.billingActive && billingType === 'cashAdvance');
+  const isPaymentEntry = Boolean(billingCtx?.billingActive && billingType === 'payment');
+  const isPurchaseEntry = txType === 'expense' && !isFeeEntry && !isCashAdvanceEntry && !isPaymentEntry;
+  const cardOnlyBilling = Boolean(billingCtx?.billingActive && ['refund', 'fee', 'cashAdvance'].includes(billingType));
+  const detailsAccounts = useMemo(
+    () => (cardOnlyBilling ? accounts.filter((a) => a.type !== 'cash') : accounts),
+    [cardOnlyBilling, accounts]
+  );
+
+  const feeOptions = useMemo(() => {
+    const FEE_LABELS = {
+      interest: 'Interest charged',
+      latePayment: 'Late payment fee',
+      overLimit: 'Over-limit fee',
+      overlimit: 'Over-limit fee',
+      annualFee: 'Annual / renewal fee',
+      fxFee: 'FX fee',
+      fxMarkup: 'FX markup',
+      solidarityInsurance: 'Solidarity insurance',
+      stampDuty: 'Stamp duty',
+      statementFee: 'Statement / SMS fee',
+      smsAlert: 'SMS alert',
+      cashAdvanceFee: 'Cash-advance fee',
+      eppFee: 'EPP fee / interest',
+      installmentFee: 'Installment fee',
+      eppEarlySettlementFee: 'EPP early-settlement fee',
+      other: 'Other fee',
+    };
+    const rawFeeTypes = Array.isArray(billing.FEE_TYPES) ? billing.FEE_TYPES : [];
+    const out = [];
+    const seen = new Set();
+    for (const ft of rawFeeTypes) {
+      const id = typeof ft === 'string' ? ft : (ft && ft.id ? String(ft.id) : 'other');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const label = (ft && typeof ft === 'object' && ft.label) ? String(ft.label) : (FEE_LABELS[id] || id);
+      out.push({ id, label });
+    }
+    return out;
+  }, []);
+
   // Real smart note suggestion (fuel by vehicle + merchant history via quick.js)
   useEffect(() => {
-    if (!open || noteEdited || isEditingLatched || txType !== 'expense') {
+    if (!open || noteEdited || isEditingLatched || !isPurchaseEntry) {
       setSuggestedReason('');
       return;
     }
@@ -396,7 +438,7 @@ export default function EntrySheet({
     } else {
       setSuggestedReason('');
     }
-  }, [open, noteEdited, isEditingLatched, txType, subCategory, seller, evaluatedAmount, fuelCutoff, fuelVehiclesKey, allEntries]);
+  }, [open, noteEdited, isEditingLatched, isPurchaseEntry, subCategory, seller, evaluatedAmount, fuelCutoff, fuelVehiclesKey, allEntries]);
 
   const catNames = categories.order || [];
   const subList = (category && categories.map[category]) || [];
@@ -410,7 +452,7 @@ export default function EntrySheet({
         setBillingType((prev) => (prev === 'refund' || prev === 'payment' ? 'purchase' : prev));
       }
     }
-    if (nextType === 'expense' && !category && catNames.length) {
+    if (nextType === 'expense' && !isFeeEntry && !isCashAdvanceEntry && !category && catNames.length) {
       setCategory(catNames[0]);
       setSubCategory((categories.map[catNames[0]] || [])[0] || '');
     }
@@ -451,7 +493,7 @@ export default function EntrySheet({
 
   const handleAmountEnter = () => {
     if (evaluatedAmount <= 0) return;
-    if (txType === 'expense' && (!category || !subCategory)) {
+    if (isPurchaseEntry && (!category || !subCategory)) {
       setMode('details');
       return;
     }
@@ -489,7 +531,7 @@ export default function EntrySheet({
       toast.error(`Amount must be greater than 0 ${currency}`);
       return;
     }
-    if (txType === 'expense' && (!category || !subCategory)) {
+    if (isPurchaseEntry && (!category || !subCategory)) {
       toast.error('Pick a category and sub-category');
       return;
     }
@@ -516,6 +558,9 @@ export default function EntrySheet({
         toast.warning(`Over the credit limit: ${accNow.name} has ${Math.max(0, accNow.creditAvail).toLocaleString('en-US')} ${currency} of credit left`, { duration: 6000 });
       }
     }
+    const feeLabel = isFeeEntry
+      ? getFeeTypeLabel(billingFeeType, billingFeeType === 'interest' ? 'interest' : 'fee')
+      : '';
     const billingOpts = billingCtx?.billingActive && accNow && accNow.type !== 'cash'
       ? (isEditingLatched && isInc
           ? {
@@ -530,17 +575,18 @@ export default function EntrySheet({
           : {
               ...(accNow.billingCardId ? { cardId: accNow.billingCardId } : {}),
               txType:
-                billingType === 'fee'
+                isFeeEntry
                   ? (billingFeeType === 'interest' ? 'interest' : 'fee')
-                  : billingType === 'cashAdvance'
+                  : isCashAdvanceEntry
                     ? 'cashAdvance'
-                    : billingType === 'payment'
+                    : isPaymentEntry
                       ? 'payment'
                       : isInc
                         ? 'refund'
                         : 'purchase',
-              ...(billingType === 'fee' ? { feeType: billingFeeType } : {}),
-              ...(billingType === 'payment' ? { effectiveDate: date } : {}),
+              ...(isFeeEntry ? { feeType: billingFeeType } : {}),
+              transactionDate: date,
+              ...(isPaymentEntry ? { effectiveDate: date } : {}),
             })
       : undefined;
     const saved = onSaveTx({
@@ -549,13 +595,22 @@ export default function EntrySheet({
       type: isInc ? 'Income' : 'Expense',
       amount: Math.round(evaluatedAmount * 100) / 100,
       account: account || accounts[0]?.name || '',
-      category: isInc ? 'Income' : category,
-      sub: isInc ? 'Income' : subCategory,
-      seller: seller.trim() || undefined,
+      category: isInc ? 'Income' : (isPurchaseEntry ? category : ''),
+      sub: isInc ? 'Income' : (isPurchaseEntry ? subCategory : ''),
+      seller: isFeeEntry ? undefined : (seller.trim() || undefined),
       date,
-      description: note.trim() || seller.trim() || '',
-      location: finalLoc || undefined,
-      shouldAutoLocate: !targetTx && !finalLoc && locCapture,
+      description: note.trim() || (isFeeEntry ? feeLabel : (seller.trim() || (isCashAdvanceEntry ? 'Cash advance' : ''))),
+      location: isFeeEntry ? undefined : (finalLoc || undefined),
+      shouldAutoLocate:
+        !isFeeEntry &&
+        !targetTx &&
+        !finalLoc &&
+        locCapture &&
+        !util.isNonPhysicalOrOnlineEntry(
+          { type: isInc ? 'Income' : 'Expense', category, sub: subCategory, seller: seller.trim(), description: note.trim() || seller.trim() },
+          billingOpts
+        ),
+      feeLabel,
       billingOpts,
     });
     if (saved !== false) onClose();
@@ -565,7 +620,7 @@ export default function EntrySheet({
   // edited (prominent from the threshold up). A new entry is saved first, then the convert sheet opens for it.
   const activeEditTarget = editingTx || (isEditingLatched ? latchedEditingTx : null);
   const convertOffer = (() => {
-    if (!installmentsOn || !onConvertInstallments || txType !== 'expense') return null;
+    if (!installmentsOn || !onConvertInstallments || txType !== 'expense' || !isPurchaseEntry) return null;
     const t = activeEditTarget;
     if (t) {
       const accObj = accounts.find((a) => a.name === t.account);
@@ -729,7 +784,7 @@ export default function EntrySheet({
       category: isInc ? 'Income' : r.category || (allowBlank ? '' : ''),
       sub: isInc ? 'Income' : r.sub || (allowBlank ? '' : ''),
       account: r.account || defAcc,
-      location: r.location || '',
+      location: (r.source === 'sms' || util.isNonPhysicalOrOnlineEntry(r)) ? '' : (r.location || ''),
     };
   };
 
@@ -883,7 +938,7 @@ export default function EntrySheet({
 
   const showBackButton = mode === 'calendar' || (mode === 'details' && !isEditingLatched);
   const handleBack = () => {
-    if (mode === 'calendar') setMode('details');
+    if (mode === 'calendar') setMode(calendarReturnMode);
     else if (mode === 'details' && editingQuickIdx !== null) {
       setEditingQuickIdx(null);
       setMode('quick');
@@ -944,6 +999,7 @@ export default function EntrySheet({
                 headerTitle={headerTitle}
                 onClose={onClose}
                 dragControls={dragControls}
+                hideTypeToggle={isFeeEntry || isCashAdvanceEntry}
               />
             ) : (
             <div
@@ -1001,36 +1057,6 @@ export default function EntrySheet({
               }`}
             >
               {billingCtx?.billingActive && !isEditingLatched && mode !== 'quick' && mode !== 'calendar' && (() => {
-                const FEE_LABELS = {
-                  interest: 'Interest charged',
-                  latePayment: 'Late payment fee',
-                  overLimit: 'Over-limit fee',
-                  overlimit: 'Over-limit fee',
-                  annualFee: 'Annual / renewal fee',
-                  fxFee: 'FX fee',
-                  fxMarkup: 'FX markup',
-                  solidarityInsurance: 'Solidarity insurance',
-                  stampDuty: 'Stamp duty',
-                  statementFee: 'Statement / SMS fee',
-                  smsAlert: 'SMS alert',
-                  cashAdvanceFee: 'Cash-advance fee',
-                  eppFee: 'EPP fee / interest',
-                  installmentFee: 'Installment fee',
-                  eppEarlySettlementFee: 'EPP early-settlement fee',
-                  other: 'Other fee',
-                };
-                const rawFeeTypes = Array.isArray(billing.FEE_TYPES) ? billing.FEE_TYPES : [];
-                const feeOptions = [];
-                const seenFeeIds = new Set();
-                for (const ft of rawFeeTypes) {
-                  const id = typeof ft === 'string' ? ft : (ft && ft.id ? String(ft.id) : 'other');
-                  if (!id || seenFeeIds.has(id)) continue;
-                  seenFeeIds.add(id);
-                  const label = (ft && typeof ft === 'object' && ft.label)
-                    ? String(ft.label)
-                    : (FEE_LABELS[id] || id);
-                  feeOptions.push({ id, label });
-                }
                 const billingTypes = [
                   { id: 'purchase', label: 'Purchase' },
                   { id: 'payment', label: 'Payment' },
@@ -1044,19 +1070,9 @@ export default function EntrySheet({
                     setTxType('income');
                   } else if (id === 'purchase' || id === 'fee' || id === 'cashAdvance') {
                     setTxType('expense');
-                    if (id === 'fee') {
-                      let matched = false;
-                      for (const c of categories.order || []) {
-                        const subs = categories.map[c] || [];
-                        const hit = subs.find((s) => /fee|bank|interest|charge/i.test(s));
-                        if (hit) { setCategory(c); setSubCategory(hit); matched = true; break; }
-                        if (/bill|fee|bank|finance/i.test(c)) { setCategory(c); setSubCategory(subs[0] || ''); matched = true; break; }
-                      }
-                      if (!matched && !category && (categories.order || []).length) {
-                        const fc = categories.order[0];
-                        setCategory(fc);
-                        setSubCategory((categories.map[fc] || [])[0] || '');
-                      }
+                    if (id === 'purchase' && !category && catNames.length) {
+                      setCategory(catNames[0]);
+                      setSubCategory((categories.map[catNames[0]] || [])[0] || '');
                     }
                   }
                 };
@@ -1117,6 +1133,15 @@ export default function EntrySheet({
                           billingCtx={billingCtx}
                           currency={currency}
                           privacyBlur={privacyBlur}
+                          onChangeDate={(nextDate) => {
+                            if (nextDate && /^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+                              setDate(nextDate);
+                              setCalMonth(nextDate.slice(0, 7));
+                            }
+                          }}
+                          onChangeAmount={(nextAmt) => {
+                            if (nextAmt != null && nextAmt !== '') setExpr(sanitizeExpr(nextAmt));
+                          }}
                         />
                       )}
 
@@ -1213,6 +1238,61 @@ export default function EntrySheet({
                 );
               })()}
 
+              {/* Keypad Date Bar — lets users pick a date BEFORE Continue to Details on every non-payment tab */}
+              {mode === 'keypad' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && (
+                <div
+                  data-testid="keypad-date-bar"
+                  className="mb-2.5 flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-2xl border"
+                  style={{
+                    backgroundColor: 'var(--tt-surface-2, var(--bg-pill))',
+                    borderColor: 'var(--tt-border, var(--border-subtle))',
+                  }}
+                >
+                  <span className="text-[11px] font-bold uppercase tracking-wider shrink-0" style={{ color: 'var(--tt-text-3, var(--text-secondary))' }}>
+                    Date
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    {[
+                      { label: 'Today', val: today, testId: 'keypad-date-today' },
+                      { label: 'Yesterday', val: yesterday, testId: 'keypad-date-yesterday' },
+                    ].map((d) => {
+                      const active = date === d.val;
+                      return (
+                        <button
+                          key={d.val}
+                          type="button"
+                          data-testid={d.testId}
+                          onClick={() => {
+                            setDate(d.val);
+                            setCalMonth(d.val.slice(0, 7));
+                          }}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: active ? 'var(--tt-accent, var(--accent))' : 'var(--tt-surface, var(--bg-card))',
+                            color: active ? 'var(--tt-accent-fg, var(--accent-fg))' : 'var(--tt-text, var(--text-primary))',
+                          }}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      data-testid="keypad-date-btn"
+                      onClick={() => openCalendar('keypad')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: date !== today && date !== yesterday ? 'var(--tt-accent, var(--accent))' : 'var(--tt-surface, var(--bg-card))',
+                        color: date !== today && date !== yesterday ? 'var(--tt-accent-fg, var(--accent-fg))' : 'var(--tt-text, var(--text-primary))',
+                      }}
+                    >
+                      <Calendar size={11} />
+                      <span>{date}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* MODE 1: KEYPAD */}
               {mode === 'keypad' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && isRedesign && (
                 <RedesignEntryKeypad
@@ -1234,11 +1314,13 @@ export default function EntrySheet({
                   prefersReducedMotion={prefersReducedMotion}
                   convertOffer={convertOffer}
                   convertChip={convertChip}
+                  hideTypeToggle={isFeeEntry || isCashAdvanceEntry}
                 />
               )}
               {mode === 'keypad' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && !isRedesign && (
                 <div className="space-y-3">
-                  <SlidingHighlight
+                  {!(isFeeEntry || isCashAdvanceEntry) && (
+                    <SlidingHighlight
                     activeKey={txType}
                     onSelect={handleTypeSwitch}
                     activeTextColor="var(--accent-fg)"
@@ -1268,6 +1350,7 @@ export default function EntrySheet({
                       );
                     })}
                   </SlidingHighlight>
+                  )}
 
                   {isDesktop && (
                     <div className="py-2 text-center">
@@ -1535,6 +1618,45 @@ export default function EntrySheet({
                 </div>
               )}
 
+              {billingCtx?.billingActive && isEditingLatched && mode === 'details' && isFeeEntry && (
+                <div
+                  data-testid="edit-fee-type-panel"
+                  className="mb-3 rounded-2xl border p-3 space-y-2"
+                  style={{
+                    backgroundColor: 'var(--bl-surface-2, var(--bg-card))',
+                    borderColor: 'var(--bl-border-strong, var(--border-subtle))',
+                  }}
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--bl-text-3, var(--text-muted))' }}>
+                    Fee / Interest type
+                  </div>
+                  <div className="flex flex-wrap gap-1.5" data-testid="entry-fee-type-picker">
+                    {feeOptions.map((ft) => {
+                      const active = billingFeeType === ft.id;
+                      return (
+                        <button
+                          key={ft.id}
+                          type="button"
+                          data-testid={`fee-pill-${ft.id}`}
+                          onClick={() => {
+                            setBillingFeeType(ft.id);
+                            if (!noteEdited) setNote(ft.label);
+                          }}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-semibold border"
+                          style={{
+                            backgroundColor: active ? 'var(--bl-accent-soft, var(--accent-soft))' : 'var(--bg-sheet)',
+                            borderColor: active ? 'var(--bl-accent, var(--accent))' : 'var(--border-subtle)',
+                            color: active ? 'var(--bl-accent, var(--accent))' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {ft.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {mode === 'details' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && isRedesign && (
                 <RedesignEntryDetails
                   concept={concept}
@@ -1569,7 +1691,7 @@ export default function EntrySheet({
                   setDate={setDate}
                   today={today}
                   yesterday={yesterday}
-                  accounts={accounts}
+                  accounts={detailsAccounts}
                   account={account}
                   setAccount={setAccount}
                   seller={seller}
@@ -1592,6 +1714,10 @@ export default function EntrySheet({
                   confirmDelete={confirmDelete}
                   setConfirmDelete={setConfirmDelete}
                   convertChip={convertChip}
+                  showCategories={isPurchaseEntry}
+                  hideMerchantAndLocation={isFeeEntry}
+                  hideTypeToggle={isFeeEntry || isCashAdvanceEntry}
+                  openCalendar={() => openCalendar('details')}
                 />
               )}
               {mode === 'details' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment') && !isRedesign && (
@@ -1616,27 +1742,29 @@ export default function EntrySheet({
 
                     <div className="flex items-center gap-1.5 shrink-0">
                     {convertChip(true)}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleTypeSwitch(txType === 'expense' ? 'income' : 'expense')
-                      }
-                      className="px-3 py-1.5 rounded-full text-[11px] font-bold border"
-                      style={{
-                        backgroundColor:
-                          txType === 'income' ? 'rgba(16,185,129,0.16)' : 'var(--bg-pill)',
-                        borderColor: 'var(--border-subtle)',
-                        color: txType === 'income' ? 'var(--positive)' : 'var(--text-primary)',
-                      }}
-                    >
-                      {txType === 'income' ? 'Income' : 'Expense'}
-                    </button>
+                    {!(isFeeEntry || isCashAdvanceEntry) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTypeSwitch(txType === 'expense' ? 'income' : 'expense')
+                        }
+                        className="px-3 py-1.5 rounded-full text-[11px] font-bold border"
+                        style={{
+                          backgroundColor:
+                            txType === 'income' ? 'rgba(16,185,129,0.16)' : 'var(--bg-pill)',
+                          borderColor: 'var(--border-subtle)',
+                          color: txType === 'income' ? 'var(--positive)' : 'var(--text-primary)',
+                        }}
+                      >
+                        {txType === 'income' ? 'Income' : 'Expense'}
+                      </button>
+                    )}
                     </div>
                   </div>
 
-                  {/* Category & Sub-category (Expenses only) */}
-                  {txType === 'expense' && (
-                    <>
+                  {/* Category & Sub-category (Purchases only) */}
+                  {isPurchaseEntry && (
+                    <div data-testid="entry-category-section" className="space-y-3.5">
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
                           <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
@@ -1771,7 +1899,7 @@ export default function EntrySheet({
                           </div>
                         )}
                       </div>
-                    </>
+                    </div>
                   )}
 
                   {/* Date Pills + Calendar Trigger */}
@@ -1804,7 +1932,8 @@ export default function EntrySheet({
 
                       <button
                         type="button"
-                        onClick={() => setMode('calendar')}
+                        data-testid="details-date-btn"
+                        onClick={() => openCalendar('details')}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[12px] font-semibold border"
                         style={{
                           backgroundColor:
@@ -1823,13 +1952,13 @@ export default function EntrySheet({
                   </div>
 
                   {/* Account Chips */}
-                  {accounts.length > 1 && (
+                  {detailsAccounts.length > 1 && (
                     <div>
                       <div className="text-[11px] font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                         Account
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {accounts.map((acc) => {
+                        {detailsAccounts.map((acc) => {
                           const active = account === acc.name;
                           return (
                             <button
@@ -1852,20 +1981,22 @@ export default function EntrySheet({
                   )}
 
                   {/* Seller & Note */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                        Seller
-                      </label>
-                      <input
-                        type="text"
-                        value={seller}
-                        onChange={(e) => setSeller(e.target.value)}
-                        placeholder="e.g. Mobil, Cilantro"
-                        className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                      />
-                    </div>
+                  <div className={`grid gap-2 ${isFeeEntry ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                    {!isFeeEntry && (
+                      <div>
+                        <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                          Seller
+                        </label>
+                        <input
+                          type="text"
+                          value={seller}
+                          onChange={(e) => setSeller(e.target.value)}
+                          placeholder="e.g. Mobil, Cilantro"
+                          className="w-full px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--text-secondary)' }}>
                         Note
@@ -1890,49 +2021,51 @@ export default function EntrySheet({
                   )}
 
                   {/* Purchase Location Row */}
-                  <div>
-                    <div className="text-[11px] font-bold mb-1.5 flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
-                      <MapPin size={11} />
-                      <span>Location</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={placeText}
-                        onChange={(e) => handlePlaceChange(e.target.value)}
-                        placeholder="Place name (optional)"
-                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
-                        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={handleUseMyLocation}
-                        className="px-2.5 py-2 rounded-xl text-[11px] font-bold border shrink-0 inline-flex items-center gap-1"
-                        style={{
-                          backgroundColor: locationRaw ? 'var(--accent-soft)' : 'var(--bg-pill)',
-                          borderColor: locationRaw ? 'var(--accent)' : 'var(--border-subtle)',
-                          color: locationRaw ? 'var(--accent)' : 'var(--text-primary)',
-                        }}
-                      >
-                        <MapPin size={12} />
-                        <span>{locationRaw ? 'Pinned' : 'Use GPS'}</span>
-                      </button>
-                      {(locationRaw || placeText) && (
+                  {!isFeeEntry && (
+                    <div>
+                      <div className="text-[11px] font-bold mb-1.5 flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+                        <MapPin size={11} />
+                        <span>Location</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={placeText}
+                          onChange={(e) => handlePlaceChange(e.target.value)}
+                          placeholder="Place name (optional)"
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border bg-transparent text-[16px] outline-none"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                        />
                         <button
                           type="button"
-                          onClick={() => {
-                            setLocationRaw('');
-                            setPlaceText('');
+                          onClick={handleUseMyLocation}
+                          className="px-2.5 py-2 rounded-xl text-[11px] font-bold border shrink-0 inline-flex items-center gap-1"
+                          style={{
+                            backgroundColor: locationRaw ? 'var(--accent-soft)' : 'var(--bg-pill)',
+                            borderColor: locationRaw ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: locationRaw ? 'var(--accent)' : 'var(--text-primary)',
                           }}
-                          aria-label="Remove location"
-                          className="p-2 rounded-xl border shrink-0"
-                          style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
                         >
-                          <X size={13} />
+                          <MapPin size={12} />
+                          <span>{locationRaw ? 'Pinned' : 'Use GPS'}</span>
                         </button>
-                      )}
+                        {(locationRaw || placeText) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLocationRaw('');
+                              setPlaceText('');
+                            }}
+                            aria-label="Remove location"
+                            className="p-2 rounded-xl border shrink-0"
+                            style={{ backgroundColor: 'var(--bg-pill)', borderColor: 'var(--border-subtle)' }}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Edit Mode: Duplicate & 2-Tap Delete */}
                   {activeEditTarget && (
@@ -1982,6 +2115,7 @@ export default function EntrySheet({
                   <div className="flex items-center justify-between">
                     <button
                       type="button"
+                      data-testid="calendar-prev-month"
                       onClick={() => shiftCal(-1)}
                       className="px-3 py-1 rounded-full text-[12px] font-semibold"
                       style={{ backgroundColor: 'var(--bg-pill)' }}
@@ -1991,6 +2125,7 @@ export default function EntrySheet({
                     <span className="font-display text-[15px] font-bold">{calendarDays.label}</span>
                     <button
                       type="button"
+                      data-testid="calendar-next-month"
                       onClick={() => shiftCal(1)}
                       className="px-3 py-1 rounded-full text-[12px] font-semibold"
                       style={{ backgroundColor: 'var(--bg-pill)' }}
@@ -2014,9 +2149,11 @@ export default function EntrySheet({
                         <button
                           key={iso}
                           type="button"
+                          data-testid={`calendar-day-${iso}`}
                           onClick={() => {
                             setDate(iso);
-                            setMode('details');
+                            setCalMonth(iso.slice(0, 7));
+                            setMode(calendarReturnMode);
                           }}
                           className="h-10 rounded-xl text-[13px] font-bold transition-colors"
                           style={{
@@ -2303,7 +2440,7 @@ export default function EntrySheet({
             {mode !== 'calendar' && !(billingCtx?.billingActive && !isEditingLatched && billingType === 'payment' && mode !== 'quick') && (() => {
               const isFromQuick = editingQuickIdx !== null;
               const currentReady =
-                evaluatedAmount > 0 && (txType === 'income' || Boolean(category && subCategory));
+                evaluatedAmount > 0 && (!isPurchaseEntry || Boolean(category && subCategory));
               const nonInstItems = effectiveQuickItems.filter((r) => !r.installment);
               const otherReady = effectiveQuickItems
                 .filter((r, i) => i !== editingQuickIdx && !r.installment)
@@ -2394,6 +2531,7 @@ export default function EntrySheet({
                     addSelectedBtnRef={addSelectedBtnRef}
                     onQuickCommit={onQuickCommit}
                     setEditingQuickIdx={setEditingQuickIdx}
+                    requiresCategory={isPurchaseEntry}
                   />
                 );
               }

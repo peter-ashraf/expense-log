@@ -190,3 +190,20 @@ export async function currentLoc(ms = 6000) {
     } catch (e) { end(null); }
   });
 }
+
+const NON_PHYSICAL_TX_TYPES = new Set(['refund', 'payment', 'fee', 'interest']);
+const NON_PHYSICAL_CAT_RE = /subscri|streaming|cloud|software|digital|online|internet|telecom|mobile|\bfees?\b|interest|insurance|installment/i;
+const ONLINE_MERCHANT_RE = /\b(netflix|amazon|amzn|noon|jumia|talabat|instashop|breadfast|elmenus|uber\s*eats|spotify|youtube|google|apple\.com|apple\s*bill|itunes|icloud|app\s*store|play\s*store|microsoft|openai|chatgpt|claude|anthropic|cursor|github|figma|notion|canva|adobe|dropbox|steam|playstation|psn|xbox|epic\s*games|shahid|anghami|osn|watch\s*it|disney|starz|hbo|crunchyroll|audible|kindle|aliexpress|shein|temu|ebay|paypal|stripe|fawry|instapay|vodafone\s*cash|etisalat\s*cash|orange\s*cash|telecom\s*egypt|we|valu|sympl|souhoola|booking\.com|airbnb|expedia|agoda|skyscanner|godaddy|cloudflare|vercel|netlify|heroku|aws|digitalocean|namecheap|linkedin|grammarly|1password|nordvpn|expressvpn|proton|duolingo|patreon|twitch|discord|zoom|slack|refund|cashback|reversal|chargeback|card\s*payment|stamp\s*duty|sms\s*alert|annual\s*fee|late\s*fee|overlimit|fx\s*markup)\b|(?:\.com|\.net|\.org|\.io|\.eg|\.ai)\b|امازون|أمازون|نتفلكس|نتفليكس|استرداد|سداد|فوري|انستاباي/i;
+
+export function isNonPhysicalOrOnlineEntry(entry, billingOpts = null) {
+  if (!entry || typeof entry !== 'object') return false;
+  const txType = String(billingOpts?.txType || billingOpts?.ledgerMeta?.txType || entry.txType || entry.meta?.txType || '').toLowerCase();
+  if (NON_PHYSICAL_TX_TYPES.has(txType)) return true;
+  if (entry.type === 'Income' || entry.type === 'income' || entry.rawType === 'Income') return true;
+  if (entry.source === 'sms' || entry.converted || entry.instPlan) return true;
+  const catText = `${entry.category || ''} ${entry.sub || ''} ${entry.subCategory || ''}`;
+  if (NON_PHYSICAL_CAT_RE.test(catText)) return true;
+  const descText = `${entry.seller || ''} ${entry.description || ''} ${entry.title || ''} ${entry.note || ''}`;
+  if (ONLINE_MERCHANT_RE.test(descText)) return true;
+  return false;
+}

@@ -14,6 +14,15 @@ export function fmtDueLabel(iso) {
   return s ? `Due ${s}` : '';
 }
 
+export function describeDueDates(stmtOrPeriod, fallbackPeriod = null) {
+  const nominalDueDate = stmtOrPeriod?.dueDate || fallbackPeriod?.dueDate || '';
+  const effectivePayByDate = stmtOrPeriod?.effectivePayByDate || nominalDueDate;
+  const datesDiffer = Boolean(nominalDueDate && effectivePayByDate && effectivePayByDate !== nominalDueDate);
+  const dueLabel = nominalDueDate ? `Due ${fmtShortDate(nominalDueDate)}` : '';
+  const payByLabel = datesDiffer ? `Pay by ${fmtShortDate(effectivePayByDate)}` : '';
+  return { nominalDueDate, effectivePayByDate, datesDiffer, dueLabel, payByLabel };
+}
+
 export function fmtMoney(piasters, currency = 'EGP') {
   return billing.formatPiasters(piasters, currency);
 }
@@ -30,6 +39,25 @@ export function daysUntilIso(fromIso, toIso) {
 export function isPaymentLikeEntry(e, meta) {
   if (meta && meta.txType) return meta.txType === 'payment' && !meta.needsReview;
   return false;
+}
+
+const FEE_LABEL_FALLBACKS = {
+  interest: 'Interest charged',
+  overlimit: 'Over-limit fee',
+  fxMarkup: 'FX markup',
+  smsAlert: 'SMS alert',
+  installmentFee: 'Installment fee',
+  other: 'Other fee',
+};
+
+export function getFeeTypeLabel(feeType, txType = 'fee') {
+  const raw = Array.isArray(billing.FEE_TYPES) ? billing.FEE_TYPES : [];
+  if (feeType) {
+    const hit = raw.find((f) => f && f.id === feeType);
+    if (hit && hit.label) return String(hit.label);
+    if (FEE_LABEL_FALLBACKS[feeType]) return FEE_LABEL_FALLBACKS[feeType];
+  }
+  return txType === 'interest' ? 'Interest charged' : 'Fee';
 }
 
 export function useBilling({
@@ -142,6 +170,7 @@ export function useBilling({
       const isOverdue = remaining > 0 && daysLeft !== null && daysLeft < 0;
       const daysUntilClose = cur?.periodEnd ? daysUntilIso(today, cur.periodEnd) : null;
 
+      const curDue = describeDueDates(cur);
       return {
         isAllCards: false,
         card: selectedCard,
@@ -176,7 +205,10 @@ export function useBilling({
           statementKey: cur?.key || activeSummary.openKey || '',
           net: activeSummary.currentCycleNet || 0,
           isCredit: (activeSummary.currentCycleNet || 0) < 0,
-          projectedDueDate: cur?.effectivePayByDate || cur?.dueDate || '',
+          projectedDueDate: curDue.nominalDueDate,
+          projectedNominalDueDate: curDue.nominalDueDate,
+          projectedEffectivePayByDate: curDue.effectivePayByDate,
+          projectedDatesDiffer: curDue.datesDiffer,
           periodStart: cur?.periodStart || '',
           periodEnd: cur?.periodEnd || '',
           daysUntilClose,
@@ -204,9 +236,9 @@ export function useBilling({
     let earliestEffDue = '';
     let earliestNomDue = '';
     let anySeed = false;
-    let anyDatesDiffer = false;
     let earliestClose = '';
-    let earliestProjDue = '';
+    let earliestProjNomDue = '';
+    let earliestProjEffDue = '';
     let mismatchCount = 0;
 
     for (const sum of bv.summaries) {
@@ -221,20 +253,24 @@ export function useBilling({
         totalMinDue += Math.max(0, cs.minimumDue);
         totalMinRem += Math.max(0, Math.min(cs.unpaid, cs.minimumDue - cs.paidAmount));
         if (cs.isSeed || cs.isSeedStatement) anySeed = true;
-        if (cs.dueDate && cs.effectivePayByDate && cs.effectivePayByDate !== cs.dueDate) anyDatesDiffer = true;
-        if (!earliestEffDue || (cs.effectivePayByDate && cs.effectivePayByDate < earliestEffDue)) {
-          earliestEffDue = cs.effectivePayByDate || cs.dueDate || '';
-          earliestNomDue = cs.dueDate || earliestEffDue;
+        const csDue = describeDueDates(cs);
+        if (!earliestEffDue || (csDue.effectivePayByDate && csDue.effectivePayByDate < earliestEffDue)) {
+          earliestEffDue = csDue.effectivePayByDate;
+          earliestNomDue = csDue.nominalDueDate || csDue.effectivePayByDate;
           primaryDue = cs;
         }
       }
       const cur = sum.currentStatement;
       if (cur?.periodEnd && (!earliestClose || cur.periodEnd < earliestClose)) {
         earliestClose = cur.periodEnd;
-        earliestProjDue = cur.effectivePayByDate || cur.dueDate || '';
+        const curDue = describeDueDates(cur);
+        earliestProjNomDue = curDue.nominalDueDate;
+        earliestProjEffDue = curDue.effectivePayByDate;
       }
     }
 
+    const earliestDatesDiffer = Boolean(earliestNomDue && earliestEffDue && earliestEffDue !== earliestNomDue);
+    const earliestProjDatesDiffer = Boolean(earliestProjNomDue && earliestProjEffDue && earliestProjEffDue !== earliestProjNomDue);
     const remaining = bv.combined.closedUnpaidTotal || 0;
     const daysLeft = earliestEffDue ? daysUntilIso(today, earliestEffDue) : null;
     const daysUntilClose = earliestClose ? daysUntilIso(today, earliestClose) : null;
@@ -252,7 +288,7 @@ export function useBilling({
         minimumMet: Boolean(totalMinDue > 0 && totalMinRem === 0),
         nominalDueDate: earliestNomDue,
         effectivePayByDate: earliestEffDue,
-        datesDiffer: anyDatesDiffer,
+        datesDiffer: earliestDatesDiffer,
         daysLeft,
         isOverdue: remaining > 0 && daysLeft !== null && daysLeft < 0,
         isSeed: anySeed,
@@ -268,7 +304,10 @@ export function useBilling({
         statementKey: '',
         net: bv.combined.currentCycleNet || 0,
         isCredit: (bv.combined.currentCycleNet || 0) < 0,
-        projectedDueDate: earliestProjDue,
+        projectedDueDate: earliestProjNomDue,
+        projectedNominalDueDate: earliestProjNomDue,
+        projectedEffectivePayByDate: earliestProjEffDue,
+        projectedDatesDiffer: earliestProjDatesDiffer,
         periodStart: '',
         periodEnd: earliestClose,
         daysUntilClose,
@@ -289,7 +328,24 @@ export function useBilling({
   const enrichEntry = useCallback((tx) => {
     if (!tx) return tx;
     const card = bv.cards.find((c) => String(c.accountName || c.name || '').toLowerCase() === String(tx.account || '').toLowerCase()) || null;
-    if (!card) return { ...tx, isCardEntry: false, billingCard: null, meta: null };
+    if (!card) {
+      const isInc = tx.type === 'income';
+      return {
+        ...tx,
+        isCardEntry: false,
+        billingCard: null,
+        meta: null,
+        txType: isInc ? 'income' : 'purchase',
+        feeType: '',
+        feeLabel: '',
+        isFeeOrInterest: false,
+        isCashAdvance: false,
+        isRefund: false,
+        isPayment: false,
+        isNonPurchase: isInc,
+        displayCategory: isInc ? 'Income' : (tx.category || ''),
+      };
+    }
     const meta = bv.ledgerMeta[tx.id] || null;
     const movedCard = Boolean(meta && meta.cardId && meta.cardId !== card.id);
     const txDate = (meta && !movedCard && billing.isValidIsoDate(meta.transactionDate)) ? meta.transactionDate : tx.date;
@@ -315,30 +371,53 @@ export function useBilling({
     const sum = bv.byCardId[card.id];
     const stmt = sum?.statements?.find((s) => s.key === statementKey) || null;
     const period = stmt || billing.statementPeriod(statementKey, card);
-    const effectiveDue = stmt?.effectivePayByDate || period.dueDate || '';
-    const dueMonth = effectiveDue ? effectiveDue.slice(0, 7) : '';
+    const dueInfo = describeDueDates(stmt, period);
+    const dueMonth = (dueInfo.nominalDueDate || dueInfo.effectivePayByDate).slice(0, 7);
     const txMonth = txDate ? txDate.slice(0, 7) : '';
-    const dueChip = dueMonth && txMonth && dueMonth !== txMonth ? fmtDueLabel(effectiveDue) : '';
+    const dueChip = dueMonth && txMonth && dueMonth !== txMonth ? dueInfo.dueLabel : '';
+    const payByChip = dueMonth && txMonth && dueMonth !== txMonth ? dueInfo.payByLabel : '';
     const isRefund = txType === 'refund' || (txType === 'payment' && needsReview);
     const isCashAdvance = txType === 'cashAdvance';
     const isFeeOrInterest = txType === 'fee' || txType === 'interest';
+    const feeType = meta?.feeType || '';
+    const feeLabel = isFeeOrInterest ? getFeeTypeLabel(feeType, txType) : '';
+    const isNonPurchase = tx.type === 'income' || isFeeOrInterest || isCashAdvance || isRefund || isPayment;
+    const displayCategory = isFeeOrInterest
+      ? feeLabel
+      : isCashAdvance
+        ? 'Cash advance'
+        : isPayment
+          ? 'Card payment'
+          : isRefund
+            ? 'Refund'
+            : (tx.type === 'income' ? 'Income' : (tx.category || ''));
+    const title = tx.title || feeLabel || displayCategory || 'Entry';
 
     return {
       ...tx,
+      title,
       isCardEntry: true,
       billingCard: card,
       meta,
       txType,
+      feeType,
+      feeLabel,
       txDate,
       statementKey,
       statement: stmt,
-      dueDate: effectiveDue,
+      dueDate: dueInfo.effectivePayByDate,
+      nominalDueDate: dueInfo.nominalDueDate,
+      effectivePayByDate: dueInfo.effectivePayByDate,
+      dueDatesDiffer: dueInfo.datesDiffer,
       dueChip,
+      payByChip,
       needsReview,
       isRefund,
       isPayment,
       isCashAdvance,
       isFeeOrInterest,
+      isNonPurchase,
+      displayCategory,
     };
   }, [bv.cards, bv.ledgerMeta, bv.statements, bv.byCardId]);
 
@@ -354,14 +433,14 @@ export function useBilling({
 
     for (const tx of enrichedEntries) {
       if (!tx.isCardEntry || !tx.billingCard || !targetCardIds.has(tx.billingCard.id)) continue;
+      if (tx.isFeeOrInterest) continue;
       if (isCashSelected) continue;
       const gKey = `${tx.billingCard.id}:${tx.statementKey}`;
       if (!map.has(gKey)) {
         const sum = bv.byCardId[tx.billingCard.id];
         const stmt = sum?.statements?.find((s) => s.key === tx.statementKey) || null;
         const period = stmt || billing.statementPeriod(tx.statementKey, tx.billingCard);
-        const effDue = stmt?.effectivePayByDate || period.dueDate || '';
-        const nomDue = stmt?.dueDate || period.dueDate || '';
+        const dueInfo = describeDueDates(stmt, period);
         const status = stmt
           ? stmt.isSeed
             ? 'Seed'
@@ -384,9 +463,12 @@ export function useBilling({
           cardId: tx.billingCard.id,
           cardName: tx.billingCard.name || tx.billingCard.accountName,
           statementKey: tx.statementKey,
-          dueDate: effDue,
-          nominalDueDate: nomDue,
-          dueLabel: fmtDueLabel(effDue) || tx.statementKey,
+          dueDate: dueInfo.effectivePayByDate,
+          nominalDueDate: dueInfo.nominalDueDate,
+          effectivePayByDate: dueInfo.effectivePayByDate,
+          datesDiffer: dueInfo.datesDiffer,
+          dueLabel: dueInfo.dueLabel || tx.statementKey,
+          payByLabel: dueInfo.payByLabel,
           periodLabel: `${fmtShortDate(period.periodStart)} – ${fmtShortDate(period.periodEnd)}`,
           status,
           statement: stmt,
@@ -424,13 +506,20 @@ export function useBilling({
 
   const statementBars = useMemo(() => {
     if (!insightsSummary) return [];
-    return (insightsSummary.statements || []).map((s) => ({
-      ...s,
-      card: insightsCard,
-      label: fmtDueLabel(s.effectivePayByDate || s.dueDate) || s.key,
-      shortDue: fmtShortDate(s.effectivePayByDate || s.dueDate) || s.key,
-      unpaid: s.isOpen ? Math.max(0, s.totalDue) : Math.max(0, s.totalDue - s.paidAmount),
-    }));
+    return (insightsSummary.statements || []).map((s) => {
+      const dueInfo = describeDueDates(s);
+      return {
+        ...s,
+        card: insightsCard,
+        nominalDueDate: dueInfo.nominalDueDate,
+        effectivePayByDate: dueInfo.effectivePayByDate,
+        datesDiffer: dueInfo.datesDiffer,
+        label: dueInfo.dueLabel || s.key,
+        payByLabel: dueInfo.payByLabel,
+        shortDue: fmtShortDate(dueInfo.nominalDueDate) || s.key,
+        unpaid: s.isOpen ? Math.max(0, s.totalDue) : Math.max(0, s.totalDue - s.paidAmount),
+      };
+    });
   }, [insightsSummary, insightsCard]);
 
   const calendarSplit = useMemo(() => {
@@ -595,6 +684,7 @@ export function useBilling({
     fmtPlainMoney,
     fmtShortDate,
     fmtDueLabel,
+    describeDueDates,
     lockPrompt,
     runWithLockGuard,
     confirmReopenAndRetry,

@@ -25,6 +25,8 @@ export default function BillingHomeCards({
   monthStart = 0,
   monthAvailable = 0,
   monthIncome = 0,
+  monthCardPayments = 0,
+  monthRefunds = 0,
   monthSpent = 0,
   effectiveBudget = 0,
   monthEntries = [],
@@ -45,9 +47,14 @@ export default function BillingHomeCards({
   const { dueNext, currentCycle, totalOwed, isAllCards } = homeModel;
   const cashAccounts = accounts.filter((a) => a.type === 'cash' && !a.archived);
   const activeAccountObj = accounts.find((a) => a.name === account) || null;
+  const isCashMode = Boolean(billingCtx.isCashSelected && activeAccountObj && activeAccountObj.type === 'cash');
   const today = util.todayStr();
   const isCurrentMonth = !month || month === today.slice(0, 7);
   const monthShort = month ? util.keyShort(month) : '';
+  const cashLimit = isCashMode ? (Number(activeAccountObj.limit) || 0) : 0;
+  const cashBalance = isCashMode ? (Number(activeAccountObj.balance) || 0) : 0;
+  const cashMonthNet = isCashMode ? (Math.round((monthIncome - monthSpent) * 100) / 100) : 0;
+  const excludedInflowTotal = Math.round(((Number(monthCardPayments) || 0) + (Number(monthRefunds) || 0)) * 100) / 100;
 
   // Restored old dashboard stats: Total, Remaining Credit, Spent, Income
   let totalLabel = 'Total available';
@@ -55,7 +62,15 @@ export default function BillingHomeCards({
   let totalSub = `Opened ${formatAmt(monthStart)} ${currency}`;
   let budgetPct = 0;
 
-  if (activeAccountObj && activeAccountObj.type !== 'cash') {
+  if (isCashMode) {
+    totalLabel = `${activeAccountObj.name} · balance`;
+    totalAmount = cashBalance;
+    totalSub = cashLimit > 0
+      ? `Starting ${formatAmt(cashLimit)} ${currency}`
+      : (monthShort ? `${monthShort} net flow` : 'Cash wallet');
+    const cashFunds = effectiveBudget > 0 ? effectiveBudget : (cashLimit > 0 ? cashLimit : Math.max(0, monthIncome));
+    budgetPct = cashFunds > 0 ? Math.min(100, Math.round((monthSpent / cashFunds) * 100)) : 0;
+  } else if (activeAccountObj && activeAccountObj.type !== 'cash') {
     const lim = Number(activeAccountObj.limit) || 0;
     totalLabel = lim > 0 ? `${activeAccountObj.name} · left` : `${activeAccountObj.name} · spent`;
     totalAmount = lim > 0 ? Math.max(0, lim - monthSpent) : monthSpent;
@@ -92,7 +107,7 @@ export default function BillingHomeCards({
     budgetPct = funds > 0 ? Math.min(100, Math.round((monthSpent / funds) * 100)) : 0;
   }
 
-  const hasCreditLimit = totalOwed.creditLimit > 0 && totalOwed.availableCredit !== null;
+  const hasCreditLimit = !isCashMode && totalOwed.creditLimit > 0 && totalOwed.availableCredit !== null;
   const availLimitPct = hasCreditLimit
     ? Math.min(100, Math.max(0, Math.round((totalOwed.availableCredit / totalOwed.creditLimit) * 100)))
     : null;
@@ -119,8 +134,11 @@ export default function BillingHomeCards({
           : 'bl-chip-accent';
 
   const paidPct = Math.round((dueNext.paidRatio || 0) * 100);
-  const latestTx = monthEntries[0] || null;
+  const visibleMonthEntries = monthEntries.filter((tx) => !tx.isFeeOrInterest);
+  const latestTx = visibleMonthEntries[0] || monthEntries[0] || null;
   const auditCardId = isAllCards ? (cards[0]?.id || 'all') : homeModel.card?.id;
+
+  const isAllTabActive = isAllCards && !isCashMode;
 
   return (
     <div className="bl-home-wrap" data-testid="billing-home-cards">
@@ -135,10 +153,10 @@ export default function BillingHomeCards({
             <button
               type="button"
               role="tab"
-              aria-selected={isAllCards}
+              aria-selected={isAllTabActive}
               data-testid="card-tab-all"
               onClick={() => selectCard('all')}
-              className={`bl-pill ${isAllCards ? 'is-active' : ''}`}
+              className={`bl-pill ${isAllTabActive ? 'is-active' : ''}`}
               style={{ padding: '4px 9px', fontSize: '11px' }}
             >
               All
@@ -163,20 +181,24 @@ export default function BillingHomeCards({
               </button>
             );
           })}
-          {cashAccounts.map((ca) => (
-            <button
-              key={ca.name}
-              type="button"
-              role="tab"
-              aria-selected={account === ca.name}
-              onClick={() => selectCard(ca.name)}
-              className="bl-pill inline-flex items-center gap-1"
-              style={{ padding: '4px 8px', fontSize: '11px' }}
-            >
-              <Banknote size={10} />
-              <span>{ca.name}</span>
-            </button>
-          ))}
+          {cashAccounts.map((ca) => {
+            const active = String(account).toLowerCase() === String(ca.name).toLowerCase();
+            return (
+              <button
+                key={ca.name}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`cash-tab-${ca.name}`}
+                onClick={() => selectCard(ca.name)}
+                className={`bl-pill inline-flex items-center gap-1 ${active ? 'is-active' : ''}`}
+                style={{ padding: '4px 8px', fontSize: '11px' }}
+              >
+                <Banknote size={10} />
+                <span>{ca.name}</span>
+              </button>
+            );
+          })}
         </div>
 
         <button
@@ -210,7 +232,7 @@ export default function BillingHomeCards({
             </div>
             {effectiveBudget > 0 ? (
               <span
-                className={`bl-chip ${budgetPct > 90 ? 'bl-chip-danger' : 'bl-chip-neutral'}`}
+                className={`bl-chip ${!privacyBlur && budgetPct > 90 ? 'bl-chip-danger' : 'bl-chip-neutral'}`}
                 style={{ padding: '1px 6px', fontSize: '9.5px' }}
               >
                 <Priv on={privacyBlur} mask="••%">{`${budgetPct}%`}</Priv> budget
@@ -229,8 +251,8 @@ export default function BillingHomeCards({
             )}
           </div>
 
-          {/* Primary Row: Total + Remaining Credit side-by-side */}
-          <div className={`grid gap-2.5 items-end ${hasCreditLimit ? 'grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
+          {/* Primary Row: Total + Remaining Credit (or Month Net in Cash mode) side-by-side */}
+          <div className={`grid gap-2.5 items-end ${(hasCreditLimit || isCashMode) ? 'grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
             <div className="min-w-0">
               <div
                 className="bl-num font-extrabold leading-none tracking-tight truncate"
@@ -246,6 +268,30 @@ export default function BillingHomeCards({
                 <Priv on={privacyBlur} mask="••••">{totalSub}</Priv>
               </div>
             </div>
+
+            {isCashMode && (
+              <div
+                className="rounded-xl px-2.5 py-2 border min-w-0"
+                style={{ backgroundColor: 'var(--bl-surface-2)', borderColor: 'var(--bl-border)' }}
+                data-testid="cash-month-net"
+              >
+                <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold uppercase tracking-wide" style={{ color: 'var(--bl-text-3)' }}>
+                  <span className="truncate">Month Net</span>
+                  <span className="shrink-0">{monthShort || 'Now'}</span>
+                </div>
+                <div
+                  className="bl-num text-[14.5px] font-extrabold leading-tight mt-0.5 truncate"
+                  style={{ color: privacyBlur ? 'var(--bl-text)' : (cashMonthNet >= 0 ? 'var(--bl-ok)' : 'var(--bl-danger)') }}
+                >
+                  <Priv on={privacyBlur} mask="••••">
+                    {`${cashMonthNet >= 0 ? '+' : '−'}${formatAmt(Math.abs(cashMonthNet))} ${currency}`}
+                  </Priv>
+                </div>
+                <div className="text-[9.5px] mt-0.5 truncate" style={{ color: 'var(--bl-text-3)' }}>
+                  Inflow − outflow
+                </div>
+              </div>
+            )}
 
             {hasCreditLimit && (
               <div
@@ -268,10 +314,14 @@ export default function BillingHomeCards({
                 <div className="h-1 rounded-full overflow-hidden mt-1" style={{ backgroundColor: 'var(--bl-border)' }}>
                   <div
                     className="h-full rounded-full"
-                    style={{
-                      width: privacyBlur ? '50%' : `${availLimitPct}%`,
-                      backgroundColor: !privacyBlur && totalOwed.availableCredit <= 0 ? 'var(--bl-danger)' : 'var(--bl-ok)',
-                    }}
+                    style={
+                      privacyBlur
+                        ? { width: '100%', backgroundColor: 'var(--bl-border)', opacity: 0.45 }
+                        : {
+                            width: `${availLimitPct}%`,
+                            backgroundColor: totalOwed.availableCredit <= 0 ? 'var(--bl-danger)' : 'var(--bl-ok)',
+                          }
+                    }
                   />
                 </div>
                 {totalOwed.remainingEppBalance > 0 && (
@@ -331,11 +381,64 @@ export default function BillingHomeCards({
               <div className="bl-num text-[15px] font-extrabold mt-0.5 truncate" style={{ color: 'var(--bl-ok)' }}>
                 <Priv on={privacyBlur} mask="••••">{`+${formatAmt(monthIncome)} ${currency}`}</Priv>
               </div>
+              {excludedInflowTotal > 0 && (
+                <div
+                  data-testid="income-excluded-subcaption"
+                  className="text-[9.5px] mt-0.5 truncate"
+                  style={{ color: 'var(--bl-text-3)' }}
+                >
+                  Excl. <Priv on={privacyBlur} mask="••••">{formatAmt(excludedInflowTotal)}</Priv> pay/ref
+                </div>
+              )}
             </button>
           </div>
         </section>
 
-        {/* SECTION 2 — Billing Cycle Addition (Due Next / Current Cycle / Total Owed) */}
+        {/* SECTION 2 — Cash Wallet Summary (Cash mode) OR Billing Cycle Cards (Cards/All mode) */}
+        {isCashMode ? (
+          <section className="space-y-2" aria-label="Cash wallet summary">
+            <div className="bl-card p-3 space-y-2.5" data-testid="cash-wallet-summary">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Banknote size={13} style={{ color: 'var(--bl-accent)' }} />
+                  <span className="text-[10px] font-extrabold uppercase tracking-[0.08em] truncate" style={{ color: 'var(--bl-accent)' }}>
+                    Cash Wallet
+                  </span>
+                </div>
+                <span className="bl-chip bl-chip-neutral shrink-0">No billing cycle</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl px-2.5 py-2 border" style={{ backgroundColor: 'var(--bl-surface-2)', borderColor: 'var(--bl-border)' }}>
+                  <div className="text-[9.5px] font-bold uppercase tracking-wide" style={{ color: 'var(--bl-text-3)' }}>
+                    Inflow · {monthShort || 'Now'}
+                  </div>
+                  <div className="bl-num text-[15px] font-extrabold mt-0.5 truncate" style={{ color: 'var(--bl-ok)' }}>
+                    <Priv on={privacyBlur} mask="••••">{`+${formatAmt(monthIncome)} ${currency}`}</Priv>
+                  </div>
+                </div>
+                <div className="rounded-xl px-2.5 py-2 border" style={{ backgroundColor: 'var(--bl-surface-2)', borderColor: 'var(--bl-border)' }}>
+                  <div className="text-[9.5px] font-bold uppercase tracking-wide" style={{ color: 'var(--bl-text-3)' }}>
+                    Outflow · {monthShort || 'Now'}
+                  </div>
+                  <div className="bl-num text-[15px] font-extrabold mt-0.5 truncate" style={{ color: 'var(--bl-text)' }}>
+                    <Priv on={privacyBlur} mask="••••">{`−${formatAmt(monthSpent)} ${currency}`}</Priv>
+                  </div>
+                </div>
+              </div>
+              {onNavigateActivity && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateActivity()}
+                  className="w-full py-2 rounded-xl text-[11.5px] font-bold inline-flex items-center justify-center gap-1 border"
+                  style={{ borderColor: 'var(--bl-border-strong)', backgroundColor: 'var(--bl-surface-2)', color: 'var(--bl-accent)' }}
+                >
+                  <span>View cash activity</span>
+                  <ArrowRight size={12} />
+                </button>
+              )}
+            </div>
+          </section>
+        ) : (
         <section className="space-y-2" aria-label="Credit card billing cycle">
           {/* Card 1 — Due Next (compact primary card) */}
           <div
@@ -502,12 +605,24 @@ export default function BillingHomeCards({
                 </Priv>
               </div>
 
-              <div className="mt-1 text-[9.5px] truncate" style={{ color: 'var(--bl-text-3)' }}>
-                {currentCycle.isCredit
-                  ? 'Credit balance'
-                  : currentCycle.projectedDueDate
-                    ? `Proj. due ${fmtShortDate(currentCycle.projectedDueDate)}`
-                    : 'Open cycle net'}
+              <div className="mt-1 text-[9.5px] leading-snug" style={{ color: 'var(--bl-text-3)' }}>
+                {currentCycle.isCredit ? (
+                  'Credit balance'
+                ) : (currentCycle.projectedNominalDueDate || currentCycle.projectedDueDate) ? (
+                  <>
+                    Proj. due {fmtShortDate(currentCycle.projectedNominalDueDate || currentCycle.projectedDueDate)}
+                    {currentCycle.projectedDatesDiffer && currentCycle.projectedEffectivePayByDate && (
+                      <>
+                        {' · '}
+                        <span style={{ color: 'var(--bl-warn)', fontWeight: 700 }}>
+                          Pay by {fmtShortDate(currentCycle.projectedEffectivePayByDate)}
+                        </span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  'Open cycle net'
+                )}
               </div>
             </div>
 
@@ -547,6 +662,7 @@ export default function BillingHomeCards({
             </div>
           </div>
         </section>
+        )}
       </div>
 
       {/* Compact single-row Activity quick-peek bar (keeps Home zero-long-scroll) */}
@@ -559,11 +675,11 @@ export default function BillingHomeCards({
         >
           <div className="min-w-0 flex items-center gap-2">
             <span className="text-[10px] font-extrabold uppercase tracking-wider shrink-0" style={{ color: 'var(--bl-text-3)' }}>
-              Latest
+              {isCashMode ? 'Latest Cash' : 'Latest'}
             </span>
             {latestTx ? (
               <span className="text-[11.5px] font-semibold truncate" style={{ color: 'var(--bl-text)' }}>
-                {latestTx.title}{' '}
+                <Priv on={privacyBlur} mask="••••••">{latestTx.title}</Priv>{' '}
                 <span className="bl-num font-bold" style={{ color: latestTx.type === 'income' ? 'var(--bl-ok)' : 'var(--bl-text-2)' }}>
                   <Priv on={privacyBlur} mask="•••">
                     {latestTx.type === 'income' ? '+' : '−'}{formatAmt(latestTx.origAmount ?? latestTx.amount)} {currency}
@@ -577,7 +693,7 @@ export default function BillingHomeCards({
             )}
           </div>
           <span className="inline-flex items-center gap-0.5 text-[10.5px] font-bold shrink-0" style={{ color: 'var(--bl-accent)' }}>
-            <span>{monthEntries.length}</span>
+            <span><Priv on={privacyBlur} mask="••">{visibleMonthEntries.length}</Priv></span>
             <ChevronRight size={12} />
           </span>
         </button>

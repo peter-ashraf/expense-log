@@ -50,13 +50,21 @@ function computeFlightMetrics(targetSide, fallbackRect) {
 
 function buildBreakdown(entries, typeMode, catOrder = []) {
   const isInc = typeMode === 'income';
-  const filtered = entries.filter((tx) => tx.type === (isInc ? 'income' : 'expense'));
+  const excluded = isInc
+    ? entries.filter((tx) => tx.type === 'income' && (tx.inflowKind === 'cardPayment' || tx.inflowKind === 'refund'))
+    : [];
+  const excludedTotal = Math.round(excluded.reduce((s, t) => s + (Number(t.amount) || 0), 0) * 100) / 100;
+  const filtered = entries.filter((tx) => (
+    isInc
+      ? tx.type === 'income' && tx.inflowKind !== 'cardPayment' && tx.inflowKind !== 'refund'
+      : tx.type === 'expense' && !tx.isNonPurchase && Boolean(tx.category)
+  ));
   const total = filtered.reduce((s, t) => s + t.amount, 0);
   const map = {};
   for (const tx of filtered) {
     const key = isInc
       ? (tx.description || '').trim() || 'Income'
-      : tx.category || 'Miscellaneous';
+      : tx.category;
     map[key] = (map[key] || 0) + tx.amount;
   }
   const R = 48;
@@ -88,7 +96,7 @@ function buildBreakdown(entries, typeMode, catOrder = []) {
     offset += len;
     return seg;
   });
-  return { total, list, count: filtered.length };
+  return { total, list, count: filtered.length, excludedTotal, excludedCount: excluded.length };
 }
 
 function TileBackFace({ side, cornerScaleX = 1, cornerScaleY = 1 }) {
@@ -254,12 +262,12 @@ function BreakdownContent({
               <Priv on={privacyBlur} mask="••••">
                 <>
                   {isIncome ? '+' : '-'}
-                  <NumberFlow value={data.total} format={{ maximumFractionDigits: 0 }} />
+                  <NumberFlow value={data.total} format={{ maximumFractionDigits: 2 }} />
                 </>
               </Priv>
             </span>
             <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              {currency} · {data.count} {data.count === 1 ? 'entry' : 'entries'}
+              {currency} · <Priv on={privacyBlur} mask="••">{data.count}</Priv> {data.count === 1 ? 'entry' : 'entries'}
             </span>
           </div>
         </div>
@@ -272,7 +280,7 @@ function BreakdownContent({
             className="h-full flex items-center justify-center text-center text-[12px] py-6"
             style={{ color: 'var(--text-muted)' }}
           >
-            No {isIncome ? 'income' : 'expense'} entries in this filter
+            No {isIncome ? 'real income' : 'expense'} entries in this filter
           </div>
         ) : (
           data.list.map((item, idx) => (
@@ -303,14 +311,26 @@ function BreakdownContent({
               <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-pill)' }}>
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${item.pct}%` }}
+                  animate={{ width: privacyBlur ? '100%' : `${item.pct}%` }}
                   transition={{ delay: 0.1 + idx * 0.045, duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
                   className="h-full rounded-full"
-                  style={{ backgroundColor: item.color }}
+                  style={{ backgroundColor: privacyBlur ? 'var(--border-subtle)' : item.color, opacity: privacyBlur ? 0.5 : 1 }}
                 />
               </div>
             </motion.div>
           ))
+        )}
+        {isIncome && data.excludedCount > 0 && (
+          <div
+            data-testid="hero-income-excluded-note"
+            className="mt-2 pt-2 border-t text-[10.5px] leading-snug flex items-center justify-between gap-2"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+          >
+            <span>Card payments & refunds (excluded from income)</span>
+            <span className="font-semibold tabular-nums shrink-0">
+              <Priv on={privacyBlur} mask="••••">{`${formatAmt(data.excludedTotal)} ${currency}`}</Priv>
+            </span>
+          </div>
         )}
       </div>
     </div>

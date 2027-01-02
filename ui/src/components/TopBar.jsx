@@ -12,7 +12,7 @@ import {
   Monitor,
   Palette,
 } from 'lucide-react';
-import { formatEGP } from '../lib/helpers';
+import { formatAmt, formatEGP } from '../lib/helpers';
 import { getExpenseHeaderGreeting } from '../lib/headerGreeting';
 import StylePicker from './StylePicker';
 
@@ -23,6 +23,7 @@ export default function TopBar({
   month,
   setMonth,
   months = [],
+  account = 'all',
   syncStatus = 'idle',
   pendingCount = 0,
   onSync,
@@ -70,6 +71,18 @@ export default function TopBar({
     const timer = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(timer);
   }, [isRedesign]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!stylePopOpen) return undefined;
@@ -380,8 +393,20 @@ export default function TopBar({
                 }}
               />
 
+              <div
+                className="relative z-10 px-3 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wide flex items-center justify-between gap-2"
+                style={{ color: 'var(--text-muted)' }}
+                data-testid="month-picker-scope-header"
+              >
+                <span className="truncate">{account === 'all' ? 'All accounts' : account}</span>
+                <span className="shrink-0">Purchase spend &amp; net</span>
+              </div>
+
               {months.map((m, idx) => {
                 const active = m.key === month;
+                const netVal = m.net ?? Math.round(((m.income || 0) - (m.spent || 0)) * 100) / 100;
+                const netColor = netVal > 0 ? 'var(--positive)' : netVal < 0 ? 'var(--negative)' : 'var(--text-secondary)';
+                const netText = `${netVal > 0 ? '+' : netVal < 0 ? '−' : ''}${formatAmt(Math.abs(netVal))} ${currency}`;
                 return (
                   <motion.button
                     key={m.key}
@@ -414,14 +439,19 @@ export default function TopBar({
                         {active && <Check size={13} />}
                       </div>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {m.count} {m.count === 1 ? 'entry' : 'entries'}
+                        <Priv on={privacyBlur} mask="••">{m.count}</Priv> {m.count === 1 ? 'entry' : 'entries'} · Spent <Priv on={privacyBlur} mask="••••">{formatAmt(m.spent || 0)}</Priv>
                       </div>
                     </div>
-                    <div
-                      className="text-[12px] font-bold tabular-nums"
-                      style={{ color: m.available >= 0 ? 'var(--positive)' : 'var(--negative)' }}
-                    >
-                      <Priv on={privacyBlur} mask="••••">{`${formatEGP(m.available)} ${currency}`}</Priv>
+                    <div className="text-right shrink-0">
+                      <div className="text-[9.5px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                        Month net
+                      </div>
+                      <div
+                        className="text-[12px] font-bold tabular-nums"
+                        style={{ color: netColor }}
+                      >
+                        <Priv on={privacyBlur} mask="••••">{netText}</Priv>
+                      </div>
                     </div>
                   </motion.button>
                 );

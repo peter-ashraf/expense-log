@@ -65,8 +65,6 @@ export default function StatementDetailSheet({
   const handleClassifyFee = () => {
     if (!unexplainedDiff || unexplainedDiff === 0) return;
     try {
-      const cat = view?.categories?.map?.Bills ? 'Bills' : (view?.categories?.order?.[0] || '');
-      const sub = (view?.categories?.map?.[cat] || [])[0] || cat;
       const amt = billing.fromPiasters(Math.abs(unexplainedDiff));
       store.addEntry(
         {
@@ -74,8 +72,8 @@ export default function StatementDetailSheet({
           description: `Bank statement difference (${statement.key})`,
           amount: amt,
           type: unexplainedDiff > 0 ? 'Expense' : 'Income',
-          category: unexplainedDiff > 0 ? cat : 'Income',
-          sub: unexplainedDiff > 0 ? sub : 'Income',
+          category: unexplainedDiff > 0 ? '' : 'Income',
+          sub: unexplainedDiff > 0 ? '' : 'Income',
           account: card.accountName || card.name,
         },
         {
@@ -180,24 +178,51 @@ export default function StatementDetailSheet({
                 </div>
               </div>
 
-              {/* Full statement breakdown */}
-              <div className="bl-card p-3.5 divide-y" style={{ borderColor: 'var(--bl-border)' }}>
-                <div className="pb-1.5 space-y-0.5">
-                  {line('Opening balance', statement.openingBalance || 0)}
-                  {(statement.cyclePaymentsTotal || 0) > 0 && line('Cycle payments received', statement.cyclePaymentsTotal, { color: 'var(--bl-ok)', prefix: '−', note: 'Applied to prior balance first' })}
-                  {(statement.prepaymentsApplied || 0) > 0 && line('Prepayments applied', statement.prepaymentsApplied, { color: 'var(--bl-ok)', prefix: '−', note: 'Excess over prior closed balance' })}
-                  {line('Purchases', statement.purchases || 0)}
-                  {(statement.cashAdvances || 0) > 0 && line('Cash advances', statement.cashAdvances)}
-                  {line('Posted EPP slices', statement.installments || 0)}
-                  {line('Confirmed fees', statement.fees || 0)}
-                  {line('Confirmed interest', statement.interest || 0)}
-                  {line('Refunds', statement.refunds || 0, { color: 'var(--bl-ok)', prefix: '−', note: 'Non-payment balance credit' })}
-                </div>
-                <div className="py-2 space-y-0.5">
-                  {line('Statement Total Due', statement.totalDue || 0)}
-                  {line('Minimum Due', statement.minimumDue || 0)}
-                  {line('Payments applied after close', statement.paidAmount || 0, { color: 'var(--bl-accent)', prefix: '−' })}
-                </div>
+              {/* Full statement breakdown (strictly additive to Statement Total Due) */}
+              {(() => {
+                const calcDue = statement.calculatedTotalDue ?? statement.totalDue ?? 0;
+                const bankAdj = (statement.bankTotalDue !== null && statement.bankTotalDue !== undefined)
+                  ? ((statement.totalDue ?? 0) - calcDue)
+                  : 0;
+                const cyclePay = statement.cyclePaymentsTotal || 0;
+                const prepay = statement.prepaymentsApplied || 0;
+                const appliedPrior = Math.max(0, cyclePay - prepay);
+                const unpaidPrior = statement.unpaidPriorAfterCyclePayments || 0;
+                const payNote = privacyBlur
+                  ? 'Applied to prior balance first'
+                  : (appliedPrior > 0 && prepay > 0)
+                    ? `${billing.formatPiasters(appliedPrior, currency)} to prior · ${billing.formatPiasters(prepay, currency)} prepay`
+                    : prepay > 0
+                      ? 'Prepayment toward this cycle'
+                      : 'Applied to prior balance';
+                return (
+                  <div className="bl-card p-3.5 divide-y" style={{ borderColor: 'var(--bl-border)' }}>
+                    <div className="pb-1.5 space-y-0.5">
+                      {statement.isSeed ? (
+                        <>
+                          {line('Opening balance seed', calcDue)}
+                          {bankAdj !== 0 && line('Bank reconciliation adjustment', bankAdj, { prefix: bankAdj > 0 ? '+' : '', color: bankAdj < 0 ? 'var(--bl-ok)' : 'var(--bl-warn)' })}
+                        </>
+                      ) : (
+                        <>
+                          {line('Opening balance', statement.openingBalance || 0, { color: (statement.openingBalance || 0) < 0 ? 'var(--bl-ok)' : undefined })}
+                          {cyclePay > 0 && line('Cycle payments received', cyclePay, { color: 'var(--bl-ok)', prefix: '−', note: payNote })}
+                          {unpaidPrior > 0 && line('Prior unpaid (tracked on older statement)', unpaidPrior, { color: 'var(--bl-text-3)', prefix: '−', note: 'Remains due on previous cycle' })}
+                          {line('Purchases', statement.purchases || 0)}
+                          {(statement.cashAdvances || 0) > 0 && line('Cash advances', statement.cashAdvances)}
+                          {line('Posted EPP slices', statement.installments || 0)}
+                          {line('Confirmed fees', statement.fees || 0)}
+                          {line('Confirmed interest', statement.interest || 0)}
+                          {line('Refunds', statement.refunds || 0, { color: 'var(--bl-ok)', prefix: '−', note: 'Non-payment balance credit' })}
+                          {bankAdj !== 0 && line('Bank reconciliation adjustment', bankAdj, { prefix: bankAdj > 0 ? '+' : '', color: bankAdj < 0 ? 'var(--bl-ok)' : 'var(--bl-warn)' })}
+                        </>
+                      )}
+                    </div>
+                    <div className="py-2 space-y-0.5">
+                      {line('Statement Total Due', statement.totalDue || 0)}
+                      {line('Minimum Due', statement.minimumDue || 0)}
+                      {line('Payments applied after close', statement.paidAmount || 0, { color: 'var(--bl-accent)', prefix: '−' })}
+                    </div>
                 <div className="pt-2 flex items-center justify-between text-[13px] font-extrabold">
                   <span>{statement.isOpen ? 'Open cycle balance' : 'Unpaid remainder'}</span>
                   <span className="bl-num">
@@ -209,7 +234,9 @@ export default function StatementDetailSheet({
                     </Priv>
                   </span>
                 </div>
-              </div>
+                  </div>
+                );
+              })()}
 
               {onOpenAudit && (
                 <button
@@ -221,7 +248,7 @@ export default function StatementDetailSheet({
                   className="w-full py-2.5 rounded-xl text-[12px] font-bold border"
                   style={{ borderColor: 'var(--bl-border-strong)', color: 'var(--bl-accent)', backgroundColor: 'var(--bl-surface)' }}
                 >
-                  Inspect counted entries &amp; sum proof ({(statement.entries || []).length})
+                  Inspect counted entries &amp; sum proof (<Priv on={privacyBlur} mask="••">{(statement.entries || []).length}</Priv>)
                 </button>
               )}
 

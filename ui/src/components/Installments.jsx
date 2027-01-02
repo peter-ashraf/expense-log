@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CalendarClock, CreditCard, Layers, Trash2, X, Zap } from 'lucide-react';
-import { toast } from 'sonner';
+import { appToast as toast } from '../lib/motionConfig';
 import { formatAmt } from '../lib/helpers';
 import { billing, inst, mapPlanUi, store, util } from '../lib/bridge';
 import { useIsRedesign } from '../lib/styles';
@@ -78,7 +78,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
       const eppDefStart = billingCard
         ? billing.addMonthsKey(purchaseKey, billingCard.eppFirstInstallmentOffsetMonths ?? 1)
         : defStart;
-      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: eppDefStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(billingCard?.eppEarlySettlementFeePercent ?? inst.DEFAULT_SETTLE_FEE), payDay: String(inst.planPayDay(null, closingDay)) });
+      const initPayDay = inst.planPayDay(null, closingDay);
+      const initCheck = raw?.date ? inst.validateFirstBillDate(eppDefStart, closingDay, initPayDay, raw.date) : { ok: true };
+      const initStart = initCheck.ok ? eppDefStart : initCheck.suggestedStart;
+      setF({ months: '12', customMonths: '', rateType: '', rate: '', feeType: '', fee: '', start: initStart, monthly: '', label: (raw && (raw.seller || raw.description)) || '', settleFee: String(billingCard?.eppEarlySettlementFeePercent ?? inst.DEFAULT_SETTLE_FEE), payDay: String(initPayDay) });
     }
   }, [open, existing?.id, raw?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -97,6 +100,10 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
     payDay: Math.min(31, Math.max(1, Math.round(num(f.payDay)) || inst.planPayDay(null, closingDay))),
   };
   const math = useMemo(() => (draft ? inst.planMath(draft) : null), [JSON.stringify(draft)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstBillCheck = useMemo(
+    () => (f?.start && draft ? inst.validateFirstBillDate(f.start, closingDay, draft.payDay, raw?.date) : { ok: true }),
+    [f?.start, closingDay, draft?.payDay, raw?.date]
+  );
   const status = existing ? mapPlanUi(existing, view).st : null;
   const eppCheck = useMemo(() => {
     if (!billingCard || !draft || !billing.isValidStatementKey(purchaseKey)) return null;
@@ -128,12 +135,19 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
   const payoffFee = status && !status.closed ? Math.round(status.remaining * inst.settleFeePct({ settleFee: draft && draft.settleFee })) / 100 : 0;
   const startOpts = [0, 1, 2].map((n) => inst.addMonths(defStart, n));
   if (f && f.start && !startOpts.includes(f.start)) startOpts.unshift(f.start);
+  if (!firstBillCheck.ok && firstBillCheck.suggestedStart && !startOpts.includes(firstBillCheck.suggestedStart)) {
+    startOpts.push(firstBillCheck.suggestedStart);
+    startOpts.sort();
+  }
   const endKey = f && months >= 2 ? inst.addMonths(f.start, months - 1) : '';
 
   const runMut = (fn, label) => (billingCtx?.runWithLockGuard ? billingCtx.runWithLockGuard(fn, label) : { ok: true, result: fn() });
 
   const save = () => {
     if (!math || !math.ok) return toast.error(math?.error || 'Check the plan');
+    if (!firstBillCheck.ok) {
+      return toast.error(`First installment (${util.dateLong(firstBillCheck.firstDate)}) falls before purchase date (${util.dateLong(firstBillCheck.purchaseDate)}).`);
+    }
     try {
       const res = runMut(() => store.saveInstallment({
         ...(existing || {}),
@@ -382,6 +396,30 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
                 <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
                   Each installment is logged on this day{f.start ? ` · first on ${util.dateLong(inst.billDate(f.start, closingDay, draft.payDay))}` : ''}.
                 </div>
+                {!firstBillCheck.ok && (
+                  <div
+                    data-testid="inst-payday-warning"
+                    className="mt-2 p-2.5 rounded-xl border text-[11px] leading-snug space-y-1.5"
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--negative) 10%, transparent)',
+                      borderColor: 'color-mix(in srgb, var(--negative) 38%, transparent)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <div>
+                      First installment (<strong>{util.dateLong(firstBillCheck.firstDate)}</strong>) falls before the purchase date (<strong>{util.dateLong(firstBillCheck.purchaseDate)}</strong>).
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="btn-clamp-inst-start"
+                      onClick={() => setF({ ...f, start: firstBillCheck.suggestedStart })}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      Move first installment to {monthLabel(firstBillCheck.suggestedStart)} ({util.dateLong(firstBillCheck.suggestedDate)})
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -430,7 +468,7 @@ export function InstallmentSheet({ open, target, view, currency = 'EGP', billing
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-sheet)' }}
             >
               {!(existing && existing.closed) ? (
-                <button type="button" onClick={save} disabled={!math || !math.ok} className="tt-modal-primary-btn w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                <button type="button" onClick={save} disabled={!math || !math.ok || !firstBillCheck.ok} className="tt-modal-primary-btn w-full py-3 rounded-2xl text-[14px] font-bold disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
                   {existing ? 'Save plan' : 'Convert to installments'}
                 </button>
               ) : (
@@ -461,7 +499,7 @@ export function PlansCard({ view, currency = 'EGP', privacyBlur = false, account
           <Layers size={15} /> {title}
         </h3>
         <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-          {active.length} active{finished ? ` · ${finished} done` : ''}
+          <Priv on={privacyBlur} mask="•">{active.length}</Priv> active{finished ? <> · <Priv on={privacyBlur} mask="•">{finished}</Priv> done</> : ''}
         </span>
       </div>
       <div className="space-y-2">
@@ -506,25 +544,32 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
   const curStmt = bSum?.currentStatement || null;
   const closedUnpaidStmt = bSum?.closedStatements?.find((cs) => cs.totalDue - cs.paidAmount > 0) || null;
   const s = bSum && curStmt
-    ? {
-        from: curStmt.periodStart,
-        to: curStmt.periodEnd,
-        dueDate: (closedUnpaidStmt?.effectivePayByDate || closedUnpaidStmt?.dueDate || curStmt.effectivePayByDate || curStmt.dueDate),
-        purchases: billing.fromPiasters(curStmt.purchases + (curStmt.cashAdvances || 0)),
-        installments: billing.fromPiasters(curStmt.installments),
-        fees: billing.fromPiasters((curStmt.fees || 0) + (curStmt.interest || 0)),
-        refunds: billing.fromPiasters(curStmt.refunds),
-        payments: billing.fromPiasters(curStmt.paidAmount),
-        carried: 0,
-        total: billing.fromPiasters(bSum.currentCycleNet),
-        prevDue: closedUnpaidStmt ? billing.fromPiasters(Math.max(0, closedUnpaidStmt.totalDue - closedUnpaidStmt.paidAmount)) : 0,
-        prevPaid: closedUnpaidStmt ? billing.fromPiasters(closedUnpaidStmt.paidAmount) : 0,
-        prevCharges: closedUnpaidStmt ? billing.fromPiasters(closedUnpaidStmt.totalDue) : 0,
-        prevRefunds: 0,
-        prevTo: closedUnpaidStmt ? closedUnpaidStmt.periodEnd : '',
-        pending: 0,
-      }
-    : v1.statement;
+    ? (() => {
+        const nom = closedUnpaidStmt?.dueDate || curStmt.dueDate || '';
+        const eff = closedUnpaidStmt?.effectivePayByDate || closedUnpaidStmt?.dueDate || curStmt.effectivePayByDate || curStmt.dueDate || '';
+        return {
+          from: curStmt.periodStart,
+          to: curStmt.periodEnd,
+          dueDate: nom || eff,
+          nominalDueDate: nom || eff,
+          effectivePayByDate: eff || nom,
+          datesDiffer: Boolean(nom && eff && nom !== eff),
+          purchases: billing.fromPiasters(curStmt.purchases + (curStmt.cashAdvances || 0)),
+          installments: billing.fromPiasters(curStmt.installments),
+          fees: billing.fromPiasters((curStmt.fees || 0) + (curStmt.interest || 0)),
+          refunds: billing.fromPiasters(curStmt.refunds),
+          payments: billing.fromPiasters(curStmt.paidAmount),
+          carried: 0,
+          total: billing.fromPiasters(bSum.currentCycleNet),
+          prevDue: closedUnpaidStmt ? billing.fromPiasters(Math.max(0, closedUnpaidStmt.totalDue - closedUnpaidStmt.paidAmount)) : 0,
+          prevPaid: closedUnpaidStmt ? billing.fromPiasters(closedUnpaidStmt.paidAmount) : 0,
+          prevCharges: closedUnpaidStmt ? billing.fromPiasters(closedUnpaidStmt.totalDue) : 0,
+          prevRefunds: 0,
+          prevTo: closedUnpaidStmt ? closedUnpaidStmt.periodEnd : '',
+          pending: 0,
+        };
+      })()
+    : { ...v1.statement, nominalDueDate: v1.statement.dueDate, effectivePayByDate: v1.statement.dueDate, datesDiffer: false };
   const balance = bSum ? billing.fromPiasters(bSum.totalOwed) : v1.balance;
   const held = bSum ? billing.fromPiasters(bSum.remainingEppBalance) : v1.held;
   const avail = bSum
@@ -551,7 +596,8 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
           </div>
           {due > 0 && toPay > due && (
             <div className="text-[10px] mt-0.5 font-semibold" style={{ color: overdue ? 'var(--negative)' : 'var(--accent)' }}>
-              Statement due: <Priv on={privacyBlur}>{`${formatAmt(due)} ${currency}`}</Priv> by {util.dateLong(s.dueDate)}
+              Statement due: <Priv on={privacyBlur}>{`${formatAmt(due)} ${currency}`}</Priv> · Due {util.dateLong(s.nominalDueDate || s.dueDate)}
+              {s.datesDiffer ? <> · <span style={{ color: 'var(--bl-warn, var(--accent))' }}>Pay by {util.dateLong(s.effectivePayByDate)}</span></> : null}
             </div>
           )}
         </div>
@@ -562,7 +608,7 @@ export function StatementCard({ view, account, currency = 'EGP', privacyBlur = f
       {(s.prevDue > 0 || s.prevPaid > 0) && (
         <div className="mt-2 pb-2 border-b flex items-start justify-between gap-2 text-[11px]" data-testid="last-statement" style={{ borderColor: 'var(--border-subtle)' }}>
           <span style={{ color: 'var(--text-secondary)' }}>
-            Last statement (closed {util.dateLong(s.prevTo)}) <Priv on={privacyBlur}>{formatAmt(s.prevCharges - s.prevRefunds)}</Priv>, paid <Priv on={privacyBlur}>{formatAmt(s.prevPaid)}</Priv>, due {util.dateLong(s.dueDate)}
+            Last statement (closed {util.dateLong(s.prevTo)}) <Priv on={privacyBlur}>{formatAmt(s.prevCharges - s.prevRefunds)}</Priv>, paid <Priv on={privacyBlur}>{formatAmt(s.prevPaid)}</Priv>, due {util.dateLong(s.nominalDueDate || s.dueDate)}{s.datesDiffer ? ` · pay by ${util.dateLong(s.effectivePayByDate)}` : ''}
           </span>
           <span className="tabular-nums font-semibold whitespace-nowrap" style={{ color: due > 0 ? (overdue ? 'var(--negative)' : 'var(--text-primary)') : 'var(--positive)' }}>
             {due > 0 ? <Priv on={privacyBlur}>{formatAmt(due)}</Priv> : 'settled'}

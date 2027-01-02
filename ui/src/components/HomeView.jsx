@@ -56,7 +56,7 @@ function pointsToSmoothPath(pts) {
 
 export default function HomeView(props) {
   const { billingCtx } = props;
-  if (billingCtx?.billingActive && !billingCtx?.isCashSelected) {
+  if (billingCtx?.billingActive) {
     return (
       <div className="bl-home-screen px-3.5 pt-1.5">
         <BillingHomeCards
@@ -67,6 +67,8 @@ export default function HomeView(props) {
           monthStart={props.monthStart}
           monthAvailable={props.monthAvailable}
           monthIncome={props.monthIncome}
+          monthCardPayments={props.monthCardPayments}
+          monthRefunds={props.monthRefunds}
           monthSpent={props.monthSpent}
           effectiveBudget={props.effectiveBudget}
           monthEntries={props.monthEntries}
@@ -124,6 +126,7 @@ function LegacyHomeView({
   view = null,
   installmentsOn = false,
   onOpenPlan,
+  billingCtx = null,
 }) {
   const heroRef = useRef(null);
   const chartSvgRef = useRef(null);
@@ -296,7 +299,7 @@ function LegacyHomeView({
   const topCats = useMemo(() => {
     const map = {};
     for (const tx of monthEntries) {
-      if (tx.type !== 'expense') continue;
+      if (tx.type !== 'expense' || tx.isNonPurchase || !tx.category) continue;
       map[tx.category] = (map[tx.category] || 0) + tx.amount;
     }
     const total = Object.values(map).reduce((s, v) => s + v, 0) || 1;
@@ -311,7 +314,10 @@ function LegacyHomeView({
       .slice(0, 4);
   }, [monthEntries, catOrder]);
 
-  const latestFive = monthEntries.slice(0, 5);
+  const visibleHomeEntries = billingCtx?.billingActive
+    ? monthEntries.filter((tx) => !tx.isFeeOrInterest)
+    : monthEntries;
+  const latestFive = visibleHomeEntries.slice(0, 5);
 
   const handleHeroPointerMove = (e) => {
     if (concept !== 'obsidian' || !heroRef.current) return;

@@ -1874,9 +1874,26 @@ export function computeCalendarVsBillingSplit({ card, transactions = [], calenda
   const lastDay = daysInMonth(Number(calendarMonthKey.slice(0, 4)), Number(calendarMonthKey.slice(5, 7)));
   const clampedCutoff = Math.min(cfg.cutoffDay, lastDay);
 
-  const beforeCutoff = { label: `${calendarMonthKey}-01..${calendarMonthKey}-${pad2(clampedCutoff)}`, statementKey: calendarMonthKey, total: 0, count: 0 };
-  const afterCutoff = { label: clampedCutoff < lastDay ? `${calendarMonthKey}-${pad2(clampedCutoff + 1)}..${calendarMonthKey}-${pad2(lastDay)}` : '', statementKey: addMonthsKey(calendarMonthKey, 1), total: 0, count: 0 };
-  let calendarTotal = 0;
+  const beforeCutoff = {
+    label: `${calendarMonthKey}-01..${calendarMonthKey}-${pad2(clampedCutoff)}`,
+    statementKey: calendarMonthKey,
+    total: 0,
+    gross: 0,
+    refunds: 0,
+    net: 0,
+    count: 0,
+    refundCount: 0,
+  };
+  const afterCutoff = {
+    label: clampedCutoff < lastDay ? `${calendarMonthKey}-${pad2(clampedCutoff + 1)}..${calendarMonthKey}-${pad2(lastDay)}` : '',
+    statementKey: addMonthsKey(calendarMonthKey, 1),
+    total: 0,
+    gross: 0,
+    refunds: 0,
+    net: 0,
+    count: 0,
+    refundCount: 0,
+  };
 
   for (const t of transactions || []) {
     if (!t) continue;
@@ -1887,25 +1904,34 @@ export function computeCalendarVsBillingSplit({ card, transactions = [], calenda
     const d = isValidIsoDate(t.transactionDate) ? t.transactionDate : t.date;
     if (!isValidIsoDate(d) || d.slice(0, 7) !== calendarMonthKey) continue;
     const rawAmt = getTxAmountPiasters(t);
-    const signed = rawType === 'refund' ? -Math.abs(rawAmt) : rawAmt;
-    calendarTotal += signed;
     const stKey = (t.manualStatementOverride && isValidStatementKey(t.statementKey))
       ? t.statementKey
       : statementFor(d, cfg, metaMap).key;
-    if (stKey === calendarMonthKey) {
-      beforeCutoff.total += signed;
-      beforeCutoff.count++;
+    const bucket = stKey === calendarMonthKey ? beforeCutoff : afterCutoff;
+    if (rawType === 'refund') {
+      bucket.refunds += Math.abs(rawAmt);
+      bucket.refundCount++;
     } else {
-      afterCutoff.total += signed;
-      afterCutoff.count++;
+      bucket.gross += Math.max(0, rawAmt);
+      bucket.count++;
     }
   }
+
+  beforeCutoff.total = beforeCutoff.gross;
+  beforeCutoff.net = beforeCutoff.gross - beforeCutoff.refunds;
+  afterCutoff.total = afterCutoff.gross;
+  afterCutoff.net = afterCutoff.gross - afterCutoff.refunds;
+  const calendarTotal = beforeCutoff.gross + afterCutoff.gross;
+  const calendarRefunds = beforeCutoff.refunds + afterCutoff.refunds;
+  const calendarNet = calendarTotal - calendarRefunds;
 
   return {
     cardId: cfg.id,
     calendarMonthKey,
     cutoffDay: clampedCutoff,
     calendarTotal,
+    calendarRefunds,
+    calendarNet,
     beforeCutoff,
     afterCutoff,
   };

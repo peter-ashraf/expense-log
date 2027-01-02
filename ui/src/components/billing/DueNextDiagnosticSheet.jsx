@@ -351,7 +351,10 @@ export default function DueNextDiagnosticSheet({
                                 )}
                               </div>
                               <div className="text-[10.5px] mt-0.5" style={{ color: 'var(--bl-text-3)' }}>
-                                {st.periodStart} – {st.periodEnd} · Due {st.effectivePayByDate}
+                                {st.periodStart} – {st.periodEnd} · Due {st.dueDate || st.effectivePayByDate}
+                                {st.dueDate && st.effectivePayByDate && st.effectivePayByDate !== st.dueDate
+                                  ? ` · Pay by ${st.effectivePayByDate}`
+                                  : ''}
                               </div>
                             </div>
                             <div className="text-right shrink-0">

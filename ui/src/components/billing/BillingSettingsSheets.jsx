@@ -31,6 +31,11 @@ const numOrZero = (raw) => {
 function CardRulesDiffModal({ open, pending, currency = 'EGP', privacyBlur = false, isReadOnly = false, onCancel, onConfirm }) {
   const preview = pending?.preview || null;
   const isRepair = pending?.kind === 'repair';
+  const [ackHistorical, setAckHistorical] = useState(false);
+
+  useEffect(() => {
+    setAckHistorical(false);
+  }, [open, pending]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -40,6 +45,10 @@ function CardRulesDiffModal({ open, pending, currency = 'EGP', privacyBlur = fal
   }, [open, onCancel]);
 
   const fmt = (p) => billing.formatPiasters(p || 0, currency);
+  const needsAck = Boolean(preview?.rewritesHistoricalStatements);
+  const affected = preview?.affectedStatements || [];
+  const closedAffectedCount = affected.filter((s) => s.wasClosed).length;
+  const paidAffectedCount = affected.filter((s) => s.wasPaid).length;
 
   const modal = (
     <AnimatePresence>
@@ -67,7 +76,7 @@ function CardRulesDiffModal({ open, pending, currency = 'EGP', privacyBlur = fal
             <div className="tt-modal-header bl-fixed-sheet-head pt-2.5 pb-2.5 px-4 border-b flex items-center justify-between gap-3" style={{ background: 'var(--bg-sheet)', borderColor: 'var(--border-subtle)' }}>
               <div className="min-w-0">
                 <h3 className="text-[16px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                  {isRepair ? 'Reassign mismatched entries' : 'Confirm billing rule change'}
+                  {isRepair ? 'Reassign mismatched entries' : preview.anchorChanged ? 'Confirm anchor & rule change' : 'Confirm billing rule change'}
                 </h3>
                 <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
                   {isRepair
@@ -87,6 +96,30 @@ function CardRulesDiffModal({ open, pending, currency = 'EGP', privacyBlur = fal
             </div>
 
             <div className="tt-modal-body bl-fixed-sheet-body px-4 py-3 space-y-3 scroll-fade-y scroll-fade-compact text-[12px]">
+              {(preview.anchorChanged || preview.rewritesHistoricalStatements) && (
+                <div
+                  data-testid="anchor-history-warning"
+                  className="rounded-xl p-3 border space-y-1 text-[11.5px] leading-snug"
+                  style={{
+                    backgroundColor: 'var(--bl-warn-soft)',
+                    borderColor: 'color-mix(in srgb, var(--bl-warn) 45%, transparent)',
+                    color: 'var(--bl-warn)',
+                  }}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="shrink-0" />
+                    <span>Historical statements will change</span>
+                  </div>
+                  <div style={{ color: 'var(--bl-text)' }}>
+                    {preview.anchorChanged
+                      ? 'Changing the legacy balance anchor recalculates the back-solved opening carry across historical statements.'
+                      : 'This rule change alters previously closed statement totals.'}
+                    {closedAffectedCount > 0 && (
+                      <> <b>{closedAffectedCount} closed</b>{paidAffectedCount > 0 ? <> (<b>{paidAffectedCount} already paid</b>)</> : null} statement{closedAffectedCount === 1 ? '' : 's'} affected.</>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
                 <div className="rounded-xl p-2.5 space-y-1.5" style={{ backgroundColor: 'var(--bl-surface-2)' }}>
                   <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--bl-text-3)' }}>Before</div>
@@ -180,6 +213,47 @@ function CardRulesDiffModal({ open, pending, currency = 'EGP', privacyBlur = fal
                 </div>
               )}
 
+              {affected.length > 0 && (
+                <div className="bl-card p-3 space-y-2" data-testid="diff-affected-statements">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--bl-text-3)' }}>
+                    Affected statements ({affected.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {affected.map((s) => (
+                      <div key={s.key} className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold">{s.key}</span>
+                          <span className={`bl-chip ${s.wasPaid ? 'bl-chip-warn' : s.isOpen ? 'bl-chip-accent' : 'bl-chip-neutral'}`} style={{ padding: '0 5px', fontSize: 9.5 }}>
+                            {s.wasPaid ? 'Paid' : s.isOpen ? 'Open' : 'Closed'}
+                          </span>
+                        </span>
+                        <span className="bl-num font-semibold shrink-0 text-right">
+                          <Priv on={privacyBlur} mask="••••">
+                            {fmt(s.oldTotalDue)} → {fmt(s.newTotalDue)}{' '}
+                            <span style={{ color: s.deltaTotalDue > 0 ? 'var(--bl-danger)' : 'var(--bl-ok)' }}>
+                              ({s.deltaTotalDue > 0 ? '+' : ''}{fmt(s.deltaTotalDue)})
+                            </span>
+                          </Priv>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {needsAck && (
+                <label className="flex items-start gap-2 text-[11.5px] cursor-pointer pt-0.5" data-testid="anchor-ack-label">
+                  <input
+                    type="checkbox"
+                    checked={ackHistorical}
+                    onChange={(e) => setAckHistorical(e.target.checked)}
+                    data-testid="anchor-ack-checkbox"
+                    className="mt-0.5"
+                  />
+                  <span>I understand this rewrites historical statement totals.</span>
+                </label>
+              )}
+
               <div className="text-[11px]" style={{ color: 'var(--bl-text-3)' }}>
                 Payments keep their effective-date FIFO allocation and are never reassigned.
               </div>
@@ -196,7 +270,7 @@ function CardRulesDiffModal({ open, pending, currency = 'EGP', privacyBlur = fal
               </button>
               <button
                 type="button"
-                disabled={isReadOnly}
+                disabled={isReadOnly || (needsAck && !ackHistorical)}
                 data-testid="btn-confirm-rules-diff"
                 onClick={onConfirm}
                 className="tt-modal-primary-btn flex-1 h-11 rounded-xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-45"
@@ -263,10 +337,12 @@ export function UnifiedCardEditorSheet({
   const [ovStmtKey, setOvStmtKey] = useState('');
   const [ovPayBy, setOvPayBy] = useState('');
   const [pendingDiff, setPendingDiff] = useState(null);
+  const [anchorUnlocked, setAnchorUnlocked] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setPendingDiff(null);
+      setAnchorUnlocked(false);
       return;
     }
     const base = existingCard || billing.DEFAULT_CARD_CONFIG;
@@ -278,6 +354,7 @@ export function UnifiedCardEditorSheet({
     setOvStmtKey(billing.cairoTodayStr().slice(0, 7));
     setOvPayBy('');
     setPendingDiff(null);
+    setAnchorUnlocked(false);
     setDraft({
       id: existingCard ? existingCard.id : '',
       name: isAdd ? '' : defaultName,
@@ -442,7 +519,18 @@ export function UnifiedCardEditorSheet({
         return;
       }
 
-      const preview = store.previewCardRulesChange(existingCard.id, rulesPayload);
+      const hasAnchorPatch =
+        Object.prototype.hasOwnProperty.call(accountPatch, 'balanceAnchor') ||
+        Object.prototype.hasOwnProperty.call(accountPatch, 'balanceAnchorDate');
+      const previewOpts = hasAnchorPatch
+        ? {
+            nextLegacyAnchor:
+              anchor === null
+                ? null
+                : { amountPiasters: billing.toPiasters(anchor), date: ancDate },
+          }
+        : {};
+      const preview = store.previewCardRulesChange(existingCard.id, rulesPayload, null, previewOpts);
       if (preview.hasImpact) {
         setPendingDiff({
           kind: 'save',
@@ -697,7 +785,7 @@ export function UnifiedCardEditorSheet({
                   </Section>
 
                   {existingCard?.id && (
-                    <Section footer={existingOverrides.length ? `Saved overrides: ${existingOverrides.map((o) => `${o.key} → ${o.effectivePayByDate}`).join(', ')}` : 'Override weekend/holiday pay-by dates per statement.'}>
+                    <Section footer={existingOverrides.length ? `Saved pay-by overrides: ${existingOverrides.map((o) => `${o.key} → ${o.effectivePayByDate}`).join(', ')}` : 'Override weekend/holiday pay-by dates per statement.'}>
                       <details>
                         <summary className="px-4 py-2.5 text-[12.5px] font-medium cursor-pointer flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
                           <Calendar size={14} style={{ color: '#0EA5E9' }} />
@@ -975,34 +1063,69 @@ export function UnifiedCardEditorSheet({
                         <summary className="px-4 py-2.5 text-[12px] cursor-pointer" style={{ color: 'var(--text-muted)' }}>
                           Match bank&apos;s outstanding (pre-seed)
                         </summary>
-                        <div className="px-4 pb-3 pt-1 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-                          <div className="min-w-0">
-                            <label htmlFor="uce-anchor" className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                              Bank outstanding
-                            </label>
-                            <input
-                              id="uce-anchor"
-                              type="text"
-                              inputMode="decimal"
-                              autoComplete="off"
-                              placeholder={privacyBlur ? '••••' : 'e.g. -980.01'}
-                              value={draft.anchor}
-                              onChange={(e) => setDraft({ ...draft, anchor: e.target.value, anchorDate: draft.anchorDate || billing.cairoTodayStr() })}
-                              style={maskedStyle(privacyBlur)}
-                              className="bl-input bl-num"
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <label htmlFor="uce-anchor-date" className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-secondary)' }}>
-                              As of
-                            </label>
-                            <input
-                              id="uce-anchor-date"
-                              type="date"
-                              value={draft.anchorDate}
-                              onChange={(e) => setDraft({ ...draft, anchorDate: e.target.value })}
-                              className="bl-input"
-                            />
+                        <div className="px-4 pb-3 pt-1 space-y-2.5">
+                          {Boolean(linkedAcc?.balanceAnchorDate) && !anchorUnlocked && (
+                            <div
+                              data-testid="anchor-lock-warning"
+                              className="rounded-xl p-2.5 border space-y-2 text-[11.5px] leading-snug"
+                              style={{
+                                backgroundColor: 'var(--bl-warn-soft)',
+                                borderColor: 'color-mix(in srgb, var(--bl-warn) 38%, transparent)',
+                                color: 'var(--bl-text)',
+                              }}
+                            >
+                              <div className="flex items-start gap-1.5">
+                                <Lock size={13} className="shrink-0 mt-0.5" style={{ color: 'var(--bl-warn)' }} />
+                                <span>
+                                  Changing a pre-seed anchor back-solves historical statements and can change past paid totals. Prefer Seed Statement (Stage B) instead.
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid="btn-unlock-anchor"
+                                onClick={() => setAnchorUnlocked(true)}
+                                className="w-full h-8 rounded-lg text-[12px] font-bold border"
+                                style={{ borderColor: 'var(--bl-warn)', color: 'var(--bl-warn)' }}
+                              >
+                                Unlock anchor
+                              </button>
+                            </div>
+                          )}
+                          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                            <div className="min-w-0">
+                              <label htmlFor="uce-anchor" className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                                Bank outstanding
+                              </label>
+                              <input
+                                id="uce-anchor"
+                                data-testid="input-legacy-anchor"
+                                type="text"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                readOnly={Boolean(linkedAcc?.balanceAnchorDate) && !anchorUnlocked}
+                                disabled={Boolean(linkedAcc?.balanceAnchorDate) && !anchorUnlocked}
+                                placeholder={privacyBlur ? '••••' : 'e.g. -980.01'}
+                                value={draft.anchor}
+                                onChange={(e) => setDraft({ ...draft, anchor: e.target.value, anchorDate: draft.anchorDate || billing.cairoTodayStr() })}
+                                style={maskedStyle(privacyBlur)}
+                                className="bl-input bl-num disabled:opacity-60"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <label htmlFor="uce-anchor-date" className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                                As of
+                              </label>
+                              <input
+                                id="uce-anchor-date"
+                                data-testid="input-legacy-anchor-date"
+                                type="date"
+                                readOnly={Boolean(linkedAcc?.balanceAnchorDate) && !anchorUnlocked}
+                                disabled={Boolean(linkedAcc?.balanceAnchorDate) && !anchorUnlocked}
+                                value={draft.anchorDate}
+                                onChange={(e) => setDraft({ ...draft, anchorDate: e.target.value })}
+                                className="bl-input disabled:opacity-60"
+                              />
+                            </div>
                           </div>
                         </div>
                       </details>
@@ -1289,6 +1412,19 @@ export function SeedStatementSheet({
     const period = billing.statementPeriod(key, card);
     const sum = byCardId?.[card.id] || null;
     const stmt = sum?.statements?.find((s) => s.key === key) || null;
+    const savedMeta = statements?.[`${card.id}:${key}`] || statements?.[key] || null;
+    const existingSeedMatch = card.seedStatementKey === key;
+    const nominalDue = (existingSeedMatch && billing.isValidIsoDate(card.seedDueDate))
+      ? card.seedDueDate
+      : (stmt?.dueDate || period.dueDate);
+    const effPayBy =
+      (billing.isValidIsoDate(savedMeta?.effectivePayByDate) && savedMeta.effectivePayByDate) ||
+      (billing.isValidIsoDate(stmt?.effectivePayByDate) && stmt.effectivePayByDate) ||
+      (existingSeedMatch && billing.isValidIsoDate(card.seedEffectivePayByDate) && card.seedEffectivePayByDate) ||
+      nominalDue;
+    const closeDate = (existingSeedMatch && billing.isValidIsoDate(card.seedDate))
+      ? card.seedDate
+      : (stmt?.periodEnd || period.periodEnd);
     const computedPiasters = stmt
       ? (stmt.calculatedTotalDue !== undefined ? stmt.calculatedTotalDue : stmt.totalDue)
       : 0;
@@ -1296,9 +1432,9 @@ export function SeedStatementSheet({
       period,
       computedPiasters,
       openingBalStr: billing.fromPiasters(computedPiasters).toFixed(2),
-      seedDate: period.periodEnd,
-      seedDueDate: period.dueDate,
-      seedEffPayBy: period.dueDate,
+      seedDate: closeDate,
+      seedDueDate: nominalDue,
+      seedEffPayBy: effPayBy,
     };
   };
 
@@ -1364,7 +1500,7 @@ export function SeedStatementSheet({
   const computedInfo = useMemo(() => {
     if (!selectedCard || !billing.isValidStatementKey(seedKey)) return null;
     return computePrefillFor(selectedCard, seedKey);
-  }, [selectedCard, seedKey, byCardId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedCard, seedKey, byCardId, statements]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handlePreview = () => {
     if (!selectedCard) return toast.error('Select a card first.');
@@ -1483,11 +1619,19 @@ export function SeedStatementSheet({
                         placeholder="2026-12"
                       />
                     </FieldRow>
-                    {computedInfo && (
-                      <div className="px-4 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        Closes <b>{computedInfo.seedDate}</b> · Due <b>{computedInfo.seedDueDate}</b> · Min: <b>Auto</b>
-                      </div>
-                    )}
+                    {computedInfo && (() => {
+                      const dispClose = seedDate || computedInfo.seedDate;
+                      const dispDue = seedDueDate || computedInfo.seedDueDate;
+                      const dispEff = seedEffPayBy || computedInfo.seedEffPayBy || dispDue;
+                      const diff = Boolean(dispDue && dispEff && dispEff !== dispDue);
+                      return (
+                        <div className="px-4 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          Closes <b>{dispClose}</b> · Due <b>{dispDue}</b>
+                          {diff ? <> · <b style={{ color: 'var(--bl-warn)' }}>Pay by {dispEff}</b></> : null}
+                          {' · '}Min: <b>{seedMinDue.trim() ? `${seedMinDue} ${currency}` : 'Auto'}</b>
+                        </div>
+                      );
+                    })()}
                     <FieldRow
                       label="Opening balance"
                       sub="Computed from entries — confirm or edit"
@@ -1609,23 +1753,66 @@ export function SeedStatementSheet({
                 </>
               ) : (
                 <div className="space-y-3 text-[12px]" data-testid="stage-b-diff">
-                  <div className="font-bold text-[13.5px]">Before / After Diff</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold text-[13.5px]">Before / After Diff (as of {diffResult.diff.asOfDate || today})</div>
+                    {diffResult.diff.totalOwedDelta !== 0 && (
+                      <span
+                        data-testid="stage-b-delta-pill"
+                        className={`bl-chip ${diffResult.diff.totalOwedDelta > 0 ? 'bl-chip-warn' : 'bl-chip-ok'} bl-num`}
+                      >
+                        <Priv on={privacyBlur} mask="••••">
+                          {diffResult.diff.totalOwedDelta > 0 ? '+' : ''}{fmtMoney(diffResult.diff.totalOwedDelta)}
+                        </Priv>
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
                     <div className="rounded-xl p-2.5 space-y-1" style={{ backgroundColor: 'var(--bl-surface-2)' }}>
-                      <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--bl-text-3)' }}>Before</div>
-                      <div>Total owed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.before?.totalOwed || 0)}</Priv></b></div>
+                      <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--bl-text-3)' }}>Before (Today)</div>
+                      <div>Due next: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.dueNextBefore ?? diffResult.before?.closedUnpaidTotal ?? 0)}</Priv></b></div>
+                      <div>Current cycle: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.currentCycleBefore ?? diffResult.before?.currentCycleNet ?? 0)}</Priv></b></div>
+                      <div>Total owed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.totalOwedBefore ?? diffResult.before?.totalOwed ?? 0)}</Priv></b></div>
                       <div>Seed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.openingBalanceSeedBefore || 0)}</Priv></b></div>
-                      <div>Legacy anchor: {diffResult.diff.balanceAnchorBefore ?? 'None'}</div>
+                      <div>Legacy anchor: {diffResult.diff.hadLegacyAnchor ? <b className="bl-num"><Priv on={privacyBlur}>{String(diffResult.diff.balanceAnchorBefore)}</Priv></b> : 'None'}</div>
                     </div>
                     <div className="rounded-xl p-2.5 space-y-1" style={{ backgroundColor: 'var(--bl-accent-soft)' }}>
-                      <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--bl-accent)' }}>After</div>
-                      <div>Total owed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.after?.totalOwed || 0)}</Priv></b></div>
+                      <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--bl-accent)' }}>After (Today)</div>
+                      <div>Due next: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.dueNextAfter ?? diffResult.after?.closedUnpaidTotal ?? 0)}</Priv></b></div>
+                      <div>Current cycle: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.currentCycleAfter ?? diffResult.after?.currentCycleNet ?? 0)}</Priv></b></div>
+                      <div>Total owed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.totalOwedAfter ?? diffResult.after?.totalOwed ?? 0)}</Priv></b></div>
                       <div>Seed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.openingBalanceSeedAfter || 0)}</Priv></b></div>
-                      <div>Legacy anchor: Cleared</div>
+                      {diffResult.diff.seedDueDate && (
+                        <div>Due: <b>{diffResult.diff.seedDueDate}</b></div>
+                      )}
+                      {diffResult.diff.seedEffectivePayByDate && diffResult.diff.seedEffectivePayByDate !== diffResult.diff.seedDueDate && (
+                        <div>Pay by: <b style={{ color: 'var(--bl-warn)' }}>{diffResult.diff.seedEffectivePayByDate}</b></div>
+                      )}
+                      <div>Legacy anchor: <b>Cleared</b></div>
                     </div>
                   </div>
+                  {diffResult.diff.hadLegacyAnchor && (
+                    <div
+                      data-testid="stage-b-anchor-explain"
+                      className="rounded-xl p-3 border text-[11.5px] leading-snug space-y-1"
+                      style={{
+                        backgroundColor: 'var(--bl-warn-soft)',
+                        borderColor: 'color-mix(in srgb, var(--bl-warn) 38%, transparent)',
+                        color: 'var(--bl-text)',
+                      }}
+                    >
+                      <div className="font-bold" style={{ color: 'var(--bl-warn)' }}>Legacy anchor clearing</div>
+                      <div>
+                        Your old pre-seed anchor (<b className="bl-num"><Priv on={privacyBlur}>{String(diffResult.diff.balanceAnchorBefore)}</Priv></b> as of <b>{diffResult.diff.balanceAnchorDateBefore}</b>) is cleared and replaced by the locked <b>{diffResult.diff.seedStatementKey}</b> closing balance (<b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.openingBalanceSeedAfter || 0)}</Priv></b>) plus entries after <b>{diffResult.diff.seedDate}</b>.
+                        {diffResult.diff.totalOwedDelta !== 0 ? (
+                          <> Total Owed changes by <b className="bl-num"><Priv on={privacyBlur}>{diffResult.diff.totalOwedDelta > 0 ? '+' : ''}{fmtMoney(diffResult.diff.totalOwedDelta)}</Priv></b> because the locked seed replaces the estimated back-solved carry.</>
+                        ) : (
+                          <> Total Owed remains unchanged.</>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="bl-card p-3 text-[11.5px]" style={{ color: 'var(--bl-text-2)' }}>
-                    Historical entries excluded before/on seed boundary: <b>{diffResult.diff.excludedHistoricalCount}</b>
+                    Historical entries excluded before/on seed boundary: <b><Priv on={privacyBlur} mask="••">{diffResult.diff.excludedHistoricalCount}</Priv></b>
                   </div>
                   <label className="flex items-start gap-2 text-[11.5px] cursor-pointer pt-1">
                     <input

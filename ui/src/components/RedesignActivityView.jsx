@@ -10,6 +10,7 @@ import {
   Search,
   X,
   MapPin,
+  MapPinOff,
   CheckSquare,
   Square,
   Copy,
@@ -54,6 +55,7 @@ export default function RedesignActivityView({
   onBulkDelete,
   onBulkMoveAccount,
   onBulkChangeCategory,
+  onBulkClearLocation,
   isViewer = false,
   isReadOnly = false,
   billingCtx = null,
@@ -69,21 +71,52 @@ export default function RedesignActivityView({
   const [bulkSubmenu, setBulkSubmenu] = useState(null);
   const [pendingCat, setPendingCat] = useState(categories.order[0] || '');
 
-  const catPills = useMemo(() => ['All', ...(categories.order || [])], [categories.order]);
+  const catPills = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of categories.order || []) {
+      const c = String(raw || '').trim();
+      if (!c || c.toLowerCase() === 'income' || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    for (const tx of entries || []) {
+      if (tx.type === 'income' || tx.isNonPurchase) continue;
+      const c = String(tx.category || '').trim();
+      if (!c || c.toLowerCase() === 'income' || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    return ['All', ...out];
+  }, [categories.order, entries]);
   const catOrder = categories.order || [];
 
   const matchesFilter = (tx) => {
+    if (billingCtx?.billingActive && tx.isFeeOrInterest) return false;
     if (account !== 'all' && tx.account !== account) return false;
-    if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+    if (typeFilter === 'expense' && tx.type !== 'expense') return false;
+    if (typeFilter === 'income') {
+      if (tx.type !== 'income') return false;
+      if (
+        tx.inflowKind === 'cardPayment' ||
+        tx.inflowKind === 'refund' ||
+        tx.isPayment ||
+        tx.isRefund ||
+        tx.isCardEntry ||
+        tx.needsReview
+      ) {
+        return false;
+      }
+    }
     if (onlyLocation && !tx.locationRaw) return false;
     if (placeFilter) {
       const target = placeFilter.toLowerCase();
       if (!(tx.place || '').toLowerCase().includes(target)) return false;
     }
-    if (catFilter !== 'All' && tx.category !== catFilter) return false;
+    if (catFilter !== 'All' && (tx.isNonPurchase || tx.category !== catFilter)) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
-      const hay = `${tx.title} ${tx.seller || ''} ${tx.category} ${tx.subCategory || ''} ${
+      const hay = `${tx.title} ${tx.seller || ''} ${tx.category} ${tx.displayCategory || ''} ${tx.subCategory || ''} ${
         tx.place || ''
       } ${tx.note || ''} ${tx.amount}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -181,7 +214,7 @@ export default function RedesignActivityView({
   }, [selectMode]);
 
   const canInstallmentTx = (tx) => {
-    if (isViewer || selectMode || !onInstallmentsTx || tx.type === 'income' || tx.instPlan) return false;
+    if (isViewer || selectMode || !onInstallmentsTx || tx.type === 'income' || tx.isNonPurchase || tx.instPlan) return false;
     const acc = accounts.find((a) => a.name === tx.account);
     return Boolean(acc) && acc.type !== 'cash';
   };
@@ -302,7 +335,7 @@ export default function RedesignActivityView({
                 className="relative px-3 py-1 text-[11.5px] font-semibold rounded-full shrink-0 z-10 transition-colors"
                 style={{ color: catFilter === cat ? 'var(--tt-accent-fg)' : 'var(--tt-text-2)', backgroundColor: catFilter === cat ? 'transparent' : 'var(--tt-surface-2)' }}
               >
-                {cat}
+                {cat === 'All' ? 'All categories' : cat}
               </button>
             ))}
           </SlidingHighlight>
@@ -326,7 +359,8 @@ export default function RedesignActivityView({
               </div>
               <div className="tt-ts-db-list">
                 {group.items.map((tx) => {
-                  const barColor = tx.type === 'income' ? 'var(--tt-ok)' : getCategoryColor(tx.category, catOrder);
+                  const barColor = tx.isCashAdvance ? 'var(--tt-danger)' : tx.type === 'income' ? 'var(--tt-ok)' : getCategoryColor(tx.category, catOrder);
+                  const catLabel = tx.displayCategory || tx.category;
                   return (
                     <div
                       key={tx.id}
@@ -340,13 +374,15 @@ export default function RedesignActivityView({
                           <div className="flex items-center gap-2 min-w-0">
                             {renderSelectBox(tx)}
                             <strong className="text-[13.5px] truncate">{tx.title}</strong>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0" style={{ background: 'var(--tt-surface-2)', color: 'var(--tt-text-2)' }}>{tx.category}</span>
+                            {catLabel && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0" style={{ background: 'var(--tt-surface-2)', color: 'var(--tt-text-2)' }}>{catLabel}</span>
+                            )}
                           </div>
                           {renderRowActions(tx)}
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11.5px] truncate" style={{ color: 'var(--tt-text-3)' }}>
-                            {tx.account}{tx.subCategory && tx.subCategory !== tx.category ? ` · ${tx.subCategory}` : ''}{tx.place ? ` · ${tx.place}` : ''}
+                            {tx.account}{!tx.isNonPurchase && tx.subCategory && tx.subCategory !== tx.category ? ` · ${tx.subCategory}` : ''}{tx.place ? ` · ${tx.place}` : ''}
                           </span>
                           <strong className={`tt-mono text-[14px] shrink-0 ${tx.type === 'income' ? 'tt-pos' : ''}`}>
                             <Priv on={privacyBlur} mask="••••">{tx.type === 'income' ? '+' : '−'}{formatAmt(tx.origAmount ?? tx.amount)} {currency}</Priv>
@@ -365,7 +401,7 @@ export default function RedesignActivityView({
       <div className="tt-ts-footer">
         <div>
           <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>
-            {hasActiveFilter ? 'Filtered' : 'Period'} Total · {filteredCount} entries
+            {hasActiveFilter ? 'Filtered' : 'Period'} Total · <Priv on={privacyBlur} mask="••">{filteredCount}</Priv> entries
           </div>
           {hasActiveFilter && <button type="button" onClick={clearFilters} className="text-[11px] font-bold underline" style={{ color: 'var(--tt-accent)' }}>Clear filters</button>}
         </div>
@@ -422,7 +458,7 @@ export default function RedesignActivityView({
                 color: catFilter === cat ? 'var(--tt-accent)' : 'var(--tt-text-3)',
               }}
             >
-              {cat}
+              {cat === 'All' ? 'All categories' : cat}
             </button>
           ))}
         </div>
@@ -454,7 +490,7 @@ export default function RedesignActivityView({
                 <div className="min-w-0">
                   <div className="text-[14px] font-semibold truncate">{tx.title}</div>
                   <div className="text-[11px] truncate" style={{ color: 'var(--tt-text-3)' }}>
-                    {tx.category} · {tx.account}{tx.place ? ` · ${tx.place}` : ''}
+                    {tx.displayCategory || tx.category} · {tx.account}{tx.place ? ` · ${tx.place}` : ''}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -473,7 +509,7 @@ export default function RedesignActivityView({
       <div className="tt-at-double-foot">
         <div>
           <span className="text-[10.5px] font-bold uppercase tracking-[0.12em]" style={{ color: 'var(--tt-text-3)' }}>
-            Register Net ({filteredCount} entries)
+            Register Net (<Priv on={privacyBlur} mask="••">{filteredCount}</Priv> entries)
           </span>
           {hasActiveFilter && <button type="button" onClick={clearFilters} className="ml-3 text-[11px] underline" style={{ color: 'var(--tt-accent)' }}>Clear</button>}
         </div>
@@ -534,6 +570,25 @@ export default function RedesignActivityView({
           </button>
         </div>
 
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {placeFilter && (
+            <button type="button" onClick={() => setPlaceFilter('')} className="tt-chip-btn active" style={{ borderRadius: 9999 }}>
+              <MapPin size={11} /> <span>{placeFilter}</span> <X size={11} />
+            </button>
+          )}
+          {catPills.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCatFilter(cat)}
+              className={`tt-chip-btn shrink-0 ${catFilter === cat ? 'active' : ''}`}
+              style={{ borderRadius: 9999 }}
+            >
+              {cat === 'All' ? 'All categories' : cat}
+            </button>
+          ))}
+        </div>
+
         {allFiltered.length === 0 ? (
           <div className="tt-ts-sg-card p-8 text-center text-[13px]" style={{ color: 'var(--tt-text-3)' }}>No entries match your filters.</div>
         ) : (
@@ -542,7 +597,7 @@ export default function RedesignActivityView({
             return (
               <div key={label} className="tt-ts-sg-group">
                 <div className="flex items-center justify-between px-2 pb-1.5">
-                  <span className="tt-ts-sg-head" style={{ padding: 0 }}>{label} · {g.items.length}</span>
+                  <span className="tt-ts-sg-head" style={{ padding: 0 }}>{label} · <Priv on={privacyBlur} mask="••">{g.items.length}</Priv></span>
                   <span className={`tt-mono text-[11.5px] font-bold ${g.net >= 0 ? 'tt-pos' : ''}`} style={{ color: g.net < 0 ? 'var(--tt-text-3)' : undefined }}>
                     <Priv on={privacyBlur} mask="••••">{g.net >= 0 ? '+' : ''}{Math.round(g.net).toLocaleString('en-US')} {currency}</Priv>
                   </span>
@@ -550,14 +605,17 @@ export default function RedesignActivityView({
                 <div className="tt-ts-sg-card">
                   {g.items.map((tx) => {
                     const pct = Math.max(6, Math.round(((tx.origAmount ?? tx.amount) / maxAmt) * 100));
-                    const color = tx.type === 'income' ? 'var(--tt-ok)' : getCategoryColor(tx.category, catOrder);
+                    const color = tx.isCashAdvance ? 'var(--tt-danger)' : tx.type === 'income' ? 'var(--tt-ok)' : getCategoryColor(tx.category, catOrder);
+                    const catLabel = tx.displayCategory || tx.category;
                     return (
                       <div key={tx.id} onClick={() => handleRowTap(tx)} className="tt-ts-sg-row cursor-pointer" style={selectedSet.has(tx.id) ? { background: 'var(--tt-accent-soft)' } : undefined}>
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             {renderSelectBox(tx)}
                             <strong className="text-[13.5px] truncate">{tx.title}</strong>
-                            <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tt-surface-2)', color }}>{tx.category}</span>
+                            {catLabel && (
+                              <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tt-surface-2)', color }}>{catLabel}</span>
+                            )}
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <strong className={`tt-mono text-[13.5px] ${tx.type === 'income' ? 'tt-pos' : ''}`}>
@@ -567,7 +625,7 @@ export default function RedesignActivityView({
                           </div>
                         </div>
                         <div className="tt-ts-sg-dur-track">
-                          <div className="tt-ts-sg-dur-fill" style={{ width: `${pct}%`, background: color }} />
+                          <div className="tt-ts-sg-dur-fill" style={privacyBlur ? { width: '50%', background: 'var(--tt-border-strong)', opacity: 0.45 } : { width: `${pct}%`, background: color }} />
                         </div>
                         <div className="flex justify-between text-[11px] tt-mono" style={{ color: 'var(--tt-text-3)' }}>
                           <span>{tx.date.slice(5)} · {tx.account}</span>
@@ -583,7 +641,7 @@ export default function RedesignActivityView({
         )}
 
         <div className="tt-ts-footer" style={{ borderRadius: 9999, paddingLeft: 20, paddingRight: 20 }}>
-          <span className="text-[12px] font-bold" style={{ color: 'var(--tt-text-2)' }}>{filteredCount} entries</span>
+          <span className="text-[12px] font-bold" style={{ color: 'var(--tt-text-2)' }}><Priv on={privacyBlur} mask="••">{filteredCount}</Priv> entries</span>
           <strong className={`tt-mono text-[17px] ${filteredNet >= 0 ? 'tt-pos' : ''}`}>
             <Priv on={privacyBlur} mask="••••">{filteredNet >= 0 ? '+' : ''}{formatAmt(filteredNet)} {currency}</Priv>
           </strong>
@@ -661,7 +719,7 @@ export default function RedesignActivityView({
                   {selectMode && <td>{renderSelectBox(tx)}</td>}
                   <td className="tt-mono whitespace-nowrap" style={{ fontSize: 11.5, fontWeight: 700 }}>{tx.date}</td>
                   <td className="font-semibold max-w-[180px] truncate">{tx.title}</td>
-                  <td style={{ fontSize: 11.5, color: getCategoryColor(tx.category, catOrder), fontWeight: 700, whiteSpace: 'nowrap' }}>{tx.category}</td>
+                  <td style={{ fontSize: 11.5, color: tx.isCashAdvance ? 'var(--tt-danger)' : getCategoryColor(tx.category, catOrder), fontWeight: 700, whiteSpace: 'nowrap' }}>{tx.displayCategory || tx.category}</td>
                   <td className="text-[11.5px] whitespace-nowrap" style={{ color: 'var(--tt-text-2)' }}>{tx.account}</td>
                   <td className="text-[11px] max-w-[120px] truncate" style={{ color: 'var(--tt-text-3)' }}>{tx.place || '—'}</td>
                   <td className={`tt-mono font-bold whitespace-nowrap ${tx.type === 'income' ? 'tt-pos' : ''}`} style={{ textAlign: 'right' }}>
@@ -675,7 +733,7 @@ export default function RedesignActivityView({
           <tfoot>
             <tr style={{ backgroundColor: 'var(--tt-surface-2)' }}>
               <td colSpan={selectMode ? 6 : 5} className="tt-mono text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>
-                ROWS: {filteredCount}{hasActiveFilter ? ' · FILTERED' : ''}
+                ROWS: <Priv on={privacyBlur} mask="••">{filteredCount}</Priv>{hasActiveFilter ? ' · FILTERED' : ''}
                 {hasActiveFilter && <button type="button" onClick={clearFilters} className="ml-3 underline" style={{ color: 'var(--tt-accent)' }}>RESET</button>}
               </td>
               <td colSpan={!isViewer && !selectMode ? 2 : 1} className={`tt-mono text-[13px] font-extrabold whitespace-nowrap ${filteredNet >= 0 ? 'tt-pos' : ''}`} style={{ textAlign: 'right' }}>
@@ -757,10 +815,11 @@ export default function RedesignActivityView({
                 )}
 
                 {!isViewer && (
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     <button type="button" disabled={selectedIds.length === 0 || accounts.length < 2} onClick={() => setBulkSubmenu((s) => (s === 'account' ? null : 'account'))} className="tt-btn tt-btn--secondary tt-btn--sm"><ArrowRightLeft size={14} /> <span>Move</span></button>
-                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { if (!pendingCat && categories.order.length) setPendingCat(categories.order[0]); setBulkSubmenu((s) => (s === 'category' ? null : 'category')); }} className="tt-btn tt-btn--secondary tt-btn--sm"><Tag size={14} /> <span>Category</span></button>
-                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { onBulkDelete(selectedIds); exitSelectMode(); }} className="tt-btn tt-btn--danger tt-btn--sm"><Trash2 size={14} /> <span>Delete</span></button>
+                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { if (!pendingCat && categories.order.length) setPendingCat(categories.order[0]); setBulkSubmenu((s) => (s === 'category' ? null : 'category')); }} className="tt-btn tt-btn--secondary tt-btn--sm"><Tag size={14} /> <span>Cat</span></button>
+                    <button type="button" data-testid="bulk-clear-location" disabled={!entries.some((tx) => selectedSet.has(tx.id) && tx.locationRaw)} onClick={() => { onBulkClearLocation?.(selectedIds); exitSelectMode(); }} className="tt-btn tt-btn--secondary tt-btn--sm" title="Remove location from selected"><MapPinOff size={14} /> <span>Loc</span></button>
+                    <button type="button" disabled={selectedIds.length === 0} onClick={() => { onBulkDelete(selectedIds); exitSelectMode(); }} className="tt-btn tt-btn--danger tt-btn--sm"><Trash2 size={14} /> <span>Del</span></button>
                   </div>
                 )}
               </motion.div>

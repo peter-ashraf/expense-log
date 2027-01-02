@@ -296,7 +296,7 @@ export default function SwipeableTxRow({
           </div>
 
           <div className="flex items-center gap-1.5 text-[11px] truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            {!isIncome && !tx.category ? (
+            {!isIncome && !tx.isNonPurchase && !tx.category ? (
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
                 style={{
@@ -309,7 +309,11 @@ export default function SwipeableTxRow({
               </span>
             ) : (
               <span className="truncate">
-                {isIncome ? 'Income' : `${tx.category} · ${tx.subCategory || tx.sub || ''}`}
+                {tx.isNonPurchase
+                  ? (tx.displayCategory || (isIncome ? 'Income' : 'Charge'))
+                  : isIncome
+                    ? 'Income'
+                    : `${tx.category} · ${tx.subCategory || tx.sub || ''}`}
               </span>
             )}
             {accounts.length > 1 && tx.account && (

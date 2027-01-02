@@ -258,5 +258,16 @@ ok(m.planPayDay({}, 20) === 20 && m.planPayDay({}, 0) === 1 && m.planPayDay({ pa
   ok(c.due === 0 && !c.overdue, `balance <= 0: nothing due (${c.due})`);
 }
 
+// Fix Round 2: validateFirstBillDate & classifyInflow refinements
+{
+  const bad = m.validateFirstBillDate('2027-01', 8, 15, '2026-12-20');
+  ok(!bad.ok && bad.firstDate === '2026-12-15' && bad.suggestedStart === '2027-02' && bad.suggestedDate === '2027-01-15', `validateFirstBillDate catches payDay before purchase: ${bad.firstDate} < 2026-12-20 -> ${bad.suggestedStart} (${bad.suggestedDate})`);
+  const good = m.validateFirstBillDate('2027-01', 8, 8, '2026-12-20');
+  ok(good.ok && good.firstDate === '2027-01-08', 'validateFirstBillDate accepts firstDate >= purchaseDate');
+  ok(m.classifyInflow({ type: 'Income', description: 'Bank settlement', category: 'Income' }, { accountType: 'cash' }) === 'cardPayment', 'classifyInflow treats settlement as cardPayment');
+  ok(m.classifyInflow({ type: 'Income', description: 'Credit adjustment', category: 'Income' }, { accountType: 'cash' }) === 'refund', 'classifyInflow treats adjustment as refund');
+  ok(m.classifyInflow({ type: 'Income', description: 'Salary', category: 'Salary' }, { accountType: 'cash' }) === 'realIncome', 'classifyInflow keeps Salary as realIncome');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

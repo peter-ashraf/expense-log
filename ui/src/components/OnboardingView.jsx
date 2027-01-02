@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Link2, Eye, ArrowRight, ExternalLink, ClipboardPaste } from 'lucide-react';
-import { toast } from 'sonner';
+import { appToast as toast } from '../lib/motionConfig';
 import { isPreviewIsolatedEnv, parseViewLink, store, VLINK_KEY, viewLinkUrl } from '../lib/bridge';
 import PreviewBanner from './billing/PreviewBanner';
 
