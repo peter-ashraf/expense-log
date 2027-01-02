@@ -3221,5 +3221,94 @@ await check('35. QA #2/#4/#8: anchor diff, Stage B today preview, JSON backup ro
   }
 });
 
+await check('Round 2: Stage B preserves existing pay-by override and saveInstallment rejects payDay before purchase date', async () => {
+  resetLocal();
+  const card = billing.createCardConfig({
+    id: 'c-r2',
+    name: 'Platinum Card',
+    accountName: 'Platinum Card',
+    cutoffDay: 8,
+    dueDay: 5,
+    dueMonthOffset: 1,
+    creditLimit: 15000000,
+  });
+  seedRemoteStore(makeBaseServer({
+    accounts: [
+      { name: 'Platinum Card', type: 'card', limit: 0, archived: false, closingDay: 8, creditLimit: 150000, dueDays: 28 },
+      { name: 'Cash', type: 'cash', limit: 0, archived: false },
+    ],
+    entries: [
+      { id: 'r2-buy', date: '2026-12-20', description: 'Laptop', amount: 1200, type: 'Expense', category: 'Shopping', sub: 'Electronics', account: 'Platinum Card' },
+    ],
+    prefs: { schemaVersion: 2, billingCards: [card] },
+    billingStatements: [
+      { key: '2026-12', cardId: 'c-r2', effectivePayByDate: '2027-01-04', bankTotalDue: null, locked: false, needsReconciliation: false },
+    ],
+    billingLedgerMeta: [
+      { entryId: 'r2-buy', cardId: 'c-r2', txType: 'purchase', statementKey: '2027-01', transactionDate: '2026-12-20' },
+    ],
+  }));
+  await store.init();
+  await store.connect({ demo: true });
+  try {
+    // Stage B preview & apply preserve saved effectivePayByDate override (2027-01-04) vs nominal due (2027-01-05)
+    const prev = store.previewStageBSeedSetup({
+      cardId: 'c-r2',
+      seedStatementKey: '2026-12',
+      seedDate: '2026-12-08',
+      seedDueDate: '2027-01-05',
+      seedEffectivePayByDate: null,
+      openingBalanceSeed: 500000,
+      asOfDate: '2026-12-31',
+    });
+    assert.equal(prev.diff.seedDueDate, '2027-01-05');
+    assert.equal(prev.diff.seedEffectivePayByDate, '2027-01-04');
+    const prevDec = prev.after.statements.find((s) => s.key === '2026-12');
+    assert.equal(prevDec.dueDate, '2027-01-05');
+    assert.equal(prevDec.effectivePayByDate, '2027-01-04');
+
+    store.applyStageBSeedSetup({
+      cardId: 'c-r2',
+      confirmed: true,
+      seedStatementKey: '2026-12',
+      seedDate: '2026-12-08',
+      seedDueDate: '2027-01-05',
+      seedEffectivePayByDate: null,
+      openingBalanceSeed: 500000,
+    });
+    const afterSum = store.getBillingSummary('c-r2', '2026-12-31');
+    const afterDec = afterSum.statements.find((s) => s.key === '2026-12');
+    assert.equal(afterDec.dueDate, '2027-01-05');
+    assert.equal(afterDec.effectivePayByDate, '2027-01-04');
+
+    // saveInstallment rejects explicit payDay placing first installment before purchase date (2026-12-15 < 2026-12-20)
+    assert.throws(() => store.saveInstallment({
+      id: 'r2-bad-plan',
+      entryId: 'r2-buy',
+      label: 'Laptop',
+      account: 'Platinum Card',
+      principal: 1200,
+      months: 6,
+      start: '2027-01',
+      payDay: 15,
+    }), /cannot be before purchase date/i);
+
+    // Accepting suggestedStart 2027-02 (first bill 2027-01-15 >= 2026-12-20) succeeds
+    const okId = store.saveInstallment({
+      id: 'r2-ok-plan',
+      entryId: 'r2-buy',
+      label: 'Laptop',
+      account: 'Platinum Card',
+      principal: 1200,
+      months: 6,
+      start: '2027-02',
+      payDay: 15,
+    });
+    assert.equal(okId, 'r2-ok-plan');
+  } finally {
+    await store.disconnect();
+  }
+});
+
 console.log(`\nBilling tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

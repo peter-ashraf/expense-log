@@ -785,7 +785,7 @@ export function UnifiedCardEditorSheet({
                   </Section>
 
                   {existingCard?.id && (
-                    <Section footer={existingOverrides.length ? `Saved overrides: ${existingOverrides.map((o) => `${o.key} → ${o.effectivePayByDate}`).join(', ')}` : 'Override weekend/holiday pay-by dates per statement.'}>
+                    <Section footer={existingOverrides.length ? `Saved pay-by overrides: ${existingOverrides.map((o) => `${o.key} → ${o.effectivePayByDate}`).join(', ')}` : 'Override weekend/holiday pay-by dates per statement.'}>
                       <details>
                         <summary className="px-4 py-2.5 text-[12.5px] font-medium cursor-pointer flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
                           <Calendar size={14} style={{ color: '#0EA5E9' }} />
@@ -1412,6 +1412,19 @@ export function SeedStatementSheet({
     const period = billing.statementPeriod(key, card);
     const sum = byCardId?.[card.id] || null;
     const stmt = sum?.statements?.find((s) => s.key === key) || null;
+    const savedMeta = statements?.[`${card.id}:${key}`] || statements?.[key] || null;
+    const existingSeedMatch = card.seedStatementKey === key;
+    const nominalDue = (existingSeedMatch && billing.isValidIsoDate(card.seedDueDate))
+      ? card.seedDueDate
+      : (stmt?.dueDate || period.dueDate);
+    const effPayBy =
+      (billing.isValidIsoDate(savedMeta?.effectivePayByDate) && savedMeta.effectivePayByDate) ||
+      (billing.isValidIsoDate(stmt?.effectivePayByDate) && stmt.effectivePayByDate) ||
+      (existingSeedMatch && billing.isValidIsoDate(card.seedEffectivePayByDate) && card.seedEffectivePayByDate) ||
+      nominalDue;
+    const closeDate = (existingSeedMatch && billing.isValidIsoDate(card.seedDate))
+      ? card.seedDate
+      : (stmt?.periodEnd || period.periodEnd);
     const computedPiasters = stmt
       ? (stmt.calculatedTotalDue !== undefined ? stmt.calculatedTotalDue : stmt.totalDue)
       : 0;
@@ -1419,9 +1432,9 @@ export function SeedStatementSheet({
       period,
       computedPiasters,
       openingBalStr: billing.fromPiasters(computedPiasters).toFixed(2),
-      seedDate: period.periodEnd,
-      seedDueDate: period.dueDate,
-      seedEffPayBy: period.dueDate,
+      seedDate: closeDate,
+      seedDueDate: nominalDue,
+      seedEffPayBy: effPayBy,
     };
   };
 
@@ -1487,7 +1500,7 @@ export function SeedStatementSheet({
   const computedInfo = useMemo(() => {
     if (!selectedCard || !billing.isValidStatementKey(seedKey)) return null;
     return computePrefillFor(selectedCard, seedKey);
-  }, [selectedCard, seedKey, byCardId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedCard, seedKey, byCardId, statements]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handlePreview = () => {
     if (!selectedCard) return toast.error('Select a card first.');
@@ -1606,11 +1619,19 @@ export function SeedStatementSheet({
                         placeholder="2026-12"
                       />
                     </FieldRow>
-                    {computedInfo && (
-                      <div className="px-4 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        Closes <b>{computedInfo.seedDate}</b> · Due <b>{computedInfo.seedDueDate}</b> · Min: <b>Auto</b>
-                      </div>
-                    )}
+                    {computedInfo && (() => {
+                      const dispClose = seedDate || computedInfo.seedDate;
+                      const dispDue = seedDueDate || computedInfo.seedDueDate;
+                      const dispEff = seedEffPayBy || computedInfo.seedEffPayBy || dispDue;
+                      const diff = Boolean(dispDue && dispEff && dispEff !== dispDue);
+                      return (
+                        <div className="px-4 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          Closes <b>{dispClose}</b> · Due <b>{dispDue}</b>
+                          {diff ? <> · <b style={{ color: 'var(--bl-warn)' }}>Pay by {dispEff}</b></> : null}
+                          {' · '}Min: <b>{seedMinDue.trim() ? `${seedMinDue} ${currency}` : 'Auto'}</b>
+                        </div>
+                      );
+                    })()}
                     <FieldRow
                       label="Opening balance"
                       sub="Computed from entries — confirm or edit"
@@ -1760,6 +1781,12 @@ export function SeedStatementSheet({
                       <div>Current cycle: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.currentCycleAfter ?? diffResult.after?.currentCycleNet ?? 0)}</Priv></b></div>
                       <div>Total owed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.totalOwedAfter ?? diffResult.after?.totalOwed ?? 0)}</Priv></b></div>
                       <div>Seed: <b className="bl-num"><Priv on={privacyBlur}>{fmtMoney(diffResult.diff.openingBalanceSeedAfter || 0)}</Priv></b></div>
+                      {diffResult.diff.seedDueDate && (
+                        <div>Due: <b>{diffResult.diff.seedDueDate}</b></div>
+                      )}
+                      {diffResult.diff.seedEffectivePayByDate && diffResult.diff.seedEffectivePayByDate !== diffResult.diff.seedDueDate && (
+                        <div>Pay by: <b style={{ color: 'var(--bl-warn)' }}>{diffResult.diff.seedEffectivePayByDate}</b></div>
+                      )}
                       <div>Legacy anchor: <b>Cleared</b></div>
                     </div>
                   </div>
@@ -1785,7 +1812,7 @@ export function SeedStatementSheet({
                     </div>
                   )}
                   <div className="bl-card p-3 text-[11.5px]" style={{ color: 'var(--bl-text-2)' }}>
-                    Historical entries excluded before/on seed boundary: <b>{diffResult.diff.excludedHistoricalCount}</b>
+                    Historical entries excluded before/on seed boundary: <b><Priv on={privacyBlur} mask="••">{diffResult.diff.excludedHistoricalCount}</Priv></b>
                   </div>
                   <label className="flex items-start gap-2 text-[11.5px] cursor-pointer pt-1">
                     <input

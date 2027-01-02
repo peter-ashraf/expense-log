@@ -74,6 +74,30 @@ export function billDate(key, closingDay, payDay) {
   const d = on(key);
   return d <= closeDate(key, closingDay) ? d : on(addMonths(key, -1));
 }
+export function validateFirstBillDate(startKey, closingDay, payDay, purchaseDate) {
+  const firstDate = billDate(startKey, closingDay, payDay);
+  if (!purchaseDate || !/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) || !firstDate) {
+    return { ok: true, firstDate, purchaseDate: purchaseDate || '', suggestedStart: startKey, suggestedDate: firstDate };
+  }
+  if (firstDate >= purchaseDate) {
+    return { ok: true, firstDate, purchaseDate, suggestedStart: startKey, suggestedDate: firstDate };
+  }
+  let suggestedStart = startKey;
+  for (let i = 1; i <= 12; i++) {
+    const cand = addMonths(startKey, i);
+    if (billDate(cand, closingDay, payDay) >= purchaseDate) {
+      suggestedStart = cand;
+      break;
+    }
+  }
+  return {
+    ok: false,
+    firstDate,
+    purchaseDate,
+    suggestedStart,
+    suggestedDate: billDate(suggestedStart, closingDay, payDay),
+  };
+}
 // The payment day a plan uses (what the convert sheet shows as its default too): its own, else the closing day, else 1.
 export const planPayDay = (plan, closingDay) => validDay(plan && plan.payDay) || validDay(closingDay) || 1;
 
@@ -220,13 +244,13 @@ export const planOfEntryId = (id) => { const m = /^inst-(.+)-(\d+|fee|payoff|set
 //   REFUND: any other Income on the card (a merchant refund such as "Amazon Marketpl", "Refund", plain income...). It
 //     lowers the cycle it is dated in.
 // A converted original (`converted`, or the entryId of a plan, as monthTotals does) is skipped.
-const PAYMENT_RE = /(?:card|credit card|statement|bill)\s+payment|سداد/i;
+const PAYMENT_RE = /(?:card|credit card|statement|bill)\s+payment|سداد|\bsettlement\b|تسوية/i;
 export const isCardCredit = (e) => e.type === 'Income';
 export const DEFAULT_DUE_DAYS = 25;
 export const dueDaysOf = (account) => { const n = Math.round(Number(account && account.dueDays)); return n >= 1 && n <= 60 ? n : DEFAULT_DUE_DAYS; };
 // A card credit that pays a statement (payment wording in category / sub / description); every other card Income is a refund.
 export const isPayment = (e) => isCardCredit(e) && [e.category, e.sub, e.description].some((t) => PAYMENT_RE.test(String(t || '')));
-const REFUND_RE = /\b(refund|cashback|reversal|chargeback|return(?:ed)?)\b|استرداد|مرتجع/i;
+const REFUND_RE = /\b(refund|cashback|reversal|chargeback|return(?:ed)?|adjustment)\b|credit\s*memo|استرداد|مرتجع/i;
 // A card credit that gives money back for a purchase (it lowers the cycle it is dated in): any Income that is not a payment.
 export const isRefund = (e) => isCardCredit(e) && !isPayment(e);
 // Classifies an Income entry as 'cardPayment', 'refund', 'realIncome', or null (non-income / converted).

@@ -253,34 +253,19 @@ export default function App() {
   );
 
   // Sync active month with available store months
-  const monthsList = useMemo(() => {
+  const monthKeys = useMemo(() => {
     const raw = (view.months || []).slice();
     const cur = util.currentKey();
     if (!raw.includes(cur)) raw.push(cur);
-    return raw
-      .sort()
-      .reverse()
-      .map((key) => {
-        const m = view.by?.[key] || { entries: [], spent: 0, income: 0, start: 0, available: 0 };
-        return {
-          key,
-          label: util.keyLabel(key),
-          short: util.keyShort(key),
-          count: m.entries.length,
-          spent: m.spent,
-          income: m.income,
-          start: m.start,
-          available: m.available,
-        };
-      });
+    return raw.sort().reverse();
   }, [view]);
 
   const activeMonthKey = useMemo(() => {
-    if (month && monthsList.some((m) => m.key === month)) return month;
+    if (month && monthKeys.includes(month)) return month;
     const now = util.currentKey();
-    if (monthsList.some((m) => m.key === now)) return now;
-    return monthsList[0]?.key || now;
-  }, [month, monthsList]);
+    if (monthKeys.includes(now)) return now;
+    return monthKeys[0] || now;
+  }, [month, monthKeys]);
 
   useEffect(() => {
     if (account !== 'all' && !liveAccounts.some((a) => a.name === account)) {
@@ -420,6 +405,44 @@ export default function App() {
   });
 
   const enrichedAllEntriesUi = billingCtx.enrichedEntries;
+
+  const monthsList = useMemo(() => {
+    const byMonthUi = new Map();
+    for (const tx of enrichedAllEntriesUi) {
+      if (account !== 'all' && tx.account !== account) continue;
+      const mk = String(tx.date || '').slice(0, 7);
+      if (!mk) continue;
+      if (!byMonthUi.has(mk)) byMonthUi.set(mk, []);
+      byMonthUi.get(mk).push(tx);
+    }
+    return monthKeys.map((key) => {
+      const sc = scopedMonth(view, key, account);
+      const list = byMonthUi.get(key) || [];
+      const spent = billingCtx.billingActive
+        ? Math.round(
+            list
+              .filter((tx) => tx.type === 'expense' && !tx.isNonPurchase)
+              .reduce((s, tx) => s + (Number(tx.amount) || 0), 0) * 100
+          ) / 100
+        : (sc.spent || 0);
+      const realIncome = sc.realIncome ?? sc.income ?? 0;
+      const net = Math.round((realIncome - spent) * 100) / 100;
+      const count = billingCtx.billingActive
+        ? list.filter((tx) => !tx.isFeeOrInterest).length
+        : (sc.entries?.length || 0);
+      return {
+        key,
+        label: util.keyLabel(key),
+        short: util.keyShort(key),
+        count,
+        spent,
+        income: realIncome,
+        net,
+        start: sc.start || 0,
+        available: sc.available || 0,
+      };
+    });
+  }, [monthKeys, view, account, enrichedAllEntriesUi, billingCtx.billingActive]);
 
   const scoped = useMemo(
     () => scopedMonth(view, activeMonthKey, account),
@@ -880,6 +903,7 @@ export default function App() {
                   month={activeMonthKey}
                   setMonth={setMonth}
                   months={monthsList}
+                  account={account}
                   syncStatus={state.status}
                   pendingCount={state.queue?.length || 0}
                   onSync={() => syncNow()}
@@ -1029,6 +1053,7 @@ export default function App() {
                   month={activeMonthKey}
                   months={monthsList}
                   account={account}
+                  accounts={mappedAccounts}
                   allEntries={enrichedAllEntriesUi}
                   monthEntries={enrichedScopedEntriesUi}
                   catOrder={view.categories?.order || []}

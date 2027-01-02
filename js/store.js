@@ -1029,6 +1029,16 @@ function prepareInstallmentSave(plan, { generate = true } = {}, v = view()) {
       }
     }
   }
+  if (data.payDay > 0 && !data.closed && data.entryId) {
+    const orig = findEntry(v, data.entryId);
+    if (orig && orig.date) {
+      const cd = cardClosing(v, data.account);
+      const check = inst.validateFirstBillDate(data.start, cd, data.payDay, orig.date);
+      if (!check.ok) {
+        throw new Error(`First installment (${check.firstDate}) cannot be before purchase date (${orig.date}). Move start to ${check.suggestedStart} or pick a later payment day.`);
+      }
+    }
+  }
   return { id, data };
 }
 
@@ -2913,20 +2923,37 @@ export function previewStageBSeedSetup({
   const acc = v.accounts.find((a) => cardMatchesAccount(card, a.name));
   const evalDate = billing.isValidIsoDate(asOfDate) ? asOfDate : billing.cairoTodayStr();
   const before = getBillingSummary(card.id, evalDate);
+  const existingMeta = S.billing.statements[`${card.id}:${seedStatementKey}`] || S.billing.statements[seedStatementKey] || null;
+  const resolvedEffPayBy = billing.isValidIsoDate(seedEffectivePayByDate)
+    ? seedEffectivePayByDate
+    : (billing.isValidIsoDate(existingMeta?.effectivePayByDate) ? existingMeta.effectivePayByDate : null);
   const patchedCard = billing.updateCardConfig(card, {
     seedStatementKey,
     seedDate: seedDate || null,
     seedDueDate: seedDueDate || null,
-    seedEffectivePayByDate: seedEffectivePayByDate || null,
+    seedEffectivePayByDate: resolvedEffPayBy,
     seedMinimumDue,
     openingBalanceSeed,
   });
+  const seedPeriod = billing.statementPeriod(patchedCard.seedStatementKey, patchedCard);
+  const nominalDue = patchedCard.seedDueDate || seedPeriod.dueDate;
+  const effDue = resolvedEffPayBy || nominalDue;
   const inputs = buildBillingInputs(card.id, evalDate);
   const after = billing.computeCardBilling({
     ...inputs,
     card: patchedCard,
     asOfDate: evalDate,
     legacyAnchor: null,
+    statementMeta: {
+      ...(inputs.statementMeta || {}),
+      [`${card.id}:${patchedCard.seedStatementKey}`]: {
+        ...(existingMeta || {}),
+        key: patchedCard.seedStatementKey,
+        cardId: card.id,
+        effectivePayByDate: effDue,
+        locked: true,
+      },
+    },
   });
   const hadLegacyAnchor = Boolean(
     acc && acc.balanceAnchorDate && acc.balanceAnchor !== null && acc.balanceAnchor !== ''
@@ -2952,6 +2979,8 @@ export function previewStageBSeedSetup({
       totalOwedDelta: after.totalOwed - before.totalOwed,
       seedStatementKey: patchedCard.seedStatementKey,
       seedDate: patchedCard.seedDate,
+      seedDueDate: nominalDue,
+      seedEffectivePayByDate: effDue,
       excludedHistoricalCount: after.excludedHistoricalIds.length,
     },
   };
@@ -2972,11 +3001,15 @@ export function applyStageBSeedSetup({
   if (confirmed !== true) throw new Error('Explicit confirmation required to apply Stage B seed statement.');
   const card = S.billing.cards.find((c) => c.id === cardId);
   if (!card) throw new Error(`Card ${cardId} not found.`);
+  const existingMeta = S.billing.statements[`${card.id}:${seedStatementKey}`] || S.billing.statements[seedStatementKey] || null;
+  const resolvedEffPayBy = billing.isValidIsoDate(seedEffectivePayByDate)
+    ? seedEffectivePayByDate
+    : (billing.isValidIsoDate(existingMeta?.effectivePayByDate) ? existingMeta.effectivePayByDate : null);
   const updated = billing.updateCardConfig(card, {
     seedStatementKey,
     seedDate: seedDate || null,
     seedDueDate: seedDueDate || null,
-    seedEffectivePayByDate: seedEffectivePayByDate || null,
+    seedEffectivePayByDate: resolvedEffPayBy,
     seedMinimumDue,
     openingBalanceSeed,
   });

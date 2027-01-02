@@ -196,7 +196,7 @@ export default function BillingActivitySection({
             <AlertTriangle size={15} className="shrink-0" style={{ color: 'var(--bl-warn)' }} />
             <div className="min-w-0">
               <div className="text-[12.5px] font-extrabold truncate" style={{ color: 'var(--bl-text)' }}>
-                {needsReviewCount} {needsReviewCount === 1 ? 'entry needs' : 'entries need'} review
+                <Priv on={privacyBlur} mask="••">{needsReviewCount}</Priv> {needsReviewCount === 1 ? 'entry needs' : 'entries need'} review
               </div>
               <div className="text-[10.5px] truncate" style={{ color: 'var(--bl-text-2)' }}>
                 Reclassify payments, move statements &amp; preview Due Next
@@ -327,7 +327,7 @@ export default function BillingActivitySection({
             {hasStatementFilter && (
               <div className="flex items-center justify-between gap-2 px-1 text-[11px]" style={{ color: 'var(--bl-text-2)' }}>
                 <span>
-                  {totalStatementMatches} matching {totalStatementMatches === 1 ? 'entry' : 'entries'}
+                  <Priv on={privacyBlur} mask="••">{totalStatementMatches}</Priv> matching {totalStatementMatches === 1 ? 'entry' : 'entries'}
                 </span>
                 <button
                   type="button"
@@ -370,6 +370,11 @@ export default function BillingActivitySection({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <h3 className="text-[13px] font-extrabold">{g.dueLabel}</h3>
+                        {g.datesDiffer && g.payByLabel && (
+                          <span className="bl-chip bl-chip-warn" data-testid={`stmt-group-payby-${g.statementKey}`}>
+                            {g.payByLabel}
+                          </span>
+                        )}
                         <span className={`bl-chip ${statusChipCls(g.status)}`}>
                           {g.status === 'Locked' && <Lock size={9} />}
                           {g.status}
@@ -413,6 +418,7 @@ export default function BillingActivitySection({
                                   {tx.title}
                                 </span>
                                 {tx.dueChip && <span className="bl-chip bl-chip-accent">{tx.dueChip}</span>}
+                                {tx.payByChip && <span className="bl-chip bl-chip-warn">{tx.payByChip}</span>}
                                 {tx.isCashAdvance && <span className="bl-chip bl-chip-danger">Cash advance</span>}
                                 {tx.txType === 'fee' && <span className="bl-chip bl-chip-warn">Fee</span>}
                                 {tx.txType === 'interest' && <span className="bl-chip bl-chip-warn">Interest</span>}
@@ -686,7 +692,7 @@ export default function BillingActivitySection({
           {/* Confirmed fees & interest */}
           <div className="bl-card overflow-hidden">
             <div className="px-3.5 py-2 border-b text-[10.5px] font-bold uppercase tracking-wider" style={{ borderColor: 'var(--bl-border)', color: 'var(--bl-text-3)' }}>
-              Confirmed entries ({feesLedger.confirmedFees.length})
+              Confirmed entries (<Priv on={privacyBlur} mask="••">{feesLedger.confirmedFees.length}</Priv>)
             </div>
             {feesLedger.confirmedFees.length === 0 ? (
               <div className="p-5 text-center text-[12px]" style={{ color: 'var(--bl-text-3)' }}>

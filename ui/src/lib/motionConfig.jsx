@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import NumberFlow from '@number-flow/react';
@@ -196,6 +196,7 @@ export const appToast = Object.assign(
 export function DynamicIslandToaster({ isRedesign = false }) {
   const { speedNum, prefersReducedMotion } = useAnimSpeed();
   const [island, setIsland] = useState(null);
+  const [dockPlacement, setDockPlacement] = useState('default'); // 'default' | 'top-safe' | 'bottom-safe'
   const timerRef = useRef(null);
   const handledIdRef = useRef(null);
 
@@ -225,19 +226,46 @@ export function DynamicIslandToaster({ isRedesign = false }) {
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (!island || typeof document === 'undefined') {
+      setDockPlacement('default');
+      return;
+    }
+    const sheets = Array.from(document.querySelectorAll('[role="dialog"], .tt-modal-sheet'));
+    const visible = sheets.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    if (visible.length === 0) {
+      setDockPlacement('default');
+      return;
+    }
+    const topMost = visible[visible.length - 1].getBoundingClientRect();
+    setDockPlacement(topMost.top >= 56 ? 'top-safe' : 'bottom-safe');
+  }, [island]);
+
+  const isBottomDock = dockPlacement === 'bottom-safe';
+  const layerStyle =
+    dockPlacement === 'bottom-safe'
+      ? { paddingBottom: 'calc(var(--safe-b, env(safe-area-inset-bottom, 0px)) + 84px)' }
+      : dockPlacement === 'top-safe'
+        ? { paddingTop: 'max(8px, var(--safe-t, env(safe-area-inset-top, 0px)))' }
+        : { paddingTop: 'var(--toast-top, max(12px, var(--safe-t, env(safe-area-inset-top, 0px))))' };
+
   const content = (
     <div
       data-testid="toast-layer"
-      className="fixed inset-x-0 top-0 z-[9999] flex justify-center px-4 pointer-events-none"
-      style={{ paddingTop: 'var(--toast-top, max(12px, var(--safe-t, env(safe-area-inset-top, 0px))))' }}
+      data-toast-placement={dockPlacement}
+      className={`fixed inset-x-0 ${isBottomDock ? 'bottom-0' : 'top-0'} z-[9999] flex justify-center px-4 pointer-events-none`}
+      style={layerStyle}
     >
       <AnimatePresence>
         {island && (
           <motion.div
             key={island.id}
-            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.72 }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: isBottomDock ? 22 : -22, scale: 0.72 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16, scale: 0.78 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: isBottomDock ? 16 : -16, scale: 0.78 }}
             transition={
               prefersReducedMotion
                 ? { duration: 0.15 }

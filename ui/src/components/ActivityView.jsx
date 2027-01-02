@@ -112,7 +112,20 @@ function LegacyActivityView({
   const matchesFilter = (tx) => {
     if (billingCtx?.billingActive && tx.isFeeOrInterest) return false;
     if (account !== 'all' && tx.account !== account) return false;
-    if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+    if (typeFilter === 'expense' && tx.type !== 'expense') return false;
+    if (typeFilter === 'income') {
+      if (tx.type !== 'income') return false;
+      if (
+        tx.inflowKind === 'cardPayment' ||
+        tx.inflowKind === 'refund' ||
+        tx.isPayment ||
+        tx.isRefund ||
+        tx.isCardEntry ||
+        tx.needsReview
+      ) {
+        return false;
+      }
+    }
     if (onlyLocation && !tx.locationRaw) return false;
     if (placeFilter) {
       const target = placeFilter.toLowerCase();
@@ -739,7 +752,7 @@ function LegacyActivityView({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[12px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Total · {filteredCount} {filteredCount === 1 ? 'result' : 'results'}
+                    Total · <Priv on={privacyBlur} mask="••">{filteredCount}</Priv> {filteredCount === 1 ? 'result' : 'results'}
                   </span>
                   <button
                     type="button"

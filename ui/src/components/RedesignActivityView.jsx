@@ -94,7 +94,20 @@ export default function RedesignActivityView({
   const matchesFilter = (tx) => {
     if (billingCtx?.billingActive && tx.isFeeOrInterest) return false;
     if (account !== 'all' && tx.account !== account) return false;
-    if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+    if (typeFilter === 'expense' && tx.type !== 'expense') return false;
+    if (typeFilter === 'income') {
+      if (tx.type !== 'income') return false;
+      if (
+        tx.inflowKind === 'cardPayment' ||
+        tx.inflowKind === 'refund' ||
+        tx.isPayment ||
+        tx.isRefund ||
+        tx.isCardEntry ||
+        tx.needsReview
+      ) {
+        return false;
+      }
+    }
     if (onlyLocation && !tx.locationRaw) return false;
     if (placeFilter) {
       const target = placeFilter.toLowerCase();
@@ -388,7 +401,7 @@ export default function RedesignActivityView({
       <div className="tt-ts-footer">
         <div>
           <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>
-            {hasActiveFilter ? 'Filtered' : 'Period'} Total · {filteredCount} entries
+            {hasActiveFilter ? 'Filtered' : 'Period'} Total · <Priv on={privacyBlur} mask="••">{filteredCount}</Priv> entries
           </div>
           {hasActiveFilter && <button type="button" onClick={clearFilters} className="text-[11px] font-bold underline" style={{ color: 'var(--tt-accent)' }}>Clear filters</button>}
         </div>
@@ -496,7 +509,7 @@ export default function RedesignActivityView({
       <div className="tt-at-double-foot">
         <div>
           <span className="text-[10.5px] font-bold uppercase tracking-[0.12em]" style={{ color: 'var(--tt-text-3)' }}>
-            Register Net ({filteredCount} entries)
+            Register Net (<Priv on={privacyBlur} mask="••">{filteredCount}</Priv> entries)
           </span>
           {hasActiveFilter && <button type="button" onClick={clearFilters} className="ml-3 text-[11px] underline" style={{ color: 'var(--tt-accent)' }}>Clear</button>}
         </div>
@@ -584,7 +597,7 @@ export default function RedesignActivityView({
             return (
               <div key={label} className="tt-ts-sg-group">
                 <div className="flex items-center justify-between px-2 pb-1.5">
-                  <span className="tt-ts-sg-head" style={{ padding: 0 }}>{label} · {g.items.length}</span>
+                  <span className="tt-ts-sg-head" style={{ padding: 0 }}>{label} · <Priv on={privacyBlur} mask="••">{g.items.length}</Priv></span>
                   <span className={`tt-mono text-[11.5px] font-bold ${g.net >= 0 ? 'tt-pos' : ''}`} style={{ color: g.net < 0 ? 'var(--tt-text-3)' : undefined }}>
                     <Priv on={privacyBlur} mask="••••">{g.net >= 0 ? '+' : ''}{Math.round(g.net).toLocaleString('en-US')} {currency}</Priv>
                   </span>
@@ -628,7 +641,7 @@ export default function RedesignActivityView({
         )}
 
         <div className="tt-ts-footer" style={{ borderRadius: 9999, paddingLeft: 20, paddingRight: 20 }}>
-          <span className="text-[12px] font-bold" style={{ color: 'var(--tt-text-2)' }}>{filteredCount} entries</span>
+          <span className="text-[12px] font-bold" style={{ color: 'var(--tt-text-2)' }}><Priv on={privacyBlur} mask="••">{filteredCount}</Priv> entries</span>
           <strong className={`tt-mono text-[17px] ${filteredNet >= 0 ? 'tt-pos' : ''}`}>
             <Priv on={privacyBlur} mask="••••">{filteredNet >= 0 ? '+' : ''}{formatAmt(filteredNet)} {currency}</Priv>
           </strong>
@@ -720,7 +733,7 @@ export default function RedesignActivityView({
           <tfoot>
             <tr style={{ backgroundColor: 'var(--tt-surface-2)' }}>
               <td colSpan={selectMode ? 6 : 5} className="tt-mono text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--tt-text-3)' }}>
-                ROWS: {filteredCount}{hasActiveFilter ? ' · FILTERED' : ''}
+                ROWS: <Priv on={privacyBlur} mask="••">{filteredCount}</Priv>{hasActiveFilter ? ' · FILTERED' : ''}
                 {hasActiveFilter && <button type="button" onClick={clearFilters} className="ml-3 underline" style={{ color: 'var(--tt-accent)' }}>RESET</button>}
               </td>
               <td colSpan={!isViewer && !selectMode ? 2 : 1} className={`tt-mono text-[13px] font-extrabold whitespace-nowrap ${filteredNet >= 0 ? 'tt-pos' : ''}`} style={{ textAlign: 'right' }}>

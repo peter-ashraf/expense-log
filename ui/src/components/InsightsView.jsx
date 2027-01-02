@@ -24,6 +24,8 @@ export default function InsightsView(props) {
       <div className="tt-screen-inner px-4 pt-2 pb-28">
         <BillingInsightsSection
           billingCtx={props.billingCtx}
+          account={props.account}
+          accounts={props.accounts || props.viewData?.accounts || []}
           month={props.month}
           viewData={props.viewData}
           currency={props.currency}
@@ -429,7 +431,7 @@ function LegacyInsightsView({
             Transactions
           </div>
           <div className="text-[20px] font-extrabold tabular-nums mt-0.5">
-            <NumberFlow value={monthEntries.length} format={{ maximumFractionDigits: 0 }} />{' '}
+            <Priv on={privacyBlur} mask="••"><NumberFlow value={monthEntries.length} format={{ maximumFractionDigits: 0 }} /></Priv>{' '}
             <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
               entries
             </span>
@@ -673,7 +675,7 @@ function LegacyInsightsView({
                     <span className={`font-bold`} style={{ color: 'var(--text-primary)' }}>
                       <Priv on={privacyBlur} mask="••••"><NumberFlow value={activePlaceObj.total} format={{ maximumFractionDigits: 2 }} /> {currency}</Priv>
                     </span>{' '}
-                    across {activePlaceObj.count} {activePlaceObj.count === 1 ? 'visit' : 'visits'}
+                    across <Priv on={privacyBlur} mask="••">{activePlaceObj.count}</Priv> {activePlaceObj.count === 1 ? 'visit' : 'visits'}
                   </div>
                 </div>
 
@@ -726,7 +728,7 @@ function LegacyInsightsView({
                   <span className="font-semibold truncate pr-2" style={{ color: 'var(--text-primary)' }}>
                     <Priv on={privacyBlur} mask="••••••">{m.name}</Priv>{' '}
                     <span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
-                      ({m.n}×)
+                      (<Priv on={privacyBlur} mask="•×">{`${m.n}×`}</Priv>)
                     </span>
                   </span>
                   <span className={`font-bold tabular-nums shrink-0`}>

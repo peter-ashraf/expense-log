@@ -605,12 +605,24 @@ export default function BillingHomeCards({
                 </Priv>
               </div>
 
-              <div className="mt-1 text-[9.5px] truncate" style={{ color: 'var(--bl-text-3)' }}>
-                {currentCycle.isCredit
-                  ? 'Credit balance'
-                  : currentCycle.projectedDueDate
-                    ? `Proj. due ${fmtShortDate(currentCycle.projectedDueDate)}`
-                    : 'Open cycle net'}
+              <div className="mt-1 text-[9.5px] leading-snug" style={{ color: 'var(--bl-text-3)' }}>
+                {currentCycle.isCredit ? (
+                  'Credit balance'
+                ) : (currentCycle.projectedNominalDueDate || currentCycle.projectedDueDate) ? (
+                  <>
+                    Proj. due {fmtShortDate(currentCycle.projectedNominalDueDate || currentCycle.projectedDueDate)}
+                    {currentCycle.projectedDatesDiffer && currentCycle.projectedEffectivePayByDate && (
+                      <>
+                        {' · '}
+                        <span style={{ color: 'var(--bl-warn)', fontWeight: 700 }}>
+                          Pay by {fmtShortDate(currentCycle.projectedEffectivePayByDate)}
+                        </span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  'Open cycle net'
+                )}
               </div>
             </div>
 
@@ -681,7 +693,7 @@ export default function BillingHomeCards({
             )}
           </div>
           <span className="inline-flex items-center gap-0.5 text-[10.5px] font-bold shrink-0" style={{ color: 'var(--bl-accent)' }}>
-            <span>{visibleMonthEntries.length}</span>
+            <span><Priv on={privacyBlur} mask="••">{visibleMonthEntries.length}</Priv></span>
             <ChevronRight size={12} />
           </span>
         </button>

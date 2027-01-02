@@ -248,7 +248,7 @@ export default function StatementDetailSheet({
                   className="w-full py-2.5 rounded-xl text-[12px] font-bold border"
                   style={{ borderColor: 'var(--bl-border-strong)', color: 'var(--bl-accent)', backgroundColor: 'var(--bl-surface)' }}
                 >
-                  Inspect counted entries &amp; sum proof ({(statement.entries || []).length})
+                  Inspect counted entries &amp; sum proof (<Priv on={privacyBlur} mask="••">{(statement.entries || []).length}</Priv>)
                 </button>
               )}
 

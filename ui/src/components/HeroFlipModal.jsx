@@ -267,7 +267,7 @@ function BreakdownContent({
               </Priv>
             </span>
             <span className="text-[9px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              {currency} · {data.count} {data.count === 1 ? 'entry' : 'entries'}
+              {currency} · <Priv on={privacyBlur} mask="••">{data.count}</Priv> {data.count === 1 ? 'entry' : 'entries'}
             </span>
           </div>
         </div>

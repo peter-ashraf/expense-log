@@ -5,6 +5,8 @@ import StatementDetailSheet from './StatementDetailSheet';
 
 export default function BillingInsightsSection({
   billingCtx,
+  account = 'all',
+  accounts = [],
   month,
   viewData,
   currency = 'EGP',
@@ -16,7 +18,16 @@ export default function BillingInsightsSection({
   const [mode, setMode] = useState('cycle'); // 'cycle' | 'calendar'
   const [detailStmtKey, setDetailStmtKey] = useState(null);
 
-  const { cards, insightsCard, selectCard, statementBars, calendarSplit, fmtMoney, fmtShortDate } = billingCtx;
+  const { cards, selectedCard, insightsCard, selectCard, statementBars, calendarSplit, fmtMoney, fmtShortDate } = billingCtx;
+  const cashAccounts = (accounts || []).filter((a) => a.type === 'cash' && !a.archived);
+  const isCashSelected = Boolean(billingCtx.isCashSelected);
+  const isAllSelected = !isCashSelected && !selectedCard;
+  const scopeLabel = isCashSelected
+    ? account
+    : selectedCard
+      ? (selectedCard.name || selectedCard.accountName)
+      : 'All accounts';
+  const cycleCardLabel = insightsCard ? (insightsCard.name || insightsCard.accountName) : '';
   const maxVal = Math.max(100, ...statementBars.map((s) => Math.max(0, s.totalDue || 0)));
   const activeStatement = detailStmtKey ? statementBars.find((s) => s.key === detailStmtKey) || null : null;
 
@@ -37,64 +48,116 @@ export default function BillingInsightsSection({
       ? Math.round((beforeGross / (beforeGross + afterGross)) * 100)
       : 50;
 
+  const effectiveMode = isCashSelected ? 'calendar' : mode;
+
   return (
     <div className="space-y-3" data-testid="billing-insights-section">
-      {/* Segmented toggle */}
-      <div className="bl-seg grid-cols-2" role="tablist" aria-label="Insights mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'cycle'}
-          data-testid="insights-mode-cycle"
-          className={mode === 'cycle' ? 'is-active' : ''}
-          onClick={() => setMode('cycle')}
+      {/* Unified scope selector (All / Credit Cards / Cash) */}
+      {(cards.length > 1 || cashAccounts.length > 0) && (
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+          role="tablist"
+          aria-label="Insights scope"
+          data-testid="insights-scope-bar"
         >
-          Billing cycle
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'calendar'}
-          data-testid="insights-mode-calendar"
-          className={mode === 'calendar' ? 'is-active' : ''}
-          onClick={() => setMode('calendar')}
-        >
-          Calendar
-        </button>
-      </div>
-
-      {/* Card selector if multiple cards */}
-      {cards.length > 1 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {cards.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                selectCard(c.accountName || c.name);
-                setDetailStmtKey(null);
-              }}
-              className={`bl-pill ${insightsCard?.id === c.id ? 'is-active' : ''}`}
-            >
-              {c.name || c.accountName}
-            </button>
-          ))}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isAllSelected}
+            data-testid="insights-scope-all"
+            onClick={() => {
+              selectCard('all');
+              setDetailStmtKey(null);
+            }}
+            className={`bl-pill shrink-0 ${isAllSelected ? 'is-active' : ''}`}
+          >
+            All
+          </button>
+          {cards.map((c) => {
+            const accName = c.accountName || c.name;
+            const active = !isCashSelected && selectedCard?.id === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`insights-scope-${c.id}`}
+                onClick={() => {
+                  selectCard(accName);
+                  setDetailStmtKey(null);
+                }}
+                className={`bl-pill shrink-0 ${active ? 'is-active' : ''}`}
+              >
+                {c.name || accName}
+              </button>
+            );
+          })}
+          {cashAccounts.map((ca) => {
+            const active = isCashSelected && String(account).toLowerCase() === String(ca.name).toLowerCase();
+            return (
+              <button
+                key={ca.name}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`insights-scope-cash-${ca.name}`}
+                onClick={() => {
+                  selectCard(ca.name);
+                  setDetailStmtKey(null);
+                }}
+                className={`bl-pill shrink-0 ${active ? 'is-active' : ''}`}
+              >
+                {ca.name}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {mode === 'cycle' && (
+      {/* Segmented toggle (hidden for Cash wallets, which have no billing cycle) */}
+      {!isCashSelected && (
+        <div className="bl-seg grid-cols-2" role="tablist" aria-label="Insights mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveMode === 'cycle'}
+            data-testid="insights-mode-cycle"
+            className={effectiveMode === 'cycle' ? 'is-active' : ''}
+            onClick={() => setMode('cycle')}
+          >
+            Billing cycle
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveMode === 'calendar'}
+            data-testid="insights-mode-calendar"
+            className={effectiveMode === 'calendar' ? 'is-active' : ''}
+            onClick={() => setMode('calendar')}
+          >
+            Calendar
+          </button>
+        </div>
+      )}
+
+      {effectiveMode === 'cycle' && (
         <div className="space-y-3" data-testid="insights-billing-cycle">
           {/* Statement bar chart */}
           <div className="bl-card p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-[14px] font-bold">Statements by due date</h3>
+              <div className="min-w-0">
+                <h3 className="text-[14px] font-bold">
+                  Statements by due date{cycleCardLabel ? ` · ${cycleCardLabel}` : ''}
+                </h3>
                 <div className="text-[10.5px]" style={{ color: 'var(--bl-text-3)' }}>
-                  Tap a bar for full breakdown &amp; bank reconciliation
+                  {isAllSelected && cards.length > 1
+                    ? `Showing ${cycleCardLabel} · pick a card above to switch`
+                    : 'Tap a bar for full breakdown & bank reconciliation'}
                 </div>
               </div>
               {insightsCard && (
-                <span className="bl-chip bl-chip-neutral">Cutoff {insightsCard.cutoffDay}th</span>
+                <span className="bl-chip bl-chip-neutral shrink-0">Cutoff {insightsCard.cutoffDay}th</span>
               )}
             </div>
 
@@ -135,6 +198,11 @@ export default function BillingInsightsSection({
                       <span className="text-[10px] font-bold leading-tight text-center" style={{ color: 'var(--bl-text)' }}>
                         {s.label}
                       </span>
+                      {s.datesDiffer && s.payByLabel && (
+                        <span className="text-[9px] font-bold leading-tight text-center" style={{ color: 'var(--bl-warn)' }}>
+                          {s.payByLabel}
+                        </span>
+                      )}
                       <div className="flex items-center gap-1 min-h-[14px]">
                         {s.isSeed && <span className="bl-chip bl-chip-neutral" style={{ padding: '0 4px', fontSize: 9 }}>Seed</span>}
                         {s.locked && <Lock size={9} style={{ color: 'var(--bl-text-3)' }} />}
@@ -160,6 +228,11 @@ export default function BillingInsightsSection({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[13px] font-bold">{s.label}</span>
+                      {s.datesDiffer && s.payByLabel && (
+                        <span className="bl-chip bl-chip-warn" data-testid={`stmt-list-payby-${s.key}`}>
+                          {s.payByLabel}
+                        </span>
+                      )}
                       {s.isOpen && <span className="bl-chip bl-chip-accent">Open</span>}
                       {s.isSeed && <span className="bl-chip bl-chip-neutral">Seed</span>}
                       {s.locked && <span className="bl-chip bl-chip-neutral"><Lock size={9} /> Locked</span>}
@@ -184,19 +257,38 @@ export default function BillingInsightsSection({
         </div>
       )}
 
-      {mode === 'calendar' && (
+      {effectiveMode === 'calendar' && (
         <div className="space-y-3" data-testid="insights-calendar-mode">
           {/* Required label banner */}
-          <div className="bl-card p-3 space-y-2.5">
+          <div className="bl-card p-3 space-y-2.5" data-testid="insights-scope-banner">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[12px] font-bold">Spending by month (not amount due)</span>
-              {month && <span className="bl-chip bl-chip-neutral">{month}</span>}
+              <span className="text-[12px] font-bold">
+                {isCashSelected ? `Spending by month · ${scopeLabel}` : 'Spending by month (not amount due)'}
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="bl-chip bl-chip-accent" data-testid="insights-scope-badge">
+                  {scopeLabel}
+                </span>
+                {month && <span className="bl-chip bl-chip-neutral">{month}</span>}
+              </div>
             </div>
 
-            {calendarSplit && (
+            {isCashSelected && (
+              <div className="text-[11px]" style={{ color: 'var(--bl-text-3)' }}>
+                Cash wallet — calendar spending only (no billing cycle).
+              </div>
+            )}
+
+            {!isCashSelected && isAllSelected && (
+              <div className="text-[11px]" style={{ color: 'var(--bl-text-3)' }}>
+                Showing all accounts · select a credit card above to inspect its cutoff split.
+              </div>
+            )}
+
+            {!isCashSelected && selectedCard && calendarSplit && (
               <div className="space-y-1.5" data-testid="calendar-cycle-split">
                 <div className="text-[10.5px]" style={{ color: 'var(--bl-text-3)' }}>
-                  Two-cycle split for {insightsCard?.name || insightsCard?.accountName} (cutoff day {calendarSplit.cutoffDay})
+                  Two-cycle split for {selectedCard.name || selectedCard.accountName} (cutoff day {calendarSplit.cutoffDay})
                 </div>
                 <div className="h-2.5 rounded-full overflow-hidden flex" style={{ backgroundColor: 'var(--bl-surface-2)' }}>
                   {privacyBlur ? (
@@ -222,7 +314,7 @@ export default function BillingInsightsSection({
                       </div>
                     )}
                     <div style={{ color: 'var(--bl-text-3)' }}>
-                      → {calendarSplit.beforeCutoff.statementKey} ({calendarSplit.beforeCutoff.count})
+                      → {calendarSplit.beforeCutoff.statementKey} (<Priv on={privacyBlur} mask="••">{calendarSplit.beforeCutoff.count}</Priv>)
                     </div>
                   </div>
                   <div className="text-right min-w-0">
@@ -238,7 +330,7 @@ export default function BillingInsightsSection({
                       </div>
                     )}
                     <div style={{ color: 'var(--bl-text-3)' }}>
-                      → {calendarSplit.afterCutoff.statementKey} ({calendarSplit.afterCutoff.count})
+                      → {calendarSplit.afterCutoff.statementKey} (<Priv on={privacyBlur} mask="••">{calendarSplit.afterCutoff.count}</Priv>)
                     </div>
                   </div>
                 </div>

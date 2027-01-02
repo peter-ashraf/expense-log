@@ -277,7 +277,7 @@ export default function RedesignInsightsView({
 
         <div className="grid grid-cols-2 gap-2.5">
           <div className="tt-metric-card is-static"><div className="tt-metric-top"><span>Daily Avg</span></div><div className="tt-metric-val tt-mono"><Priv on={privacyBlur} mask="••••">{formatAmt(dailyAvg)}</Priv></div><div className="tt-metric-sub">{daysLabel}</div></div>
-          <div className="tt-metric-card is-static"><div className="tt-metric-top"><span>Entries</span></div><div className="tt-metric-val tt-mono">{monthEntries.length}</div><div className="tt-metric-sub">{monthShort}</div></div>
+          <div className="tt-metric-card is-static"><div className="tt-metric-top"><span>Entries</span></div><div className="tt-metric-val tt-mono"><Priv on={privacyBlur} mask="••">{monthEntries.length}</Priv></div><div className="tt-metric-sub">{monthShort}</div></div>
           <div className="tt-metric-card is-static"><div className="tt-metric-top"><span>Largest</span></div><div className="tt-metric-val tt-mono"><Priv on={privacyBlur} mask="••••">{formatAmt(largestTx.amount)}</Priv></div><div className="tt-metric-sub truncate"><Priv on={privacyBlur} mask="••••••">{largestTx.seller || largestTx.title}</Priv></div></div>
           <div className="tt-metric-card is-static"><div className="tt-metric-top"><span>Savings</span></div><div className={`tt-metric-val tt-mono ${savingsRate === null || privacyBlur ? '' : 'tt-pos'}`} style={savingsRate === null || privacyBlur ? { color: 'var(--tt-text-3)' } : undefined}><Priv on={privacyBlur} mask="••%">{savingsRate === null ? '—' : `${savingsRate}%`}</Priv></div><div className="tt-metric-sub">{savingsRate === null ? 'No real income' : 'of real income'}</div></div>
         </div>
@@ -315,7 +315,7 @@ export default function RedesignInsightsView({
           <div className="flex items-center gap-1.5"><Store size={14} style={{ color: 'var(--tt-accent)' }} /><h3 className="text-[14px] font-bold">Top Merchants</h3></div>
           {merchants.length === 0 ? <div className="text-[12px]" style={{ color: 'var(--tt-text-3)' }}>No merchants</div> : merchants.map((m) => (
             <button key={m.name} type="button" onClick={() => onNavigateActivity({ search: m.name })} className="w-full text-left">
-              <div className="flex justify-between text-[12px] mb-1"><span className="font-semibold truncate"><Priv on={privacyBlur} mask="••••••">{m.name}</Priv> ({m.n}×)</span><span className="tt-mono font-bold"><Priv on={privacyBlur} mask="••••">{formatAmt(m.amt)}</Priv></span></div>
+              <div className="flex justify-between text-[12px] mb-1"><span className="font-semibold truncate"><Priv on={privacyBlur} mask="••••••">{m.name}</Priv> (<Priv on={privacyBlur} mask="•×">{`${m.n}×`}</Priv>)</span><span className="tt-mono font-bold"><Priv on={privacyBlur} mask="••••">{formatAmt(m.amt)}</Priv></span></div>
               <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--tt-surface-2)' }}><div className="h-full rounded-full" style={{ width: privacyBlur ? '100%' : `${Math.round((m.amt / maxMerchant) * 100)}%`, backgroundColor: privacyBlur ? 'var(--tt-border-strong)' : 'var(--tt-accent)', opacity: privacyBlur ? 0.4 : 1 }} /></div>
             </button>
           ))}
@@ -446,7 +446,7 @@ export default function RedesignInsightsView({
           <h3 className="tt-serif text-[16px] font-semibold pb-2 border-b" style={{ borderColor: 'var(--tt-text)' }}>Frequent Merchants</h3>
           {merchants.map((m) => (
             <button key={m.name} type="button" onClick={() => onNavigateActivity({ search: m.name })} className="tt-at-row">
-              <span className="text-[13px] font-semibold truncate"><Priv on={privacyBlur} mask="••••••">{m.name}</Priv> <span className="text-[11px] tt-mono" style={{ color: 'var(--tt-text-3)' }}>({m.n}×)</span></span>
+              <span className="text-[13px] font-semibold truncate"><Priv on={privacyBlur} mask="••••••">{m.name}</Priv> <span className="text-[11px] tt-mono" style={{ color: 'var(--tt-text-3)' }}>(<Priv on={privacyBlur} mask="•×">{`${m.n}×`}</Priv>)</span></span>
               <span className="tt-mono text-[13px] font-bold"><Priv on={privacyBlur} mask="••••">{formatAmt(m.amt)}</Priv></span>
             </button>
           ))}
@@ -521,7 +521,7 @@ export default function RedesignInsightsView({
             <div className="flex flex-wrap gap-2 mt-3">
               <span className="tt-sg-stat-pill">Avg ({daysLabel}): <strong className="tt-mono"><Priv on={privacyBlur} mask="••••">{`${formatAmt(dailyAvg)}/d`}</Priv></strong></span>
               <span className="tt-sg-stat-pill">Largest: <strong className="tt-mono"><Priv on={privacyBlur} mask="••••">{formatAmt(largestTx.amount)}</Priv></strong></span>
-              <span className="tt-sg-stat-pill">Entries: <strong className="tt-mono">{monthEntries.length}</strong></span>
+              <span className="tt-sg-stat-pill">Entries: <strong className="tt-mono"><Priv on={privacyBlur} mask="••">{monthEntries.length}</Priv></strong></span>
             </div>
           </div>
         </div>
@@ -674,7 +674,7 @@ export default function RedesignInsightsView({
         {/* 3. Top Merchants Table */}
         <div className="tt-ts-sl-wrap">
           <div className="px-3 py-2 border-b tt-mono text-[10.5px] font-extrabold uppercase tracking-wider" style={{ borderColor: 'var(--tt-border)', backgroundColor: 'var(--tt-surface-2)', color: 'var(--tt-text-3)' }}>
-            MERCHANTS // TOP {merchants.length}
+            MERCHANTS // TOP <Priv on={privacyBlur} mask="•">{merchants.length}</Priv>
           </div>
           <table className="tt-ts-sl-table" style={{ minWidth: 0 }}>
             <thead><tr><th>Merchant</th><th>Visits</th><th style={{ textAlign: 'right' }}>Total</th></tr></thead>
@@ -682,7 +682,7 @@ export default function RedesignInsightsView({
               {merchants.map((m) => (
                 <tr key={m.name} className="cursor-pointer" onClick={() => onNavigateActivity({ search: m.name })}>
                   <td className="font-semibold"><Priv on={privacyBlur} mask="••••••">{m.name}</Priv></td>
-                  <td className="tt-mono" style={{ color: 'var(--tt-text-3)' }}>{m.n}×</td>
+                  <td className="tt-mono" style={{ color: 'var(--tt-text-3)' }}><Priv on={privacyBlur} mask="•×">{`${m.n}×`}</Priv></td>
                   <td className="tt-mono font-bold" style={{ textAlign: 'right' }}><Priv on={privacyBlur} mask="••••">{`${formatAmt(m.amt)} ${currency}`}</Priv></td>
                 </tr>
               ))}
